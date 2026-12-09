@@ -17,6 +17,9 @@ go build -trimpath -buildvcs=false -o "$fixture/rebuild/serverupdateops-apt-help
 cmp "$cli" "$fixture/rebuild/serverupdateops"
 cmp "$helper" "$fixture/rebuild/serverupdateops-apt-helper"
 
+# The local profile needs neither initialized state nor an SSH connection.
+case "$("$cli" config assess-local)" in *'"source": "local-proc-sys"'*) ;; *) exit 1;; esac
+
 "$cli" config init
 "$cli" state init
 "$cli" state backup

@@ -1,6 +1,18 @@
 # Read-only configuration assessment
 
-Select a versioned profile for an explicitly registered SSH host.
+For a first evaluation on the current Linux machine, run this as an
+unprivileged user.
+
+```sh
+serverupdateops config assess-local
+```
+
+This uses `linux-baseline@1` unless an explicit `--profile` is provided and
+reports its source as `local-proc-sys`. The command reads live settings
+directly, without local state initialization or SSH credentials.
+
+For a remote evaluation, select a versioned profile for an explicitly
+registered SSH host.
 
 ```sh
 serverupdateops config assess --profile linux-baseline@1 HOST_ID

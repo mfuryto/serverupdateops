@@ -133,9 +133,13 @@ reference, and choose **Compare registry image**. The comparison resolves the
 reference for the container image's OS and architecture and reports whether
 its verified platform manifest digest differs. You can enter another tag to
 compare it explicitly. A different digest means the reference changed for that
-platform. The check does not rank tags or search for another major version.
+platform. Choose **Find newer tags** to discover a candidate automatically
+within the current major release. Discovery compares stable numerical tags
+of the same precision and prefix (for example, `v1.2.3` to `v1.3.0`).
+Floating, prerelease and variant tags can still be compared explicitly.
+The result indicates if the search reached a registry or platform limit.
 
-Registry requests only occur when you submit the comparison. The observer
+Registry requests only occur when you submit a comparison, tag search or plan. The observer
 requires read access to the target's Docker socket, and registry credentials
 come from the controller's configured credential provider. Enter a separate
 HTTPS token issuer only if you trust that origin. The check does not pull
@@ -143,6 +147,34 @@ layers or replace containers. When the current manifest and a different
 candidate can both be verified for a registered Compose project, **Plan
 Compose update** carries the exact candidate digest into the existing
 approved Compose workflow.
+
+### Replace a standalone Docker container
+
+For an eligible standalone container, take the candidate to **Plan Docker
+update**. Enter the independently verified Ed25519 SSH host public key.
+Review the current container, configuration fingerprint and candidate
+platform digest, approve the full plan digest with the maintenance code,
+then separately confirm **Replace container**. The plan expires after
+30 minutes. Planning rechecks the tag. Deployment uses the approved digest.
+
+This workflow supports healthy running containers on the default bridge
+with no changes in their writable layers. Published ports must be explicit.
+The replacement must preserve the inspected configuration and exact bind or
+volume identities. Compose, Swarm, custom networking, privileged settings,
+devices, temporary mounts and the `always` restart policy are outside this
+scope. The target needs `jq`, `curl` and an SSH account with existing Docker
+socket access. Private image pulls use that account's Docker credentials.
+
+The replacement is created and checked before the original is stopped.
+The old container is retained under the name shown in rollout status.
+If the replacement fails its health check during a reachable transaction,
+ServerUpdateOps attempts to restore the original. After an interrupted
+operation, **Check rollout status** checks the active container read-only.
+The result must match the approved image and configuration, be healthy,
+and have a retained original before it is marked verified. If the outcome
+remains unresolved, investigate the active and retained containers before
+trying another change. Shared volume data follows the application's own
+migration and backup procedures.
 
 ## Plan and execute updates
 

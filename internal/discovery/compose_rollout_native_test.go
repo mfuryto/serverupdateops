@@ -213,4 +213,72 @@ func main(){
 	if id := docker("compose", "-p", project, "-f", file, "ps", "-q", "sidecar"); id != sidecar {
 		t.Fatal("unselected service was replaced")
 	}
+
+	t.Run("standalone Docker", func(t *testing.T) {
+		const name = "serverupdateops-docker-ci"
+		badPlan, goodPlan := strings.Repeat("2", 64), strings.Repeat("3", 64)
+		t.Cleanup(func() {
+			for _, container := range []string{name, "suo-candidate-" + badPlan, "suo-previous-" + goodPlan, "suo-candidate-" + goodPlan} {
+				cmd := exec.Command("docker", "container", "rm", "-f", "--", container)
+				_ = cmd.Run()
+			}
+		})
+		create := exec.CommandContext(ctx, "curl", "-q", "-fsS", "--noproxy", "*", "--unix-socket", "/var/run/docker.sock",
+			"-H", "Content-Type: application/json", "--data-binary", "@-", "http://localhost/containers/create?name="+name)
+		create.Stdin = bytes.NewReader(jsonBytes(map[string]any{
+			"Image": ref(old), "Healthcheck": map[string]any{
+				"Test": []string{"CMD", "/fixture", "health"}, "Interval": int64(time.Second),
+				"Timeout": int64(time.Second), "Retries": 1,
+			},
+		}))
+		if out, err := create.CombinedOutput(); err != nil {
+			t.Fatalf("create standalone source: %v (%s)", err, out)
+		}
+		oldID := docker("container", "start", name)
+		oldID = docker("container", "inspect", "--format", "{{.Id}}", oldID)
+		for docker("container", "inspect", "--format", "{{.State.Health.Status}}", oldID) != "healthy" {
+			select {
+			case <-ctx.Done():
+				t.Fatal("standalone source did not become healthy")
+			case <-time.After(time.Second):
+			}
+		}
+		dockerCall := func(op, checksum, identity, image, config string) DockerUpdateRuntime {
+			t.Helper()
+			lines := []string{op, name, oldID, oldConfig, checksum, identity,
+				fmt.Sprint(time.Now().Add(90 * time.Second).Unix()), image, config, image}
+			cmd := exec.CommandContext(ctx, "/bin/sh", "-x", "-c", dockerUpdateCommand)
+			cmd.Stdin = strings.NewReader(strings.Join(lines, "\n") + "\n")
+			out, err := cmd.Output()
+			if err != nil {
+				if exit, ok := err.(*exec.ExitError); ok {
+					t.Logf("synthetic standalone transaction diagnostics: %s", exit.Stderr)
+				}
+				t.Fatalf("standalone operation %s: %v", op, err)
+			}
+			const frame = "serverupdateops-docker-update-v1\t"
+			raw, ok := strings.CutPrefix(strings.TrimSpace(string(out)), frame)
+			var result DockerUpdateRuntime
+			if !ok || json.Unmarshal([]byte(raw), &result) != nil || !result.Valid() {
+				t.Fatalf("invalid standalone evidence: %s", out)
+			}
+			return result
+		}
+		baseline := dockerCall("plan", "", "", "", "")
+		restored := dockerCall("apply", baseline.Fingerprint, badPlan, ref(bad), badConfig)
+		if restored.Outcome != "restored" || restored.ID != oldID || restored.Health != "healthy" {
+			t.Fatalf("unhealthy candidate did not restore the original: %+v", restored)
+		}
+		updated := dockerCall("apply", baseline.Fingerprint, goodPlan, ref(good), goodConfig)
+		if updated.Outcome != "applied" || updated.Config != goodConfig || updated.Plan != goodPlan ||
+			updated.ID == oldID || updated.Health != "healthy" || !updated.Retained {
+			t.Fatalf("wrong standalone replacement: %+v", updated)
+		}
+		observation := dockerCall("status", "", goodPlan, "", "")
+		if observation.Outcome != "observed" || observation.ID != updated.ID || observation.Fingerprint != baseline.Fingerprint ||
+			!observation.Retained || observation.Health != "healthy" {
+			t.Fatalf("standalone verification did not confirm the replacement: %+v", observation)
+		}
+	})
+
 }

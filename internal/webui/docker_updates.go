@@ -45,7 +45,7 @@ func (d *dashboard) prepareDockerUpdates(w http.ResponseWriter, r *http.Request,
 	}
 	var ref registry.Reference
 	var resolver registry.Resolver
-	if action == "docker-compare" {
+	if action == "docker-compare" || action == "docker-find-tags" {
 		var err error
 		ref, err = registry.ParseReference(input.Image)
 		if err != nil || !rolloutwire.ValidDigest(input.Container) {
@@ -64,6 +64,20 @@ func (d *dashboard) prepareDockerUpdates(w http.ResponseWriter, r *http.Request,
 		}
 		if host.Destination != input.Target.Destination || host.Bastion != input.Target.Bastion {
 			return nil, app.ErrHostEdited
+		}
+		if action == "docker-find-tags" {
+			lister, ok := resolver.(registry.TagLister)
+			if !ok {
+				return nil, registry.ErrRegistry
+			}
+			finding, err := app.FindDockerTags(ctx, host, input.Container, input.Image, transport, resolver, lister)
+			if err != nil {
+				return nil, err
+			}
+			return struct {
+				Target app.PlanTarget      `json:"target"`
+				Tags   app.DockerTagResult `json:"tags"`
+			}{input.Target, finding}, nil
 		}
 		if action == "docker-compare" {
 			comparison, err := app.CompareDockerImageAt(ctx, host, input.Container, input.Image, ref, transport, resolver)
@@ -88,7 +102,7 @@ func (d *dashboard) prepareDockerUpdates(w http.ResponseWriter, r *http.Request,
 		}
 		rows := make([]dockerUpdateRow, 0, len(snapshot.Containers))
 		for _, container := range snapshot.Containers {
-			suggested, _ := registry.DockerReference(container.ImageReference)
+			suggested, _ := app.DockerTrackingReference(container.ImageReference, container.TrackingImage)
 			rows = append(rows, dockerUpdateRow{container, suggested, projects[container.ComposeProject]})
 		}
 		return dockerUpdateInventory{input.Target, rows}, nil

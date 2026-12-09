@@ -1,6 +1,6 @@
 "use strict";
 
-export function initializeMaintenance(request) {
+export function initializeMaintenance(request, showAssessment) {
   const $ = (id) => document.getElementById(id);
   const form = (id) => $(id).elements;
   const value = (fields, name) => fields.namedItem(name).value.trim();
@@ -18,6 +18,11 @@ export function initializeMaintenance(request) {
   let reviewedRollout;
   let aptPreview;
   let pending;
+  let detected;
+  let detectionError = "";
+  let detectionAttempted = false;
+  let detecting = false;
+  let vendorAssessment;
 
   function message(text) {
     setText("maintenance-status", text);
@@ -28,6 +33,48 @@ export function initializeMaintenance(request) {
     busy = value;
     for (const control of $("maintenance-page").querySelectorAll("button, select")) {
       control.disabled = value && control.id !== "reload-rollouts";
+    }
+    drawVendor();
+  }
+
+  function sameRoute(observation, entry) {
+    return entry && observation && observation.host_id === entry.id &&
+      observation.destination === entry.destination && (observation.bastion || "") === (entry.bastion || "");
+  }
+
+  function drawVendor() {
+    const description = detected
+      ? [detected.distribution, detected.version, detected.codename].filter(Boolean).join(" ") +
+        (detected.supported ? " · Detected over SSH" : " · No supported APT vendor feed")
+      : detectionError || (detecting ? "Detecting distribution over SSH…" :
+        host ? "Detect the distribution on " + host.id + "." : "Select a server in Inventory.");
+    setText("detected-vendor-release", description);
+    $("detect-release").disabled = busy || detecting || !host;
+    $("refresh-vendor").disabled = busy || detecting || !detected?.supported;
+    show("view-vendor-assessment", Boolean(vendorAssessment));
+  }
+
+  function detectIfNeeded() {
+    if (!$("maintenance-page").hidden && kind() === "vendor" && !detectionAttempted) detectRelease();
+  }
+
+  async function detectRelease() {
+    if (!host || busy || detecting) return;
+    const selected = host;
+    detected = undefined;
+    detectionError = "";
+    detecting = true;
+    detectionAttempted = true;
+    drawVendor();
+    try {
+      const result = await request("/api/maintenance/vendor-detect", {host_id: selected.id});
+      if (sameRoute(result, host)) detected = result;
+    } catch (error) {
+      if (selected === host) detectionError = error.message;
+    } finally {
+      detecting = false;
+      drawVendor();
+      detectIfNeeded();
     }
   }
 
@@ -195,9 +242,16 @@ export function initializeMaintenance(request) {
       if ((result.id && result.hosts) || (result.plan_digest && result.state)) renderRollout(result);
       if (job.action === "compose-register" && !job.error) await loadProjects();
     }
-    if (job.action === "vendor-refresh" && result && !job.error) {
-      message("Vendor data refreshed for " + result.distribution + " " + result.release +
-        " (" + result.advisory_count + " advisories). Run an assessment again.");
+    if (job.action === "vendor-refresh" && result) {
+      if (sameRoute(result.release, host)) {
+        detected = result.release;
+        detectionError = "";
+        detectionAttempted = true;
+        vendorAssessment = result.assessment;
+        drawVendor();
+      }
+      message(job.error || "Vendor data refreshed for " + result.release.host_id +
+        " (" + result.snapshot.advisory_count + " advisories). Assessment finished.");
     } else {
       message(job.error || "Operation finished.");
     }
@@ -226,6 +280,7 @@ export function initializeMaintenance(request) {
       message(error.message);
     } finally {
       setBusy(false);
+      detectIfNeeded();
     }
   }
 
@@ -246,6 +301,7 @@ export function initializeMaintenance(request) {
       message(error.message);
     } finally {
       setBusy(false);
+      detectIfNeeded();
     }
   }
 
@@ -306,6 +362,7 @@ export function initializeMaintenance(request) {
     const workflow = kind();
     selectWorkflow(workflow);
     message("");
+    detectIfNeeded();
     try {
       if (workflow !== "vendor") await loadHistory();
       if (workflow === "compose") await loadProjects();
@@ -314,7 +371,16 @@ export function initializeMaintenance(request) {
     }
   });
   $("reload-rollouts").addEventListener("click", () => loadHistory().catch((error) => message(error.message)));
-  submit("vendor-form", (fields) => run("vendor-refresh", {distribution: value(fields, "distribution"), release: value(fields, "release")}));
+  $("detect-release").addEventListener("click", detectRelease);
+  $("refresh-vendor").addEventListener("click", () => {
+    if (sameRoute(detected, host) && detected.supported) {
+      vendorAssessment = undefined;
+      run("vendor-refresh", {host_id: host.id});
+    }
+  });
+  $("view-vendor-assessment").addEventListener("click", () => {
+    if (vendorAssessment && sameRoute(detected, host)) showAssessment(vendorAssessment);
+  });
   submit("apt-plan-form", (fields) => {
     const id = selectedHost();
     if (!id) return;
@@ -391,16 +457,17 @@ export function initializeMaintenance(request) {
   return {
     resume,
     setHost(selected) {
-      if (selected?.id !== host?.id) form("vendor-form").namedItem("release").value = "";
+      if (selected?.id !== host?.id || selected?.destination !== host?.destination || selected?.bastion !== host?.bastion) {
+        detected = undefined;
+        detectionError = "";
+        detectionAttempted = false;
+        vendorAssessment = undefined;
+      }
       host = selected;
       setText("maintenance-host", host ? "Selected host: " + host.id : "Select a host in Inventory.");
       drawProjects();
-    },
-    setRelease(release) {
-      if (release && ["debian", "ubuntu"].includes(release.distribution)) {
-        form("vendor-form").namedItem("distribution").value = release.distribution;
-        form("vendor-form").namedItem("release").value = release.codename || "";
-      }
+      drawVendor();
+      detectIfNeeded();
     },
   };
 }

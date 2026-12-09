@@ -46,7 +46,8 @@ configuration. Implicit ProxyJump and ProxyCommand settings are disabled for
 managed routes. Multi-hop chains are outside the current route format.
 
 The probe uses one fixed shell command, checks that the login identity is
-unprivileged, and reads OS release, architecture, kernel and uptime. It checks
+unprivileged, and reads OS identifier, version, codename, architecture,
+kernel and uptime. It checks
 for APT, dpkg and Docker executables and the reboot-required marker. The Docker
 check only reports executable availability. The JSON result includes the
 source, collection time and facts. The overall deadline is 20 seconds and

@@ -130,15 +130,13 @@
 
         <div class="maintenance-panels">
           <section id="vendor-workflow" class="panel">
-            <h2>Refresh vulnerability data</h2>
-            <form id="vendor-form" class="operation-form">
-              <label>Distribution
-                <select name="distribution"><option value="debian">Debian</option><option value="ubuntu">Ubuntu</option></select>
-              </label>
-              <label>Release codename <input name="release" maxlength="32" placeholder="bookworm" required></label>
-              <button class="primary" type="submit">Fetch vendor data</button>
-            </form>
-            <p class="muted">Run an assessment again after the cache has been refreshed.</p>
+            <h2>Vulnerability data</h2>
+            <p id="detected-vendor-release" class="muted" role="status"></p>
+            <div class="action-row">
+              <button id="detect-release" class="secondary" type="button">Detect release again</button>
+              <button id="refresh-vendor" class="primary" type="button" disabled>Fetch data and assess</button>
+              <button id="view-vendor-assessment" class="secondary" type="button" hidden>View assessment</button>
+            </div>
           </section>
 
           <section id="apt-workflow" class="panel" hidden>

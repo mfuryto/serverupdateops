@@ -91,3 +91,19 @@ func FuzzFacts(f *testing.F) {
 		}
 	})
 }
+
+func TestDiscoverReadsOptionalReleaseCodename(t *testing.T) {
+	got, err := parseFacts(sampleFacts + "VERSION_CODENAME=\"noble\"\n")
+	if err != nil || got.OSID != "ubuntu" || got.OSVersion != "24.04" || got.OSCodename != "noble" {
+		t.Fatalf("wrong detected release: %+v (%v)", got, err)
+	}
+	empty, err := parseFacts(sampleFacts + "VERSION_CODENAME=\"\"\n")
+	if err != nil || empty.OSCodename != "" {
+		t.Fatalf("empty optional codename: %+v (%v)", empty, err)
+	}
+	for _, suffix := range []string{"VERSION_CODENAME=../bad\n", "VERSION_CODENAME=noble\nVERSION_CODENAME=jammy\n"} {
+		if _, err := parseFacts(sampleFacts + suffix); !errors.Is(err, ErrFacts) {
+			t.Fatalf("accepted invalid codename evidence %q: %v", suffix, err)
+		}
+	}
+}

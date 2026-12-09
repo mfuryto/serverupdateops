@@ -77,6 +77,7 @@ rollout_service=serverupdateops-fixture.service
 for revision in 1.0 2.0; do
   root="$fixture/package-$revision"
   mkdir -p "$root/DEBIAN" "$root/lib/systemd/system"
+  chmod 0755 "$root" "$root/DEBIAN" "$root/lib" "$root/lib/systemd" "$root/lib/systemd/system"
   cat > "$root/DEBIAN/control" <<DATA
 Package: $rollout_package
 Version: $revision
@@ -98,6 +99,7 @@ Description=ServerUpdateOps synthetic service
 ExecStart=/bin/sleep infinity
 NoNewPrivileges=yes
 DATA
+  chmod 0644 "$root/lib/systemd/system/$rollout_service"
   dpkg-deb --root-owner-group --build "$root" "$fixture/rollout-$revision.deb"
 done
 artifact=$(sha256sum "$fixture/rollout-2.0.deb" | cut -d' ' -f1)

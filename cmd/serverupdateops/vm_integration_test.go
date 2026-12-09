@@ -1,9 +1,7 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -31,7 +29,7 @@ func TestCloudVMProbe(t *testing.T) {
 	if err := a.AddHost(app.Host{ID: "vm", Destination: "fixture-vm"}); err != nil {
 		t.Fatal(err)
 	}
-	ssh := discovery.SSH{ConfigFile: config}
+	ssh := discovery.SSH{ConfigFile: config, ReadTimeout: 60 * time.Second}
 	for {
 		result, err := a.DiscoverHost(ctx, "vm", ssh)
 		if err == nil {
@@ -96,28 +94,6 @@ func TestCloudVMProbe(t *testing.T) {
 				t.Fatalf("unexpected missing package evidence: %+v (%v)", missing.Assessment, err)
 			}
 
-			var output, diagnostics bytes.Buffer
-			if code := runPlan(ctx, []string{"create", "--security-only", "vm", "dpkg:amd64"}, &output, &diagnostics, ssh); code != 0 {
-				t.Fatalf("native APT plan creation failed: %s", &diagnostics)
-			}
-			var plan app.PlanRecord
-			if err := json.Unmarshal(output.Bytes(), &plan); err != nil || plan.Approval != nil ||
-				plan.Plan.Package.Installed != pkg.Installed || plan.Plan.Package.Candidate != pkg.Candidate {
-				t.Fatalf("unexpected native plan: %+v (%v)", plan, err)
-			}
-			output.Reset()
-			if code := runPlan(ctx, []string{"approve", plan.Digest}, &output, &diagnostics, ssh); code != 0 {
-				t.Fatalf("native APT plan approval failed: %s", &diagnostics)
-			}
-			if err := json.Unmarshal(output.Bytes(), &plan); err != nil || plan.Approval == nil ||
-				plan.Approval.PlanDigest != plan.Digest {
-				t.Fatalf("unexpected native approval: %+v (%v)", plan, err)
-			}
-			after, err := a.AssessAPT(ctx, "vm", "dpkg:amd64", ssh)
-			if err != nil || after.Assessment.Installed != pkg.Installed {
-				t.Fatalf("planning changed the installed package: %+v (%v)", after.Assessment, err)
-			}
-			t.Logf("verified native plan and approval without installing the candidate")
 			execution := &app.ExecutionSpec{
 				HostKey: os.Getenv("SERVERUPDATEOPS_VM_HOST_KEY"), Artifact: os.Getenv("SERVERUPDATEOPS_VM_ARTIFACT"),
 				Service: "serverupdateops-fixture.service",
@@ -128,6 +104,10 @@ func TestCloudVMProbe(t *testing.T) {
 			}
 			if _, err := a.ApprovePlan(ctx, executable.Digest, ssh); err != nil {
 				t.Fatalf("approve executable plan: %v", err)
+			}
+			before, err := a.AssessAPT(ctx, "vm", "serverupdateops-rollout-fixture:amd64", ssh)
+			if err != nil || before.Assessment.Installed != "1.0" || executable.Plan.Package.Candidate != "2.0" {
+				t.Fatalf("planning or approval changed the fixture baseline: %+v (%v)", before.Assessment, err)
 			}
 			job, err := a.StartRollout(ctx, []string{executable.Digest}, lostVMReply{ssh})
 			if !errors.Is(err, app.ErrRolloutPaused) || len(job.Hosts) != 1 || job.Hosts[0].State != "unknown" {

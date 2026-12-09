@@ -32,8 +32,10 @@ type SSH struct {
 	// ConfigFile is an optional trusted OpenSSH configuration used by fixtures.
 	// The CLI uses OpenSSH's normal configuration.
 	ConfigFile string
-	hostKey    string
-	timeout    time.Duration
+	// ReadTimeout allows the disposable VM harness to budget for software emulation.
+	ReadTimeout time.Duration
+	hostKey     string
+	timeout     time.Duration
 }
 
 func (s SSH) Discover(ctx context.Context, destination, bastion string) (Facts, error) {
@@ -62,6 +64,9 @@ func (s SSH) run(ctx context.Context, destination, bastion, command, input strin
 		return "", ErrUnavailable
 	}
 	timeout := s.timeout
+	if timeout == 0 {
+		timeout = s.ReadTimeout
+	}
 	if timeout == 0 {
 		timeout = 20 * time.Second
 	}

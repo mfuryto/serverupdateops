@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ServerUpdateOps</title>
+  <link rel="stylesheet" href="/dashboard.css">
+  <script src="/dashboard.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <span class="brand">ServerUpdateOps</span>
+    <span class="mode">Local · Read-only</span>
+  </header>
+
+  <main id="unlock" class="unlock panel">
+    <h1>Open your workspace</h1>
+    <p>Enter the access code from the terminal running ServerUpdateOps.</p>
+    <form id="unlock-form">
+      <label for="access-code">Access code</label>
+      <input id="access-code" type="password" autocomplete="off" spellcheck="false" required>
+      <button id="unlock-button" class="primary" type="submit">Open dashboard</button>
+    </form>
+    <p id="unlock-status" class="notice" role="status" hidden></p>
+    <noscript><p>This dashboard requires JavaScript from the local ServerUpdateOps application.</p></noscript>
+  </main>
+
+  <div id="workspace" class="workspace" hidden>
+    <aside class="inventory" aria-labelledby="inventory-title">
+      <div class="section-heading">
+        <h2 id="inventory-title">Inventory</h2>
+        <button id="reload" class="secondary" type="button">Refresh</button>
+      </div>
+      <p id="inventory-count" class="muted"></p>
+      <ul id="hosts" class="hosts"></ul>
+      <p id="inventory-empty" class="muted" hidden>Register an SSH destination with <code>serverupdateops inventory add</code>, then refresh.</p>
+    </aside>
+
+    <main class="detail">
+      <div class="detail-header">
+        <div>
+          <h1 id="host-title" tabindex="-1">Host assessment</h1>
+          <p id="host-route" class="muted">Select a registered host from the inventory.</p>
+        </div>
+        <button id="assess" class="primary" type="button" disabled>Run assessment</button>
+      </div>
+      <p id="assessment-status" class="notice" role="status" hidden></p>
+
+      <div id="empty-report" class="panel empty" hidden>
+        <h2>No assessment for this host</h2>
+        <p>Run an assessment to check installed packages against cached vendor advisories and read the active Linux configuration.</p>
+      </div>
+
+      <div id="report" hidden>
+        <section class="panel" aria-labelledby="findings-title">
+          <div class="section-heading report-heading">
+            <div>
+              <h2 id="findings-title">Package findings</h2>
+              <p id="package-evidence" class="muted"></p>
+            </div>
+          </div>
+          <p id="package-notice" class="notice" hidden></p>
+          <dl id="package-counts" class="metrics" hidden>
+            <div><dt>Installed packages</dt><dd id="installed"></dd></div>
+            <div><dt>Affected matches</dt><dd id="affected"></dd></div>
+            <div><dt>Unresolved matches</dt><dd id="unresolved"></dd></div>
+          </dl>
+          <div id="findings-view" hidden>
+            <div class="findings-toolbar">
+              <label for="finding-filter">Filter findings</label>
+              <input id="finding-filter" type="search" placeholder="Package, CVE or priority">
+              <span id="visible-findings" class="muted" aria-live="polite"></span>
+            </div>
+            <div class="table-scroll" tabindex="0" aria-label="Package findings table">
+              <table>
+                <thead><tr><th scope="col">Priority</th><th scope="col">Advisory / package</th><th scope="col">Compared version</th><th scope="col">Fixed version</th><th scope="col">Evidence</th></tr></thead>
+                <tbody id="findings"></tbody>
+              </table>
+            </div>
+          </div>
+          <p id="findings-empty" class="muted" hidden></p>
+        </section>
+
+        <section class="panel" aria-labelledby="configuration-title">
+          <div class="section-heading report-heading">
+            <div>
+              <h2 id="configuration-title">Linux configuration</h2>
+              <p id="configuration-evidence" class="muted"></p>
+            </div>
+          </div>
+          <p id="configuration-notice" class="notice" hidden></p>
+          <div id="configuration-view" class="table-scroll" tabindex="0" aria-label="Linux configuration checks">
+            <table>
+              <thead><tr><th scope="col">Setting</th><th scope="col">Expected</th><th scope="col">Observed</th><th scope="col">Result</th></tr></thead>
+              <tbody id="configuration"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

@@ -1,0 +1,190 @@
+package webui
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mfuryto/serverupdateops/internal/app"
+	"github.com/mfuryto/serverupdateops/internal/discovery"
+	"github.com/mfuryto/serverupdateops/internal/intelligence"
+	"github.com/mfuryto/serverupdateops/internal/local"
+)
+
+const testAddress = "127.0.0.1:19000"
+const testCode = "synthetic-code"
+
+type fixtureTransport struct {
+	t       *testing.T
+	calls   int
+	started chan struct{}
+	release chan struct{}
+}
+
+func (f *fixtureTransport) InstalledPackages(ctx context.Context, destination, bastion string) (discovery.PackageInventory, error) {
+	f.checkRoute(destination, bastion)
+	if f.started != nil {
+		close(f.started)
+		select {
+		case <-f.release:
+		case <-ctx.Done():
+			return discovery.PackageInventory{}, ctx.Err()
+		}
+	}
+	return discovery.PackageInventory{Release: discovery.ReleaseSupport{Distribution: "debian", Version: "12", Codename: "bookworm"}}, nil
+}
+
+func (f *fixtureTransport) InspectLinuxBaseline(_ context.Context, destination, bastion string) (discovery.LinuxBaseline, error) {
+	f.checkRoute(destination, bastion)
+	return discovery.LinuxBaseline{ProtectedHardlinks: "1", ProtectedSymlinks: "0", DmesgRestrict: "permission_denied"}, nil
+}
+
+func (f *fixtureTransport) checkRoute(destination, bastion string) {
+	f.t.Helper()
+	if destination != "fixture-target" || bastion != "fixture-jump" {
+		f.t.Errorf("unexpected route %q via %q", destination, bastion)
+	}
+	f.calls++
+}
+
+func newFixture(t *testing.T) (*dashboard, *fixtureTransport) {
+	t.Helper()
+	root := t.TempDir()
+	a := app.App{ConfigDir: local.Store(filepath.Join(root, "config")), StateDir: local.Store(filepath.Join(root, "state"))}
+	if err := a.AddHost(app.Host{ID: "fixture", Destination: "fixture-target", Bastion: "fixture-jump"}); err != nil {
+		t.Fatal(err)
+	}
+	probe := &fixtureTransport{t: t}
+	return &dashboard{app: a, transport: probe, host: testAddress, code: testCode, running: make(chan struct{}, 1)}, probe
+}
+
+func authenticatedRequest(method, path, body string) *http.Request {
+	req := httptest.NewRequest(method, "http://"+testAddress+path, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+testCode)
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	if method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", "http://"+testAddress)
+	}
+	return req
+}
+
+func TestBrowserRequestBoundaries(t *testing.T) {
+	ledger := []struct {
+		name   string
+		method string
+		path   string
+		body   string
+		edit   func(*http.Request)
+		status int
+	}{
+		{"public shell", http.MethodGet, "/", "", func(r *http.Request) { r.Header.Del("Authorization") }, http.StatusOK},
+		{"unauthenticated inventory", http.MethodGet, "/api/inventory", "", func(r *http.Request) { r.Header.Del("Authorization") }, http.StatusUnauthorized},
+		{"invalid code", http.MethodGet, "/api/inventory", "", func(r *http.Request) { r.Header.Set("Authorization", "Bearer wrong") }, http.StatusUnauthorized},
+		{"duplicate authorization", http.MethodGet, "/api/inventory", "", func(r *http.Request) { r.Header.Add("Authorization", "Bearer wrong") }, http.StatusUnauthorized},
+		{"rebound host", http.MethodGet, "/api/inventory", "", func(r *http.Request) { r.Host = "fixture.invalid" }, http.StatusForbidden},
+		{"other loopback origin", http.MethodGet, "/api/inventory", "", func(r *http.Request) { r.Header.Set("Origin", "http://127.0.0.1:9001") }, http.StatusForbidden},
+		{"other same site", http.MethodGet, "/api/inventory", "", func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "same-site") }, http.StatusForbidden},
+		{"cross-site request", http.MethodPost, "/api/assessment", `{"host_id":"fixture"}`, func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") }, http.StatusForbidden},
+		{"opaque origin", http.MethodPost, "/api/assessment", `{"host_id":"fixture"}`, func(r *http.Request) { r.Header.Set("Origin", "null") }, http.StatusForbidden},
+		{"missing origin", http.MethodPost, "/api/assessment", `{"host_id":"fixture"}`, func(r *http.Request) { r.Header.Del("Origin") }, http.StatusForbidden},
+		{"get cannot start assessment", http.MethodGet, "/api/assessment", "", nil, http.StatusMethodNotAllowed},
+		{"no CORS preflight", http.MethodOptions, "/api/assessment", "", nil, http.StatusMethodNotAllowed},
+		{"no rollout endpoint", http.MethodPost, "/api/rollout", "", nil, http.StatusNotFound},
+		{"no inventory writes", http.MethodPost, "/api/inventory", "", nil, http.StatusMethodNotAllowed},
+		{"code cannot travel in query", http.MethodGet, "/api/inventory?code=synthetic-code", "", nil, http.StatusBadRequest},
+		{"unregistered host", http.MethodPost, "/api/assessment", `{"host_id":"example.invalid"}`, nil, http.StatusBadRequest},
+		{"no command or destination input", http.MethodPost, "/api/assessment", `{"host_id":"fixture","destination":"example.invalid","command":"id"}`, nil, http.StatusBadRequest},
+		{"trailing JSON", http.MethodPost, "/api/assessment", `{"host_id":"fixture"} {}`, nil, http.StatusBadRequest},
+		{"body limit", http.MethodPost, "/api/assessment", `{"host_id":"fixture"}` + strings.Repeat(" ", 1024), nil, http.StatusBadRequest},
+		{"plain form rejected", http.MethodPost, "/api/assessment", "host_id=fixture", func(r *http.Request) { r.Header.Set("Content-Type", "application/x-www-form-urlencoded") }, http.StatusUnsupportedMediaType},
+	}
+	d, probe := newFixture(t)
+	for _, tc := range ledger {
+		t.Run(tc.name, func(t *testing.T) {
+			req := authenticatedRequest(tc.method, tc.path, tc.body)
+			if tc.edit != nil {
+				tc.edit(req)
+			}
+			w := httptest.NewRecorder()
+			d.ServeHTTP(w, req)
+			if w.Code != tc.status {
+				t.Fatalf("status = %d, want %d", w.Code, tc.status)
+			}
+			h := w.Header()
+			if h.Get("Cache-Control") != "no-store" || !strings.Contains(h.Get("Content-Security-Policy"), "frame-ancestors 'none'") ||
+				h.Get("Access-Control-Allow-Origin") != "" || h.Get("Set-Cookie") != "" {
+				t.Fatalf("unexpected headers: %v", h)
+			}
+			if strings.Contains(w.Body.String(), testCode) || strings.Contains(w.Body.String(), "fixture-target") {
+				t.Fatal("public or rejected request disclosed private data")
+			}
+		})
+	}
+	if probe.calls != 0 {
+		t.Fatalf("rejected requests started %d probes", probe.calls)
+	}
+}
+
+func TestAssessmentThroughRegisteredRoute(t *testing.T) {
+	d, probe := newFixture(t)
+	inventory := httptest.NewRecorder()
+	d.ServeHTTP(inventory, authenticatedRequest(http.MethodGet, "/api/inventory", ""))
+	if inventory.Code != http.StatusOK || !strings.Contains(inventory.Body.String(), "fixture-target") {
+		t.Fatalf("inventory response: %d %s", inventory.Code, inventory.Body)
+	}
+
+	probe.started, probe.release = make(chan struct{}), make(chan struct{})
+	result := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		d.ServeHTTP(w, authenticatedRequest(http.MethodPost, "/api/assessment", `{"host_id":"fixture"}`))
+		result <- w
+	}()
+	<-probe.started
+	overlap := httptest.NewRecorder()
+	d.ServeHTTP(overlap, authenticatedRequest(http.MethodPost, "/api/assessment", `{"host_id":"fixture"}`))
+	close(probe.release)
+	w := <-result
+	if overlap.Code != http.StatusTooManyRequests || w.Code != http.StatusOK || probe.calls != 2 {
+		t.Fatalf("assessment status %d, overlapping status %d, probes %d", w.Code, overlap.Code, probe.calls)
+	}
+	var report assessmentReport
+	if err := json.Unmarshal(w.Body.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.HostID != "fixture" || report.Packages == nil || report.Packages.Coverage != "unavailable" {
+		t.Fatalf("missing advisory coverage was not represented: %+v", report)
+	}
+	if report.Configuration == nil || len(report.Configuration.Checks) != 3 ||
+		report.Configuration.Checks[1].Result != "fail" || report.Configuration.Checks[2].Result != "permission_denied" {
+		t.Fatalf("incomplete configuration evidence: %+v", report.Configuration)
+	}
+}
+
+func TestPriorityKeepsCountsAndHighestFindings(t *testing.T) {
+	pkg := discovery.InstalledPackage{Binary: "fixture-bin", Architecture: "amd64", BinaryVersion: "1.0+b2", SourceVersion: "1.0"}
+	report := app.IntelligenceAssessment{
+		Findings:  make([]app.PackageFinding, maxDisplayedFindings+5),
+		Freshness: "stale",
+	}
+	for i := range report.Findings {
+		report.Findings[i] = app.PackageFinding{Package: pkg, Advisory: intelligence.Advisory{Severity: "low"}, Result: "affected"}
+	}
+	tail := report.Findings[maxDisplayedFindings:]
+	tail[0].Advisory.Severity = "critical"
+	tail[1].Advisory.Severity, tail[1].Advisory.BinaryPackage = "high", "fixture-bin"
+	tail[2].Result = "unknown"
+	tail[3].Result = "not_affected"
+	tail[4].Result = "installed_version_at_or_above_fix"
+	got := summarizePackages(report)
+	if got.Freshness != "stale" || got.Affected != maxDisplayedFindings+2 || got.NeedsReview != 1 ||
+		len(got.Findings) != maxDisplayedFindings || got.Findings[0].Priority != "critical" ||
+		got.Findings[0].Installed != "1.0" || got.Findings[1].Priority != "high" || got.Findings[1].Installed != "1.0+b2" {
+		t.Fatalf("incorrect priority or counts: affected %d, unresolved %d, first findings %+v", got.Affected, got.NeedsReview, got.Findings[:min(2, len(got.Findings))])
+	}
+}

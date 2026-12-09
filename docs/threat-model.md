@@ -41,3 +41,13 @@ Recovery uses a validated local backup under the same lock. The local user,
 root, the configured directory hierarchy and filesystem semantics remain
 trusted. The current design offers file-level durability and makes no
 multi-store transaction or tamper-evidence guarantee.
+
+## Standalone browser interface
+
+Treat the browser origin and operator workstation as separate boundaries.
+The [dashboard security model](browser.md#security-boundary) restricts the
+listener and Host header to loopback, requires an in-memory bearer code,
+and checks request origins. Scope browser-triggered work to inventory IDs
+and typed, read-only probes. Test cross-origin requests, rejected host
+headers, malformed input, unauthorized inventory reads and overlapping
+assessments. The OS account and configured SSH identities remain trusted.

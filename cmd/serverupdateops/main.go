@@ -31,6 +31,8 @@ const help = `Usage: serverupdateops <command>
                     Compare current evidence with a saved baseline
   config verify NAME
                     Recheck failures recorded in a saved baseline
+  schedule check [--at RFC3339] FILE|-
+                    Evaluate a local maintenance schedule
   state init        Initialize local state
   state status      Print validated state JSON
   state backup      Save a validated local snapshot
@@ -145,6 +147,9 @@ func run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 		case "baseline", "compare", "verify":
 			return runConfigurationBaseline(ctx, args[1:], output, diagnostics, discovery.SSH{})
 		}
+	}
+	if len(args) != 0 && args[0] == "schedule" {
+		return runSchedule(args[1:], input, output, diagnostics)
 	}
 	command := strings.Join(args, " ")
 	switch command {

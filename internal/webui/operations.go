@@ -109,12 +109,13 @@ func (d *dashboard) submit(w http.ResponseWriter, action string, run updateActio
 
 func (d *dashboard) maintenance(w http.ResponseWriter, r *http.Request, action string, sameOrigin bool) {
 	switch action {
-	case "operation", "history", "projects":
+	case "operation", "history", "projects", "docker-history":
 		if acceptMethod(w, r, http.MethodGet) && d.authorize(w, r) {
 			d.maintenanceStatus(w, action)
 		}
 		return
-	case "vendor-detect", "vendor-refresh", "apt-helper-install", "apt-list-updates", "apt-fix-check", "apt-fix-plan", "docker-inventory", "docker-compare", "apt-plan", "apt-show", "apt-approve", "apt-preview", "apt-start",
+	case "vendor-detect", "vendor-refresh", "apt-helper-install", "apt-list-updates", "apt-fix-check", "apt-fix-plan", "docker-inventory", "docker-compare", "docker-find-tags", "docker-plan", "docker-approve",
+		"docker-start", "docker-reconcile", "docker-show", "apt-plan", "apt-show", "apt-approve", "apt-preview", "apt-start",
 		"apt-status", "apt-reconcile", "apt-continue", "compose-register", "compose-plan", "compose-show",
 		"compose-approve", "compose-start", "compose-status", "compose-reconcile", "compose-rollback":
 	default:
@@ -136,7 +137,7 @@ func (d *dashboard) maintenance(w http.ResponseWriter, r *http.Request, action s
 		return
 	}
 	switch action {
-	case "apt-approve", "apt-start", "apt-continue", "apt-helper-install", "compose-register", "compose-plan",
+	case "docker-approve", "docker-start", "apt-approve", "apt-start", "apt-continue", "apt-helper-install", "compose-register", "compose-plan",
 		"compose-approve", "compose-start", "compose-rollback":
 		headers := r.Header.Values("X-ServerUpdateOps-Maintenance")
 		if d.maintenanceCode == "" || len(headers) != 1 ||
@@ -162,6 +163,14 @@ func (d *dashboard) maintenanceStatus(w http.ResponseWriter, action string) {
 	switch action {
 	case "operation":
 		writeJSON(w, d.operations.current())
+	case "docker-history":
+		records, err := d.app.DockerUpdates()
+		if err != nil {
+			http.Error(w, updateError(err), http.StatusInternalServerError)
+			return
+		}
+		slices.Reverse(records)
+		writeJSON(w, records)
 	case "projects":
 		projects, err := d.app.ComposeProjects()
 		if err != nil {
@@ -197,8 +206,10 @@ func (d *dashboard) prepareAction(w http.ResponseWriter, r *http.Request, action
 		return d.prepareAPTUpdates(w, r, passwords)
 	case "apt-fix-check", "apt-fix-plan":
 		return d.prepareAPTFix(w, r, action, passwords)
-	case "docker-inventory", "docker-compare":
+	case "docker-inventory", "docker-compare", "docker-find-tags":
 		return d.prepareDockerUpdates(w, r, action, passwords)
+	case "docker-plan", "docker-approve", "docker-start", "docker-reconcile", "docker-show":
+		return d.prepareDockerRollout(w, r, action, passwords)
 	}
 
 	if action == "vendor-refresh" {
@@ -447,6 +458,13 @@ var updateErrors = []error{
 	discovery.ErrDockerStale,
 	app.ErrDockerPlatform,
 	app.ErrDockerContainer,
+	app.ErrDockerUpdateApproval,
+	app.ErrDockerUpdateDrift,
+	app.ErrDockerUpdatePending,
+	app.ErrDockerUpdateUnknown,
+	app.ErrDockerUpdateRestored,
+	discovery.ErrDockerUpdate,
+	registry.ErrTagVersion,
 	registry.ErrNotFound,
 	registry.ErrPlatform,
 	registry.ErrIntegrity,

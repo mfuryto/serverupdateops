@@ -91,21 +91,7 @@ func (c Client) Resolve(ctx context.Context, ref Reference, platform Platform) (
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	provider := c.credentials
-	if provider == nil {
-		provider = dockerCredentials
-	}
-	transport := c.transport
-	if transport == nil {
-		transport = defaultTransport
-	}
-	s := session{
-		client: &http.Client{
-			Transport:     transport,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
-		ref: ref, tokenOrigin: c.TokenOrigin, credentials: provider,
-	}
+	s := c.newSession(ref)
 	platform = platform.normalized()
 	current := descriptor{}
 	selector := ref.Selector
@@ -205,8 +191,30 @@ func verifyContent(body []byte, headers http.Header, selector string, expected d
 	return digest, nil
 }
 
+func (c Client) newSession(ref Reference) session {
+	provider := c.credentials
+	if provider == nil {
+		provider = dockerCredentials
+	}
+	transport := c.transport
+	if transport == nil {
+		transport = defaultTransport
+	}
+	return session{
+		client: &http.Client{
+			Transport:     transport,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		ref: ref, tokenOrigin: c.TokenOrigin, credentials: provider,
+	}
+}
+
 func (s *session) fetch(ctx context.Context, category, selector, accept string) ([]byte, http.Header, error) {
 	u := url.URL{Scheme: "https", Host: s.ref.Registry, Path: "/v2/" + s.ref.Repository + "/" + category + "/" + selector}
+	return s.fetchWithAuth(ctx, u, accept)
+}
+
+func (s *session) fetchWithAuth(ctx context.Context, u url.URL, accept string) ([]byte, http.Header, error) {
 	headers := http.Header{"Accept": {accept}}
 	body, headersOut, err := s.get(ctx, u, headers, s.auth, maxDocument)
 	if !errors.Is(err, ErrAuth) {

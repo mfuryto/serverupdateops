@@ -208,13 +208,35 @@
                 <input name="token-origin" type="url" maxlength="253" autocomplete="off">
                 <small class="muted">Only enter an issuer you trust to receive registry credentials.</small>
               </label>
-              <button type="submit" class="primary">Compare registry image</button>
+              <div class="action-row wide">
+                <button id="find-docker-tags" type="button" class="primary">Find newer tags</button>
+                <button type="submit" class="secondary">Compare registry image</button>
+              </div>
             </form>
             <div id="docker-comparison" hidden>
               <p id="docker-comparison-status" class="notice" role="status"></p>
               <p id="docker-candidate-digest"></p>
               <button id="docker-to-compose" class="secondary" type="button" hidden>Plan Compose update</button>
+              <button id="prepare-docker-rollout" class="secondary" type="button" hidden>Plan Docker update</button>
             </div>
+            <form id="docker-update-form" class="operation-form" hidden>
+              <p id="docker-update-target" class="wide muted"></p>
+              <label class="wide">Verified SSH host public key
+                <input name="host-key" maxlength="128" required placeholder="ssh-ed25519 AAAA…">
+              </label>
+              <button type="submit" class="primary">Create Docker update plan</button>
+            </form>
+            <div id="docker-rollout-review" hidden></div>
+            <div id="docker-rollout-actions" class="action-row" hidden>
+              <button id="approve-docker-rollout" type="button" class="primary">Approve Docker plan</button>
+              <button id="start-docker-rollout" type="button" class="primary">Replace container</button>
+              <button id="reconcile-docker-rollout" type="button" class="secondary">Check rollout status</button>
+            </div>
+            <details>
+              <summary>Docker update history</summary>
+              <button id="load-docker-history" class="secondary" type="button">Load history</button>
+              <ul id="docker-history" class="history"></ul>
+            </details>
           </section>
 
           <section id="compose-workflow" class="panel" hidden>

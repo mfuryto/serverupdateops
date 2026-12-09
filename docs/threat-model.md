@@ -71,3 +71,15 @@ root-provisioned Ed25519 key and shares the root APT transaction lock.
 The browser confirms the exact digest and independently pinned host key,
 then checks the installed digest over that pinned route. The signing account
 and root provisioning are trusted to approve code that will run as root.
+
+## Standalone Docker replacement
+
+Registry tag listing remains repository-scoped and bounded. Only the
+operator-reviewed registry authority receives credentials. A plan fixes the
+platform manifest, image configuration digest, source container ID, SSH
+host key and runtime configuration fingerprint. The controller saves
+dispatch intent before mutation and blocks competing changes while the
+outcome is unresolved. The target validates the candidate's runtime
+settings before stopping the original. It retains the original container
+and its writable layer. Docker socket access remains an administrative
+trust boundary. Health verification establishes container health evidence. Application data compatibility still depends on the application.

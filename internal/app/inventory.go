@@ -174,6 +174,15 @@ func (a App) ensureRouteCanChange(id string) error {
 				return ErrHostRollout
 			}
 		}
+		docker, err := readDockerUpdates(tx)
+		if err != nil {
+			return err
+		}
+		for _, update := range docker {
+			if update.Plan.Target.HostID == id && unresolvedDockerUpdate(update.State) {
+				return ErrHostRollout
+			}
+		}
 		return nil
 	})
 }

@@ -9,9 +9,11 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/mfuryto/serverupdateops/internal/rolloutwire"
 )
 
-const dockerContainerFormat = `{{.Image}} "name":{{json .Name}},"image_reference":{{json .Config.Image}},"image_id":{{json .Image}},"state":{{json .State.Status}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}""{{end}},"restart_policy":{{json .HostConfig.RestartPolicy.Name}},"compose_project":{{json (index .Config.Labels "com.docker.compose.project")}},"compose_service":{{json (index .Config.Labels "com.docker.compose.service")}},"compose_directory":{{json (index .Config.Labels "com.docker.compose.project.working_dir")}},"compose_files":{{json (index .Config.Labels "com.docker.compose.project.config_files")}},"compose_registration":{{json (index .Config.Labels "io.serverupdateops.compose.registration")}}}`
+const dockerContainerFormat = `{{.Image}} "name":{{json .Name}},"image_reference":{{json .Config.Image}},"image_id":{{json .Image}},"state":{{json .State.Status}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}""{{end}},"restart_policy":{{json .HostConfig.RestartPolicy.Name}},"compose_project":{{json (index .Config.Labels "com.docker.compose.project")}},"compose_service":{{json (index .Config.Labels "com.docker.compose.service")}},"compose_directory":{{json (index .Config.Labels "com.docker.compose.project.working_dir")}},"compose_files":{{json (index .Config.Labels "com.docker.compose.project.config_files")}},"compose_registration":{{json (index .Config.Labels "io.serverupdateops.compose.registration")}},"tracking_image":{{json (index .Config.Labels "io.serverupdateops.docker.tracking")}}}`
 const dockerRuntimeFormat = `{"client_version":{{json .Client.Version}},"engine_version":{{json .Server.Version}},"api_version":{{json .Server.APIVersion}},"os":{{json .Server.Os}},"architecture":{{json .Server.Arch}}}`
 const dockerImageFormat = `"os":{{json .Os}},"architecture":{{json .Architecture}},"variant":{{json .Variant}},"repo_digests":{{json .RepoDigests}}}`
 
@@ -105,6 +107,7 @@ type DockerContainer struct {
 	ComposeDirectory    string `json:"-"`
 	ComposeFiles        string `json:"-"`
 	ComposeRegistration string `json:"compose_registration,omitempty"`
+	TrackingImage       string `json:"tracking_image,omitempty"`
 }
 
 type DockerImage struct {
@@ -235,7 +238,8 @@ func validDockerContainer(container DockerContainer) bool {
 		slices.Contains([]string{"", "no", "always", "on-failure", "unless-stopped"}, container.RestartPolicy) &&
 		(container.ComposeProject == "" || dockerToken.MatchString(container.ComposeProject)) &&
 		(container.ComposeService == "" || dockerToken.MatchString(container.ComposeService)) &&
-		(container.ComposeRegistration == "" || containerID.MatchString(container.ComposeRegistration))
+		(container.ComposeRegistration == "" || containerID.MatchString(container.ComposeRegistration)) &&
+		(container.TrackingImage == "" || validImageReference(container.TrackingImage))
 }
 
 func validDockerImage(image DockerImage) bool {
@@ -255,4 +259,12 @@ func validImageReference(value string) bool {
 	name, digest, pinned := strings.Cut(value, "@")
 	return imageName.MatchString(name) && !strings.Contains(name, "://") &&
 		(!pinned || dockerDigest.MatchString(digest))
+}
+
+func (s SSH) InspectDockerPinned(ctx context.Context, destination, bastion, key string) (DockerSnapshot, error) {
+	if rolloutwire.ValidateHostKey(key) != nil {
+		return DockerSnapshot{}, ErrDockerUpdate
+	}
+	s.hostKey = key
+	return s.InspectDocker(ctx, destination, bastion)
 }

@@ -32,7 +32,9 @@ export function initializeMaintenance(request, showAssessment) {
   let reviewedFix;
   let dockerInventory;
   let dockerSelection;
-  let dockerComparison;
+  let dockerCandidate;
+  let dockerRecord;
+  let dockerIssuer = "";
 
   const targetOf = (entry) => ({host_id: entry.id, destination: entry.destination, bastion: entry.bastion || ""});
   const selector = (pkg, arch) => arch === "all" ? pkg : pkg + ":" + arch;
@@ -123,9 +125,11 @@ export function initializeMaintenance(request, showAssessment) {
   }
 
   function clearDockerComparison() {
-    dockerComparison = undefined;
+    dockerCandidate = undefined;
     show("docker-comparison", false);
     show("docker-to-compose", false);
+    show("prepare-docker-rollout", false);
+    show("docker-update-form", false);
   }
 
   function drawDockerInventory() {
@@ -166,7 +170,6 @@ export function initializeMaintenance(request, showAssessment) {
 
   function showDockerComparison(result) {
     if (!sameRoute(result.target, host)) return;
-    dockerComparison = result;
     const compared = result.comparison;
     const platform = [compared.registry.platform.os, compared.registry.platform.architecture, compared.registry.platform.variant].filter(Boolean).join("/");
     const notices = {
@@ -179,10 +182,124 @@ export function initializeMaintenance(request, showAssessment) {
     setText("docker-comparison-status", platform + " · " + notices[compared.manifest_comparison]);
     setText("docker-candidate-digest", result.digest_image);
     show("docker-comparison", true);
-    show("docker-to-compose", Boolean(
-      dockerSelection?.compose_registered && dockerSelection.container.id === compared.container_id && compared.manifest_comparison === "different"
-    ));
+    const selected = dockerSelection?.container.id === compared.container_id;
+    const changed = compared.manifest_comparison === "different" && compared.config_comparison === "different";
+    if (selected && changed) {
+      recordDockerCandidate(result.target, compared.container_id, result.digest_image, compared.registry_reference);
+    }
   }
+
+  function recordDockerCandidate(target, container, image, tracking) {
+    if (!sameRoute(target, host) || dockerSelection?.container.id !== container) return;
+    dockerCandidate = {target, container, image, tracking, token_origin: dockerIssuer};
+    const row = dockerSelection.container;
+    show("docker-to-compose", Boolean(dockerSelection.compose_registered && row.compose_project));
+    show("prepare-docker-rollout", !row.compose_project && row.state === "running" && row.health === "healthy");
+  }
+
+  function showDockerTags(result) {
+    if (!sameRoute(result.target, host) || dockerSelection?.container.id !== result.tags.container_id) return;
+    const tags = result.tags;
+    const suffix = tags.limited ? " The search reached its registry or platform limit." : "";
+    setText("docker-comparison-status", tags.candidate_tag
+      ? "Newer compatible tag: " + tags.candidate_tag + "." + suffix
+      : "No newer compatible tag was found." + suffix);
+    setText("docker-candidate-digest", tags.pinned_image || "");
+    show("docker-comparison", true);
+    if (tags.pinned_image) recordDockerCandidate(result.target, tags.container_id, tags.pinned_image, tags.candidate_tag);
+  }
+
+  $("find-docker-tags").addEventListener("click", () => {
+    if (busy || !host || !dockerSelection || !sameRoute(dockerInventory?.target, host)) return;
+    const fields = form("docker-compare-form");
+    const image = value(fields, "image");
+    if (image !== dockerSelection.suggested) {
+      message("Use the container's configured version tag for automatic discovery. Use Compare registry image for another reference.");
+      return;
+    }
+    if (!$("docker-compare-form").reportValidity()) return;
+    clearDockerComparison();
+    dockerIssuer = value(fields, "token-origin");
+    run("docker-find-tags", {
+      target: targetOf(host), container: dockerSelection.container.id, image, token_origin: dockerIssuer,
+    }, undefined, [host.id]);
+  });
+
+  $("prepare-docker-rollout").addEventListener("click", () => {
+    if (!dockerCandidate || busy) return;
+    $("docker-update-form").reset();
+    setText("docker-update-target", dockerSelection.container.name + " · " + dockerCandidate.image);
+    show("docker-update-form", true);
+    form("docker-update-form").namedItem("host-key").focus();
+  });
+  submit("docker-update-form", (fields) => {
+    if (!dockerCandidate || !sameRoute(dockerCandidate.target, host)) return;
+    run("docker-plan", {...dockerCandidate, host_key: value(fields, "host-key")}, undefined, [host.id]);
+  });
+
+  function drawDockerRecord(record) {
+    dockerRecord = record;
+    const plan = record.plan;
+    const expires = new Date(plan.expires_at);
+    review("docker-rollout-review", [
+      ["Reference", record.digest],
+      ["Server", plan.target.host_id + " · " + plan.target.destination],
+      ["Container", plan.baseline.name],
+      ["Current image", plan.baseline.image],
+      ["Candidate", plan.candidate_image],
+      ["Configuration", plan.baseline.fingerprint],
+      ["State", labelState(record.state)],
+      ["Expires", expires.toLocaleString()],
+      ["Observed health", record.observation?.health],
+      ["Retained original", record.state === "verified" || record.state === "unknown" ? "suo-previous-" + record.digest : ""],
+    ], record);
+    const unexpired = expires.getTime() > Date.now();
+    show("docker-rollout-actions", true);
+    show("approve-docker-rollout", record.state === "draft" && unexpired);
+    show("start-docker-rollout", record.state === "approved" && unexpired);
+    show("reconcile-docker-rollout", ["dispatching", "unknown"].includes(record.state));
+  }
+
+  function labelState(state) {
+    return state === "original_active" ? "Original active" : state[0].toUpperCase() + state.slice(1);
+  }
+
+  $("approve-docker-rollout").addEventListener("click", () => {
+    if (!dockerRecord) return;
+    const {digest, plan} = dockerRecord;
+    ask("docker-approve", {id: digest}, digest, "Approve Docker plan",
+      "Approve the exact replacement and configuration for " + plan.baseline.name + " on " + plan.target.host_id + ".",
+      false, [plan.target.host_id]);
+  });
+  $("start-docker-rollout").addEventListener("click", () => {
+    if (!dockerRecord) return;
+    const {digest, plan} = dockerRecord;
+    ask("docker-start", {id: digest}, digest, "Replace container",
+      "Stop " + plan.baseline.name + ", retain the original container and verify that the replacement reaches healthy status.",
+      false, [plan.target.host_id]);
+  });
+  $("reconcile-docker-rollout").addEventListener("click", () => {
+    if (dockerRecord) run("docker-reconcile", {id: dockerRecord.digest}, undefined, [dockerRecord.plan.target.host_id]);
+  });
+  $("load-docker-history").addEventListener("click", async () => {
+    try {
+      const records = await request("/api/maintenance/docker-history");
+      const list = $("docker-history");
+      list.replaceChildren();
+      for (const entry of records.filter((record) => sameRoute(record.plan.target, host))) {
+        const row = document.createElement("li");
+        const button = element("button", entry.plan.baseline.name + " · " + labelState(entry.state) + " · " + entry.digest.slice(0, 12));
+        button.type = "button";
+        button.className = "secondary";
+        button.addEventListener("click", () => drawDockerRecord(entry));
+        row.append(button);
+        list.append(row);
+      }
+      if (!list.children.length) list.append(element("li", "No Docker updates recorded for the selected server."));
+    } catch (error) {
+      message(error.message);
+    }
+  });
 
   $("list-docker-images").addEventListener("click", () => {
     if (!host || busy) return;
@@ -195,23 +312,25 @@ export function initializeMaintenance(request, showAssessment) {
   submit("docker-compare-form", (fields) => {
     if (!host || !dockerSelection || !sameRoute(dockerInventory.target, host)) return;
     clearDockerComparison();
+    dockerIssuer = value(fields, "token-origin");
     run("docker-compare", {
       target: targetOf(host), container: dockerSelection.container.id,
-      image: value(fields, "image"), token_origin: value(fields, "token-origin"),
+      image: value(fields, "image"), token_origin: dockerIssuer,
     }, undefined, [host.id]);
   });
 
   $("docker-to-compose").addEventListener("click", async () => {
-    if (busy || !dockerComparison || !sameRoute(dockerComparison.target, host)) return;
-    const {comparison, digest_image} = dockerComparison;
+    if (busy || !dockerCandidate || !sameRoute(dockerCandidate.target, host)) return;
+    const {target, container, image} = dockerCandidate;
+    const project = dockerSelection.container.compose_project;
     selectWorkflow("compose", "plans");
     try {
       await loadProjects();
-      if (kind() !== "compose" || comparison.host_id !== host?.id) return;
+      if (kind() !== "compose" || !sameRoute(target, host)) return;
       const fields = form("compose-plan-form");
-      fields.namedItem("project").value = comparison.compose_project;
-      fields.namedItem("container").value = comparison.container_id;
-      fields.namedItem("image").value = digest_image;
+      fields.namedItem("project").value = project;
+      fields.namedItem("container").value = container;
+      fields.namedItem("image").value = image;
       fields.namedItem("image").focus();
     } catch (error) {
       message(error.message);
@@ -495,6 +614,12 @@ export function initializeMaintenance(request, showAssessment) {
     } else if (job.action === "docker-compare" && result) {
       showDockerComparison(result);
       message("");
+    } else if (job.action === "docker-find-tags" && result) {
+      showDockerTags(result);
+      message("");
+    } else if (job.action.startsWith("docker-") && result?.digest) {
+      if (sameRoute(result.plan.target, host)) drawDockerRecord(result);
+      message(job.error || (result.state === "verified" ? "Replacement is running and healthy." : ""));
     } else if (job.action === "apt-list-updates" && result) {
       updates = result;
       drawAPTUpdates();
@@ -596,6 +721,7 @@ export function initializeMaintenance(request, showAssessment) {
 
   $("cancel-maintenance").addEventListener("click", () => dialog.close());
   dialog.addEventListener("close", () => {
+    if (dialog.open) return;
     pending = undefined;
     confirmation.reset();
   });
@@ -613,6 +739,7 @@ export function initializeMaintenance(request, showAssessment) {
     const code = value(fields, "code");
     if (reference) input.confirm = confirm;
     if (issuer) input.token_origin = value(fields, "token-origin");
+    pending = undefined;
     dialog.close();
     // Keep the separate code only for this request.
     confirmation.reset();
@@ -783,6 +910,10 @@ export function initializeMaintenance(request, showAssessment) {
         updates = undefined;
         dockerInventory = undefined;
         dockerSelection = undefined;
+        dockerRecord = undefined;
+        show("docker-rollout-review", false);
+        show("docker-rollout-actions", false);
+        $("docker-history").replaceChildren();
         clearDockerComparison();
         resetReviews();
         clearFix();

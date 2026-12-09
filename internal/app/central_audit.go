@@ -54,7 +54,7 @@ func validCentralAudit(journal centralJournal) bool {
 		return false
 	}
 	if len(journal.Audit) == 0 {
-		return journal.AuditSequence == 0
+		return true
 	}
 	if journal.Audit[len(journal.Audit)-1].Sequence != journal.AuditSequence {
 		return false
@@ -74,7 +74,7 @@ func validCentralAudit(journal centralJournal) bool {
 			if event.Generation != 0 {
 				return false
 			}
-		case "claimed", "completed":
+		case "claimed", "renewed", "completed":
 			if event.Generation == 0 {
 				return false
 			}

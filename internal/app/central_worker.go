@@ -28,6 +28,7 @@ type centralLease struct {
 	Generation int       `json:"generation"`
 	Deadline   time.Time `json:"deadline"`
 	Token      string    `json:"lease_token,omitempty"`
+	Renewals   int       `json:"renewals,omitempty"`
 }
 
 type centralAssignment struct {
@@ -86,6 +87,7 @@ func (c centralController) claim(w http.ResponseWriter, r *http.Request) {
 			}
 			if attempt >= maxCentralAttempts {
 				entry.Job.State, entry.Lease = "failed", nil
+				entry.Job.FinishedAt = centralFinishedAt(entry.Job, now)
 				if err := journal.recordEvent(worker.ID, entry.Job, "failed", attempt, now); err != nil {
 					return err
 				}
@@ -98,6 +100,7 @@ func (c centralController) claim(w http.ResponseWriter, r *http.Request) {
 			if entry.TargetBinding == "" || errors.Is(err, ErrNoHost) ||
 				(err == nil && centralTargetBinding(host) != entry.TargetBinding) {
 				entry.Job.State, entry.Lease = "failed", nil
+				entry.Job.FinishedAt = centralFinishedAt(entry.Job, now)
 				if err := journal.recordEvent(worker.ID, entry.Job, "failed", attempt, now); err != nil {
 					return err
 				}
@@ -112,7 +115,7 @@ func (c centralController) claim(w http.ResponseWriter, r *http.Request) {
 			if _, err := rand.Read(nonce[:]); err != nil {
 				return err
 			}
-			entry.Lease = &centralLease{worker.ID, attempt + 1, now.Add(centralLeaseDuration), hex.EncodeToString(nonce[:])}
+			entry.Lease = &centralLease{Worker: worker.ID, Generation: attempt + 1, Deadline: now.Add(centralLeaseDuration), Token: hex.EncodeToString(nonce[:])}
 			entry.Job.State = "running"
 			if err := journal.recordEvent(worker.ID, entry.Job, "claimed", entry.Lease.Generation, now); err != nil {
 				return err
@@ -185,6 +188,7 @@ func (c centralController) workerResult(w http.ResponseWriter, r *http.Request) 
 				return errCentralLease
 			}
 			entry.Job.State, entry.Job.Counts = outcome.State, outcome.Counts
+			entry.Job.FinishedAt = centralFinishedAt(entry.Job, time.Now().UTC())
 			if err := journal.recordEvent(worker.ID, entry.Job, outcome.State, outcome.Generation, time.Now().UTC()); err != nil {
 				return err
 			}
@@ -247,9 +251,12 @@ func validCentralState(entry centralRecord) bool {
 	}
 	if lease := entry.Lease; lease != nil {
 		if !target.ValidLabel(lease.Worker) || lease.Generation < 1 || lease.Generation > maxCentralAttempts ||
-			lease.Deadline.IsZero() || entry.TargetBinding == "" || (lease.Token != "" && !planDigestPattern.MatchString(lease.Token)) {
+			lease.Renewals < 0 || lease.Renewals > centralRenewalLimit || lease.Deadline.IsZero() || entry.TargetBinding == "" || (lease.Token != "" && !planDigestPattern.MatchString(lease.Token)) {
 			return false
 		}
+	}
+	if entry.Job.FinishedAt != nil && (entry.Job.FinishedAt.Before(entry.Job.SubmittedAt) || entry.Job.State == "running" || entry.Job.State == "queued") {
+		return false
 	}
 	switch entry.Job.State {
 	case "queued":

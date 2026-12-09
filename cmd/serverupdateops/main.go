@@ -65,6 +65,12 @@ const help = `Usage: serverupdateops <command>
                     Show the active vendor snapshot and freshness
   intelligence assess [--feed FEED] ID
                     Match installed packages locally against active intelligence
+  compose plan create [--token-origin HTTPS_ORIGIN] ID PROJECT CONTAINER IMAGE@SHA256
+                    Save a read-only plan for one registered service
+  compose plan show SHA256
+                    Review the exact plan and local approval
+  compose plan approve [--token-origin HTTPS_ORIGIN] SHA256
+                    Revalidate and record local approval
   image scan --db-dir DIR SHA256_DIGEST OCI_LAYOUT
                     Verify a platform manifest and scan it with a fresh offline Trivy database
   image assess SHA256_DIGEST FILE|-

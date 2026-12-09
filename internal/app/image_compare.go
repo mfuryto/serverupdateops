@@ -46,43 +46,62 @@ func (a App) CompareComposeImage(ctx context.Context, id, project, container, im
 	if err != nil {
 		return ImageComparison{}, err
 	}
-	if !target.ValidLabel(id) || !projectName.MatchString(project) {
-		return ImageComparison{}, ErrComposeMissing
-	}
-	registered, err := a.ComposeProjects()
+	observation, err := a.inspectComposeTarget(ctx, id, project, container, transport, nil)
 	if err != nil {
 		return ImageComparison{}, err
 	}
+	return compareContainer(ctx, id, image, ref, observation.snapshot, observation.container, observation.at, resolver)
+}
+
+type composeObservation struct {
+	host      Host
+	project   ComposeProject
+	snapshot  discovery.DockerSnapshot
+	container discovery.DockerContainer
+	at        time.Time
+}
+
+func (a App) inspectComposeTarget(ctx context.Context, id, project, container string, transport ComposeDockerInspector, expected *ComposePlanEvidence) (composeObservation, error) {
+	if !target.ValidLabel(id) || !projectName.MatchString(project) {
+		return composeObservation{}, ErrComposeMissing
+	}
+	registered, err := a.ComposeProjects()
+	if err != nil {
+		return composeObservation{}, err
+	}
 	index, found := slices.BinarySearchFunc(registered.Projects, ComposeProject{HostID: id, Name: project}, compareProjects)
 	if !found {
-		return ImageComparison{}, ErrComposeMissing
+		return composeObservation{}, ErrComposeMissing
 	}
 	entry := registered.Projects[index]
 	host, err := a.Host(id)
 	if err != nil {
-		return ImageComparison{}, err
+		return composeObservation{}, err
+	}
+	if expected != nil && (host.Destination != expected.Target.Destination || host.Bastion != expected.Target.Bastion || !reflect.DeepEqual(entry, expected.Project)) {
+		return composeObservation{}, ErrComposePlanDrift
 	}
 	snapshot, err := transport.InspectDocker(ctx, host.Destination, host.Bastion)
 	if err != nil {
-		return ImageComparison{}, err
+		return composeObservation{}, err
 	}
 	observedAt := time.Now().UTC()
 	observed, err := findContainer(snapshot, container)
 	if err != nil {
-		return ImageComparison{}, err
+		return composeObservation{}, err
 	}
 	if observed.ComposeProject != project || observed.ComposeService == "" ||
 		observed.ComposeDirectory != entry.Directory || observed.ComposeFiles != strings.Join(entry.fileNames(), ",") {
-		return ImageComparison{}, ErrComposeMember
+		return composeObservation{}, ErrComposeMember
 	}
 	current, err := transport.InspectComposeFiles(ctx, host.Destination, host.Bastion, entry.Directory, entry.fileNames())
 	if err != nil {
-		return ImageComparison{}, err
+		return composeObservation{}, err
 	}
 	if !reflect.DeepEqual(current, entry.ComposeFiles) {
-		return ImageComparison{}, ErrComposeDrift
+		return composeObservation{}, ErrComposeDrift
 	}
-	return compareContainer(ctx, id, image, ref, snapshot, observed, observedAt, resolver)
+	return composeObservation{host, entry, snapshot, observed, observedAt}, nil
 }
 
 func (a App) CompareDockerImage(ctx context.Context, id, container, image string, transport DockerInspector, resolver registry.Resolver) (ImageComparison, error) {

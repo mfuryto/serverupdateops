@@ -268,7 +268,7 @@ func planFilename(digest string) string {
 	return "plan-" + digest + ".json"
 }
 
-func digestPlan(plan UpdatePlan) (string, error) {
+func digestPlan(plan any) (string, error) {
 	data, err := json.Marshal(plan)
 	if err != nil {
 		return "", err

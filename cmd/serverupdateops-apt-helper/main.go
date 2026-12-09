@@ -37,6 +37,11 @@ type entry struct {
 var invocationPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 func main() {
+	if os.Geteuid() == 0 && len(os.Args) == 1 {
+		if _, err := io.WriteString(os.Stderr, rolloutwire.HelperReady); err != nil {
+			os.Exit(1)
+		}
+	}
 	if err := run(os.Args[1:], os.Stdin, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "ServerUpdateOps APT helper refused or could not complete the request")
 		os.Exit(1)

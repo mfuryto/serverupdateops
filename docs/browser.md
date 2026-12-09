@@ -64,12 +64,33 @@ or Ubuntu package versions and the active Linux kernel settings in the
 [configuration profile](configuration-assessment.md). Prepare authentication
 and enroll each SSH host key through a trusted channel as described in the
 [inventory and SSH guide](inventory-and-ssh.md). Use an OpenSSH alias
-to configure a nondefault port, key or certificate. For a password-only
-server, enroll an SSH public key or arrange a certificate before using
-the dashboard. The SSH login can be an ordinary user account. Assessments
-run with that user's permissions. APT rollouts require the separate,
-[command-specific sudo rule](update-plans.md) for the update helper.
-The dashboard has no SSH or sudo password field.
+to configure a nondefault port, key or certificate. Assessments run with an
+ordinary SSH user's permissions.
+
+### Use passwords for one operation
+
+Enable **Use passwords for remote actions** in Inventory. Select a server and
+choose **Test SSH**, **Run assessment**, or an action in **Updates**. Review
+the destination and bastion shown in the prompt before entering the SSH
+password. Leave it blank to use the configured key or certificate. Password
+login requires OpenSSH password authentication on the destination. Bastions
+use their configured keys or certificates.
+
+For APT start, reconciliation and continuation, enter a **Sudo password**
+when the server requires it. The remote account still needs the
+[command-specific sudo rule and current APT helper](update-plans.md).
+Keep the password blank for a helper already authorized with `NOPASSWD`.
+An ordered APT rollout can use separate credential entries for each server.
+Include credentials for previously verified members when continuing a rollout
+because their results are checked again.
+
+The password fields are cleared on submission or cancel. ServerUpdateOps uses
+the credentials in process memory for that operation, including any follow-up
+SSH connections in the same operation. It does not write passwords to
+inventory, plans, rollout history, files, browser storage or logs. Enter them
+again for a later operation. Use a trusted local OS account and browser
+profile, and enroll the target's SSH host key through a trusted channel before
+using a password.
 
 Package matching uses the cached official vendor snapshot. Select a server
 and open **Updates → Vulnerability data**. The dashboard identifies its
@@ -132,7 +153,7 @@ Assessments only accept registered host IDs. The browser interface
 uses bundled assets with a restrictive content security policy and does
 not permit framing or cross-origin reads. It runs one assessment or
 maintenance operation at a time. OpenSSH keeps strict host-key checks,
-noninteractive authentication and disabled agent forwarding.
+disabled agent forwarding and noninteractive key or certificate authentication by default.
 
 Planning, approval, dispatch and reconciliation use the same Go application
 checks as the CLI. SSH commands are fixed by the Go application. OpenSSH

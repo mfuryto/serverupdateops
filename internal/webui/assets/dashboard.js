@@ -29,19 +29,125 @@ import { initializeMaintenance } from "/maintenance.js";
     }
   });
 
-  async function request(path, body, maintenanceCode) {
+  const passwordActions = new Set([
+    "vendor-detect", "vendor-refresh", "apt-plan", "apt-approve", "apt-start", "apt-continue",
+    "apt-reconcile", "compose-register", "compose-plan", "compose-approve", "compose-start",
+    "compose-reconcile", "compose-rollback",
+  ]);
+  const sudoActions = new Set(["apt-start", "apt-continue", "apt-reconcile"]);
+  const passwordDialog = byID("password-dialog");
+  const passwordRoutes = byID("password-routes");
+  const passwordForm = byID("password-form");
+  let pendingPasswords;
+
+  const field = (row, name) => row.querySelector('[data-field="' + name + '"]');
+
+  function addPasswordRoute(defaultID) {
+    const {choices, sudo} = pendingPasswords;
+    const row = byID("password-row").content.firstElementChild.cloneNode(true);
+    const picker = field(row, "route");
+    for (const host of choices) {
+      picker.add(new Option(host.id, host.id));
+    }
+    if (defaultID) picker.value = defaultID;
+    const summarize = () => {
+      field(row, "summary").textContent = route(choices.find((host) => host.id === picker.value));
+    };
+    picker.addEventListener("change", () => {
+      field(row, "ssh").value = "";
+      field(row, "sudo").value = "";
+      summarize();
+    });
+    picker.disabled = choices.length === 1;
+    field(row, "sudo-label").hidden = !sudo;
+    field(row, "remove").hidden = choices.length === 1;
+    field(row, "remove").addEventListener("click", () => {
+      row.remove();
+      byID("add-password-route").disabled = false;
+    });
+    summarize();
+    passwordRoutes.append(row);
+    byID("add-password-route").disabled = passwordRoutes.children.length >= Math.min(32, choices.length);
+  }
+
+  function collectPasswords(targetIDs, sudo) {
+    const choices = targetIDs ? targetIDs.map((id) => hosts.find((host) => host.id === id)) : hosts.slice();
+    if (choices.some((host) => !host)) throw new Error("Refresh the inventory and review the operation's server routes.");
+    if (choices.length === 0) return Promise.resolve([]);
+    if (pendingPasswords) throw new Error("Finish the current password prompt first.");
+    return new Promise((resolve, reject) => {
+      pendingPasswords = {choices, sudo, resolve, reject};
+      notice("password-status", "");
+      show("add-password-route", choices.length > 1);
+      addPasswordRoute(choices[0].id);
+      passwordDialog.showModal();
+    });
+  }
+
+  function finishPasswords() {
+    const prompt = pendingPasswords;
+    pendingPasswords = undefined;
+    passwordForm.reset();
+    passwordRoutes.replaceChildren();
+    return prompt;
+  }
+  byID("add-password-route").addEventListener("click", () => {
+    const selected = new Set(Array.from(passwordRoutes.children, (row) => field(row, "route").value));
+    const next = pendingPasswords.choices.find((host) => !selected.has(host.id));
+    if (next) addPasswordRoute(next.id);
+  });
+  byID("cancel-password").addEventListener("click", () => passwordDialog.close());
+  passwordDialog.addEventListener("close", () => {
+    if (pendingPasswords && !passwordDialog.open) finishPasswords().reject(new Error("Operation canceled."));
+  });
+  passwordForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!pendingPasswords) return;
+    const {choices, sudo} = pendingPasswords;
+    const passwords = [];
+    const used = new Set();
+    for (const row of passwordRoutes.children) {
+      const host = choices.find((entry) => entry.id === field(row, "route").value);
+      const ssh = field(row, "ssh").value;
+      const elevation = sudo ? field(row, "sudo").value : "";
+      if (!ssh && !elevation) continue;
+      const key = route(host);
+      if (used.has(key)) {
+        notice("password-status", "Enter passwords only once per SSH route.");
+        return;
+      }
+      used.add(key);
+      passwords.push({host_id: host.id, destination: host.destination, bastion: host.bastion || "",
+        ssh_password: ssh, sudo_password: elevation});
+    }
+    const prompt = finishPasswords();
+    passwordDialog.close();
+    prompt.resolve(passwords);
+  });
+
+  async function request(path, body, maintenanceCode, targetIDs) {
     const headers = { Authorization: "Bearer " + code };
     if (body) headers["Content-Type"] = "application/json";
     if (maintenanceCode) headers["X-ServerUpdateOps-Maintenance"] = maintenanceCode;
-    const response = await fetch(path, {
+    const action = path.split("/").at(-1);
+    const prompts = path === "/api/assessment" || action === "ssh-check" || passwordActions.has(action);
+    let credentials = [];
+    if (body && prompts && byID("use-passwords").checked) {
+      credentials = await collectPasswords(targetIDs || (body.host_id ? [body.host_id] : undefined), sudoActions.has(action));
+    }
+    if (credentials.length) headers["X-ServerUpdateOps-Passwords"] = "1";
+    const sent = fetch(path, {
       method: body ? "POST" : "GET",
       headers,
-      body: body ? JSON.stringify(body) : undefined,
+      body: body ? JSON.stringify(credentials.length ? {...body, credentials} : body) : undefined,
       cache: "no-store",
       credentials: "omit",
       redirect: "error",
       mode: "same-origin",
     });
+    for (const item of credentials) item.ssh_password = item.sudo_password = "";
+    credentials = [];
+    const response = await sent;
     if (!response.ok) throw new Error((await response.text()).trim());
     return response.json();
   }

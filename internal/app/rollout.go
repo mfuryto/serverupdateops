@@ -255,7 +255,7 @@ func (a App) recordRolloutResult(job *Rollout, index int, result rolloutwire.Res
 			return saveErr
 		}
 		if err != nil {
-			return fmt.Errorf("%w: %v", ErrRolloutPaused, err)
+			return fmt.Errorf("%w: %w", ErrRolloutPaused, err)
 		}
 		return ErrRolloutPaused
 	}

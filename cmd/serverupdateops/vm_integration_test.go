@@ -18,6 +18,16 @@ import (
 	"github.com/mfuryto/serverupdateops/internal/rolloutwire"
 )
 
+func TestMain(m *testing.M) {
+	if handled, success := discovery.SSHAskpass(os.Args[1:], os.Stdout); handled {
+		if success {
+			os.Exit(0)
+		}
+		os.Exit(1)
+	}
+	os.Exit(m.Run())
+}
+
 func TestCloudVMProbe(t *testing.T) {
 	config := os.Getenv("SERVERUPDATEOPS_VM_CONFIG")
 	if config == "" {
@@ -67,6 +77,24 @@ func TestCloudVMProbe(t *testing.T) {
 			if path := os.Getenv("SERVERUPDATEOPS_VM_QUALIFICATION"); path != "" {
 				qualifyGuestBinaries(t, ctx, config, path)
 			}
+			password := []byte(os.Getenv("SERVERUPDATEOPS_VM_PASSWORD"))
+			if len(password) == 0 {
+				t.Fatal("disposable VM password fixture is missing")
+			}
+			t.Cleanup(func() { clear(password) })
+			passwordContext := discovery.WithPasswords(ctx, []discovery.Password{{
+				Destination: "fixture-vm", SSH: password, Sudo: password,
+			}})
+			if _, err := a.DiscoverHost(passwordContext, "vm", ssh); err != nil {
+				t.Fatalf("verified host with OpenSSH password authentication: %v", err)
+			}
+			wrongPassword := discovery.WithPasswords(ctx, []discovery.Password{{
+				Destination: "fixture-vm", SSH: []byte("wrong-synthetic-password"),
+			}})
+			if _, err := a.DiscoverHost(wrongPassword, "vm", ssh); !errors.Is(err, discovery.ErrAuth) {
+				t.Fatalf("wrong SSH password did not fail authentication: %v", err)
+			}
+			t.Log("verified password login and rejection of an incorrect SSH password")
 			configuration, err := a.AssessConfiguration(ctx, "vm", app.LinuxBaselineProfile, ssh)
 			if err != nil || len(configuration.Checks) != 3 || configuration.Profile != app.LinuxBaselineProfile {
 				t.Fatalf("read-only kernel profile: %+v (%v)", configuration, err)
@@ -133,14 +161,14 @@ func TestCloudVMProbe(t *testing.T) {
 			}
 			installVMIntelligenceFixture(t, a, pkg.Support.Distribution, pkg.Support.Codename)
 			assertVMIntelligence(t, ctx, a, ssh, "affected")
-			job, err := a.StartRollout(ctx, []string{executable.Digest}, lostVMReply{ssh})
+			job, err := a.StartRollout(passwordContext, []string{executable.Digest}, lostVMReply{ssh})
 			if !errors.Is(err, app.ErrRolloutPaused) || len(job.Hosts) != 1 || job.Hosts[0].State != "unknown" {
 				if len(job.Hosts) == 1 && job.Hosts[0].Result != nil {
 					t.Logf("canary result: %+v", *job.Hosts[0].Result)
 				}
 				t.Fatalf("simulated lost canary reply: %+v (%v)", job, err)
 			}
-			job, err = a.ReconcileRollout(ctx, job.ID, ssh)
+			job, err = a.ReconcileRollout(passwordContext, job.ID, ssh)
 			if err != nil || job.Hosts[0].State != "verified" ||
 				job.Hosts[0].Result == nil || !job.Hosts[0].Result.NewInvocation {
 				t.Fatalf("isolated canary upgrade reconciliation: %+v (%v)", job, err)
@@ -150,7 +178,7 @@ func TestCloudVMProbe(t *testing.T) {
 				t.Fatalf("canary package did not reach expected version: %+v (%v)", upgraded.Assessment, err)
 			}
 			assertVMIntelligence(t, ctx, a, ssh, "installed_version_at_or_above_fix")
-			t.Log("verified exact canary upgrade, new active service invocation and installed source version reassessment")
+			t.Log("verified password-authenticated sudo canary, new active service invocation and installed source version reassessment")
 			return
 		}
 		if errors.Is(err, discovery.ErrKeyChanged) || errors.Is(err, discovery.ErrFacts) {

@@ -108,7 +108,7 @@ func ReadCycloneDX(input io.Reader, declaredDigest string) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	if len(raw) > maxDocument || !utf8.Valid(raw) || !safeJSON(raw) {
+	if len(raw) > maxDocument || !safeJSON(raw) {
 		return Report{}, ErrDocument
 	}
 	var document bom
@@ -244,6 +244,9 @@ func safeText(value string, limit int) bool {
 // Validate structural limits, duplicate keys (including alternate casing,
 // which Go's struct decoder treats as aliases), and trailing data.
 func safeJSON(raw []byte) bool {
+	if !utf8.Valid(raw) {
+		return false
+	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	if !readJSONValue(decoder, 0) {

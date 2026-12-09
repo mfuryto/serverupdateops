@@ -47,6 +47,10 @@ func (s SSH) Discover(ctx context.Context, destination, bastion string) (Facts, 
 }
 
 func (s SSH) run(ctx context.Context, destination, bastion, command, input string) (string, error) {
+	return s.runBounded(ctx, destination, bastion, command, input, outputLimit)
+}
+
+func (s SSH) runBounded(ctx context.Context, destination, bastion, command, input string, limit int) (string, error) {
 	if err := target.ValidateDestination(destination); err != nil {
 		return "", err
 	}
@@ -103,8 +107,8 @@ func (s SSH) run(ctx context.Context, destination, bastion, command, input strin
 		return err
 	}
 	cmd.WaitDelay = time.Second
-	stdout := limitedBuffer{overflow: cancel}
-	stderr := limitedBuffer{overflow: cancel}
+	stdout := limitedBuffer{overflow: cancel, limit: limit}
+	stderr := limitedBuffer{overflow: cancel, limit: outputLimit}
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 
 	err = cmd.Run()
@@ -174,10 +178,15 @@ type limitedBuffer struct {
 	buffer   bytes.Buffer
 	exceeded bool
 	overflow func()
+	limit    int
 }
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
-	room := outputLimit - b.buffer.Len()
+	limit := b.limit
+	if limit == 0 {
+		limit = outputLimit
+	}
+	room := limit - b.buffer.Len()
 	if len(p) > room {
 		b.exceeded = true
 		b.overflow()

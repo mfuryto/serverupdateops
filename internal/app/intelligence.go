@@ -117,7 +117,7 @@ func (a App) ImportIntelligence(input io.Reader) (IntelligenceStatus, error) {
 
 	name := "intelligence-active-" + manifest.Feed + ".json"
 	err = a.StateDir.WithLock(true, func(tx local.Tx) error {
-		current, err := readIntelligenceSnapshot(tx, name, manifest.Feed, key)
+		current, err := readIntelligenceSnapshot(tx, name, manifest.Feed, key, nil)
 		if err == nil {
 			if current.Manifest.Distribution != manifest.Distribution || current.Manifest.Release != manifest.Release {
 				return ErrIntelligenceScope
@@ -160,7 +160,7 @@ func (a App) IntelligenceStatus(feed string) (IntelligenceStatus, error) {
 	}
 	err = a.StateDir.WithLock(false, func(tx local.Tx) error {
 		var err error
-		result, err = readIntelligenceSnapshot(tx, "intelligence-active-"+feed+".json", feed, key)
+		result, err = readIntelligenceSnapshot(tx, "intelligence-active-"+feed+".json", feed, key, nil)
 		return err
 	})
 	if errors.Is(err, os.ErrNotExist) {
@@ -169,7 +169,7 @@ func (a App) IntelligenceStatus(feed string) (IntelligenceStatus, error) {
 	return result, err
 }
 
-func readIntelligenceSnapshot(tx local.Tx, name, feed string, key ed25519.PublicKey) (IntelligenceStatus, error) {
+func readIntelligenceSnapshot(tx local.Tx, name, feed string, key ed25519.PublicKey, advisories *[]intelligence.Advisory) (IntelligenceStatus, error) {
 	var snapshot intelligenceSnapshot
 	data, err := tx.ReadLimit(name, local.MaxSnapshotSize)
 	if errors.Is(err, os.ErrNotExist) {
@@ -195,6 +195,9 @@ func readIntelligenceSnapshot(tx local.Tx, name, feed string, key ed25519.Public
 	}
 	if err := bundle.Verify(key); err != nil {
 		return IntelligenceStatus{}, fmt.Errorf("%w: %v", ErrIntelligenceState, err)
+	}
+	if advisories != nil {
+		*advisories = bundle.Advisories()
 	}
 	return intelligenceStatus(bundle, snapshot.ActivatedAt, time.Now().UTC()), nil
 }

@@ -56,7 +56,8 @@ type Manifest struct {
 
 type Advisory struct {
 	ID            string `json:"id"`
-	SourcePackage string `json:"source_package"`
+	SourcePackage string `json:"source_package,omitempty"`
+	BinaryPackage string `json:"binary_package,omitempty"`
 	Status        string `json:"status"`
 	FixedVersion  string `json:"fixed_version,omitempty"`
 	Severity      string `json:"severity"`
@@ -70,7 +71,7 @@ type Envelope struct {
 
 type Bundle struct {
 	manifest                 Manifest
-	count                    int
+	advisories               []Advisory
 	manifestBytes, signature []byte
 	encodedPayload           string
 }
@@ -128,16 +129,18 @@ func (b *Bundle) Verify(key ed25519.PublicKey) error {
 	if Fingerprint(payload) != b.manifest.PayloadSHA256 {
 		return ErrChecksum
 	}
-	count, err := validatePayload(payload)
+	advisories, err := validatePayload(payload)
 	if err == nil {
-		b.count = count
+		b.advisories = advisories
 	}
 	return err
 }
 
 func (b Bundle) Manifest() Manifest { return b.manifest }
 
-func (b Bundle) AdvisoryCount() int { return b.count }
+func (b Bundle) AdvisoryCount() int { return len(b.advisories) }
+
+func (b Bundle) Advisories() []Advisory { return slices.Clone(b.advisories) }
 
 func (m Manifest) Freshness(now time.Time) error {
 	if m.GeneratedAt.After(now.Add(clockSkew)) {
@@ -170,42 +173,48 @@ func decodeBase64(encoded string, max int) ([]byte, bool) {
 	return data, err == nil && len(data) <= max && base64.StdEncoding.EncodeToString(data) == encoded
 }
 
-func validatePayload(data []byte) (int, error) {
+func validatePayload(data []byte) ([]Advisory, error) {
 	var payload struct {
 		SchemaVersion int               `json:"schema_version"`
 		Advisories    []json.RawMessage `json:"advisories"`
 	}
 	if !decodeObject(data, &payload, "schema_version", "advisories") {
-		return 0, ErrInvalid
+		return nil, ErrInvalid
 	}
 	if payload.SchemaVersion != Version {
-		return 0, ErrVersion
+		return nil, ErrVersion
 	}
 	if payload.Advisories == nil || len(payload.Advisories) > maxAdvisories {
-		return 0, ErrInvalid
+		return nil, ErrInvalid
 	}
 	seen := make(map[[2]string]bool, len(payload.Advisories))
+	advisories := make([]Advisory, 0, len(payload.Advisories))
 	for _, entry := range payload.Advisories {
 		var advisory Advisory
 		if !decodeObject(entry, &advisory, "id", "source_package", "status", "fixed_version", "severity") ||
-			!advisoryID.MatchString(advisory.ID) || !sourceName.MatchString(advisory.SourcePackage) ||
-			!slices.Contains([]string{"critical", "high", "medium", "low", "unknown"}, advisory.Severity) ||
-			!validAdvisoryStatus(advisory) {
-			return 0, ErrInvalid
+			!validAdvisory(advisory) {
+			return nil, ErrInvalid
 		}
 		key := [2]string{advisory.ID, advisory.SourcePackage}
 		if seen[key] {
-			return 0, ErrInvalid
+			return nil, ErrInvalid
 		}
 		seen[key] = true
+		advisories = append(advisories, advisory)
 	}
-	return len(seen), nil
+	return advisories, nil
+}
+
+func validAdvisory(advisory Advisory) bool {
+	return advisoryID.MatchString(advisory.ID) && sourceName.MatchString(advisory.SourcePackage) &&
+		slices.Contains([]string{"critical", "high", "medium", "low", "unknown"}, advisory.Severity) &&
+		validAdvisoryStatus(advisory)
 }
 
 func validAdvisoryStatus(advisory Advisory) bool {
 	switch advisory.Status {
 	case "fixed":
-		return debVersion.MatchString(advisory.FixedVersion)
+		return ValidVersion(advisory.FixedVersion)
 	case "affected", "not_affected", "unknown":
 		return advisory.FixedVersion == ""
 	default:

@@ -1,7 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -10,6 +14,7 @@ import (
 
 	"github.com/mfuryto/serverupdateops/internal/app"
 	"github.com/mfuryto/serverupdateops/internal/discovery"
+	"github.com/mfuryto/serverupdateops/internal/intelligence"
 	"github.com/mfuryto/serverupdateops/internal/rolloutwire"
 )
 
@@ -111,6 +116,8 @@ func TestCloudVMProbe(t *testing.T) {
 			if err != nil || before.Assessment.Installed != "1.0" || executable.Plan.Package.Candidate != "2.0" {
 				t.Fatalf("planning or approval changed the fixture baseline: %+v (%v)", before.Assessment, err)
 			}
+			installVMIntelligenceFixture(t, a, pkg.Support.Distribution, pkg.Support.Codename)
+			assertVMIntelligence(t, ctx, a, ssh, "affected")
 			job, err := a.StartRollout(ctx, []string{executable.Digest}, lostVMReply{ssh})
 			if !errors.Is(err, app.ErrRolloutPaused) || len(job.Hosts) != 1 || job.Hosts[0].State != "unknown" {
 				if len(job.Hosts) == 1 && job.Hosts[0].Result != nil {
@@ -127,7 +134,8 @@ func TestCloudVMProbe(t *testing.T) {
 			if err != nil || upgraded.Assessment.Installed != "2.0" {
 				t.Fatalf("canary package did not reach expected version: %+v (%v)", upgraded.Assessment, err)
 			}
-			t.Log("verified exact canary upgrade and new active service invocation")
+			assertVMIntelligence(t, ctx, a, ssh, "installed_version_at_or_above_fix")
+			t.Log("verified exact canary upgrade, new active service invocation and installed source version reassessment")
 			return
 		}
 		if errors.Is(err, discovery.ErrKeyChanged) || errors.Is(err, discovery.ErrFacts) {
@@ -159,4 +167,40 @@ func (l lostVMTransaction) RunAPTTransaction(ctx context.Context, destination, b
 		return rolloutwire.Result{}, context.DeadlineExceeded
 	}
 	return result, err
+}
+
+func installVMIntelligenceFixture(t *testing.T, a app.App, distribution, codename string) {
+	t.Helper()
+	const feed = "vm-fixture"
+	const payload = `{"schema_version":1,"advisories":[{"id":"FIXTURE-001","source_package":"serverupdateops-rollout-fixture","status":"fixed","fixed_version":"2.0","severity":"high"}]}`
+	key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+	public := key.Public().(ed25519.PublicKey)
+	encode := base64.StdEncoding.EncodeToString
+	if err := a.TrustIntelligence(feed, encode(public)); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	manifest, err := json.Marshal(intelligence.Manifest{
+		SchemaVersion: 1, Feed: feed, Sequence: 1, Distribution: distribution, Release: codename,
+		Signer: intelligence.Fingerprint(public), PayloadSHA256: intelligence.Fingerprint([]byte(payload)),
+		GeneratedAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := json.Marshal(intelligence.Envelope{Manifest: encode(manifest), Payload: encode([]byte(payload)), Signature: encode(ed25519.Sign(key, manifest))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.ImportIntelligence(bytes.NewReader(bundle)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertVMIntelligence(t *testing.T, ctx context.Context, a app.App, ssh discovery.SSH, want string) {
+	t.Helper()
+	result, err := a.AssessIntelligence(ctx, "vm", "vm-fixture", ssh)
+	if err != nil || result.InstalledPackages < 1 || len(result.Findings) != 1 || result.Findings[0].Result != want {
+		t.Fatalf("unexpected VM intelligence assessment: %+v (%v), want %s", result, err, want)
+	}
 }

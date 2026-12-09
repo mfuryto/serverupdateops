@@ -41,6 +41,7 @@
       <p id="inventory-count" class="muted"></p>
       <ul id="hosts" class="hosts"></ul>
       <label class="password-choice"><input id="use-passwords" type="checkbox"> Use passwords for remote actions</label>
+      <button id="forget-passwords" class="secondary" type="button" hidden>Forget remembered passwords</button>
       <p id="inventory-empty" class="muted" hidden>Add a server using an SSH alias or IP address.</p>
     </aside>
 
@@ -197,6 +198,16 @@
             </div>
           </section>
 
+          <section id="apt-helper-workflow" class="panel" hidden>
+            <h2>Install or update the APT helper</h2>
+            <p class="muted">Select an enrolled server and a signed helper bundle. The server verifies its signature and sequence before replacing the helper.</p>
+            <form id="apt-helper-form" class="operation-form">
+              <label class="wide">Signed helper bundle <input name="bundle" type="file" accept=".json,application/json" required></label>
+              <label class="wide">Verified SSH host public key <input name="host-key" maxlength="128" placeholder="ssh-ed25519 AAAA…" required></label>
+              <button type="submit" class="secondary">Review helper installation</button>
+            </form>
+          </section>
+
           <section id="apt-rollout-workflow" class="panel" hidden>
             <h2>Review an APT rollout</h2>
             <form id="apt-rollout-form" class="operation-form">
@@ -301,6 +312,7 @@
     <p id="password-help" class="muted">Check the exact SSH route for each password. Leave a field blank to use the configured authentication for that server.</p>
     <form id="password-form" autocomplete="off">
       <div id="password-routes"></div>
+      <label class="password-choice"><input id="remember-passwords" type="checkbox"> Remember these passwords in this tab for 10 minutes</label>
       <p id="password-status" class="notice" role="status" hidden></p>
       <div class="dialog-actions">
         <button id="add-password-route" class="secondary" type="button">Add another server</button>

@@ -23,7 +23,7 @@ import (
 
 const (
 	baseDir     = "/var/lib/serverupdateops"
-	ledgerFile  = "transactions.json"
+	ledgerFile  = rolloutwire.HelperTransactionsFile
 	guardEnv    = "SERVERUPDATEOPS_APT_GUARD"
 	maxArtifact = 512 << 20
 )
@@ -74,7 +74,7 @@ func run(args []string, input io.Reader, output io.Writer) error {
 	if !authorized(request.Change) || !protectedDirectory(baseDir) {
 		return json.NewEncoder(output).Encode(result)
 	}
-	err := local.Store(filepath.Join(baseDir, "apt-transactions")).WithLock(true, func(tx local.Tx) error {
+	err := local.Store(rolloutwire.HelperTransactionsDir).WithLock(true, func(tx local.Tx) error {
 		var entries []entry
 		data, err := tx.Read(ledgerFile)
 		if err == nil {

@@ -131,7 +131,14 @@ cat > "$fixture/rollout-policy.json" <<DATA
 DATA
 fixture_password=$(openssl rand -hex 24)
 fixture_password_hash=$(printf '%s\n' "$fixture_password" | openssl passwd -6 -stdin)
-printf 'probe ALL=(root) PASSWD: /usr/libexec/serverupdateops-apt-helper ""\n' > "$fixture/sudoers"
+printf 'probe ALL=(root) PASSWD: /usr/libexec/serverupdateops-apt-helper "", /usr/libexec/serverupdateops-apt-helper-installer ""\n' > "$fixture/sudoers"
+CGO_ENABLED=0 go build -trimpath -o "$fixture/apt-helper-installer" ./cmd/serverupdateops-apt-helper-installer
+openssl genpkey -algorithm ED25519 -out "$fixture/helper-signer.pem"
+openssl pkey -in "$fixture/helper-signer.pem" -pubout -out "$fixture/helper-public.pem"
+"$fixture/apt-helper-installer" bundle "$fixture/helper-signer.pem" \
+  "$qualification/previous/serverupdateops-apt-helper" amd64 1 > "$fixture/helper-first.json"
+"$fixture/apt-helper-installer" bundle "$fixture/helper-signer.pem" \
+  "$fixture/apt-helper" amd64 2 > "$fixture/helper-update.json"
 
 for repo in fresh stale; do
   published=$(date -uR)
@@ -210,7 +217,8 @@ seed_file() {
   printf 'write_files:\n'
   seed_file "$fixture/fixture.asc" "$fixture_root/fixture.asc"
   seed_file "$fixture/sources.list" "$sources"
-  seed_file "$fixture/apt-helper" /usr/libexec/serverupdateops-apt-helper 0755
+  seed_file "$fixture/apt-helper-installer" /usr/libexec/serverupdateops-apt-helper-installer 0755
+  seed_file "$fixture/helper-public.pem" /etc/serverupdateops/apt-helper-signing.pem
   seed_file "$fixture/rollout-policy.json" /etc/serverupdateops/apt-rollout.json
   seed_file "$fixture/sudoers" /etc/sudoers.d/serverupdateops-fixture 0440
   seed_file "$fixture/rollout-1.0.deb" "$fixture_root/rollout-1.0.deb"
@@ -268,6 +276,7 @@ qemu_pid=$!
 if ! SERVERUPDATEOPS_VM_CONFIG="$fixture/ssh_config" SERVERUPDATEOPS_VM_OS="$1" \
   SERVERUPDATEOPS_VM_VERSION="$version" SERVERUPDATEOPS_VM_HOST_KEY="$host_public" \
   SERVERUPDATEOPS_VM_QUALIFICATION="$fixture/qualification.tar.gz" \
+  SERVERUPDATEOPS_VM_HELPER_FIRST="$fixture/helper-first.json" SERVERUPDATEOPS_VM_HELPER_UPDATE="$fixture/helper-update.json" \
   SERVERUPDATEOPS_VM_ARTIFACT="$artifact" SERVERUPDATEOPS_VM_PASSWORD="$fixture_password" go test -timeout 20m ./cmd/serverupdateops -run '^TestCloudVMProbe$' -v -count=1; then
   cat "$fixture/qemu.log" >&2
   if [[ -f "$fixture/serial.log" ]]; then tail -80 "$fixture/serial.log" >&2; fi

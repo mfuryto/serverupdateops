@@ -76,7 +76,7 @@ func clearPasswords(passwords []discovery.Password) {
 
 func passwordAction(action string) (ssh, sudo bool) {
 	switch action {
-	case "apt-start", "apt-continue", "apt-reconcile":
+	case "apt-start", "apt-continue", "apt-reconcile", "apt-helper-install":
 		return true, true
 	case "vendor-refresh", "apt-plan", "apt-approve", "compose-register", "compose-plan",
 		"compose-approve", "compose-start", "compose-reconcile", "compose-rollback":

@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"math/big"
 	"net/http"
@@ -68,9 +69,9 @@ func TestCentralLabMutualTLSAndScopedRequests(t *testing.T) {
 		{"id":"replacement","role":"worker","certificate_sha256":"` + fingerprint(replacementCert) + `","hosts":["fixture-one"]},
 		{"id":"lab-auditor","role":"auditor","certificate_sha256":"` + fingerprint(auditorCert) + `","hosts":["fixture-one"]},
 		{"id":"other-auditor","role":"auditor","certificate_sha256":"` + fingerprint(otherAuditCert) + `","hosts":["fixture-two"]}]}`
-	start := func() *httptest.Server {
+	start := func(controller App) *httptest.Server {
 		t.Helper()
-		handler, err := a.CentralHandler(strings.NewReader(policy))
+		handler, err := controller.CentralHandler(strings.NewReader(policy))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -80,7 +81,7 @@ func TestCentralLabMutualTLSAndScopedRequests(t *testing.T) {
 		t.Cleanup(server.Close)
 		return server
 	}
-	server := start()
+	server := start(a)
 	makeClient := func(server *httptest.Server, certs ...tls.Certificate) *http.Client {
 		config := server.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
 		config.Certificates = certs
@@ -132,7 +133,7 @@ func TestCentralLabMutualTLSAndScopedRequests(t *testing.T) {
 	request(server, makeClient(server, observer), "GET", path, "", 404)
 	request(server, pc, "GET", path, "", 200)
 	request(server, pc, "POST", post, "fixture-two", 409)
-	restarted := start()
+	restarted := start(a)
 	replay := request(restarted, makeClient(restarted, planner), "POST", post, "fixture-one", 200)
 	if string(raw) != string(replay) {
 		t.Fatalf("restart did not preserve idempotent response")
@@ -146,6 +147,46 @@ func TestCentralLabMutualTLSAndScopedRequests(t *testing.T) {
 		t.Fatalf("unexpected first claim: %s", raw)
 	}
 	request(restarted, newWorker, "POST", "/v1/worker/claim", "", 204)
+	backupDir := filepath.Join(t.TempDir(), "backup")
+	if summary, err := a.BackupCentral(t.Context(), backupDir, "fixture"); err != nil || summary.Requests != 1 {
+		t.Fatalf("backup failed: %+v %v", summary, err)
+	}
+	if _, err := a.BackupCentral(t.Context(), backupDir, "fixture"); !errors.Is(err, ErrCentralBackupExists) {
+		t.Fatalf("existing backup replaced: %v", err)
+	}
+	restored := App{ConfigDir: a.ConfigDir, StateDir: local.Store(filepath.Join(t.TempDir(), "restored"))}
+	if err := restored.WithCentralController(func() error {
+		if _, err := restored.RestoreCentral(t.Context(), backupDir, "fixture"); !errors.Is(err, ErrCentralControllerActive) {
+			t.Fatalf("restore while controller lock held: %v", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	summary, err := restored.RestoreCentral(t.Context(), backupDir, "fixture")
+	if err != nil || summary.Interrupted != 1 {
+		t.Fatalf("restore did not invalidate running work: %+v %v", summary, err)
+	}
+	if _, err := restored.RestoreCentral(t.Context(), backupDir, "fixture"); !errors.Is(err, ErrCentralRestoreExists) {
+		t.Fatalf("existing restored or live journal was replaced: %v", err)
+	}
+	restoredServer := start(restored)
+	restoredPlanner := makeClient(restoredServer, planner)
+	restoredRaw := request(restoredServer, restoredPlanner, "GET", path, "", 200)
+	var restoredJob centralJob
+	if json.Unmarshal(restoredRaw, &restoredJob) != nil || restoredJob.State != "interrupted" {
+		t.Fatalf("restored job disposition: %s", restoredRaw)
+	}
+	staleReply, err := centralWorkerRequest(t.Context(), makeClient(restoredServer, worker), restoredServer.URL+"/v1/worker/jobs/"+first.ID+"/result",
+		[]byte(`{"generation":1,"state":"failed","lease_token":"`+first.Token+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	staleReply.Body.Close()
+	if staleReply.StatusCode != 409 {
+		t.Fatalf("restored controller accepted a pre-backup lease")
+	}
+
 	// Simulate a missed lease deadline without delaying the test.
 	store := local.Store(filepath.Join(string(a.StateDir), "central"))
 	if err := store.WithLock(false, func(tx local.Tx) error {
@@ -168,7 +209,7 @@ func TestCentralLabMutualTLSAndScopedRequests(t *testing.T) {
 		t.Fatalf("replacement did not complete the expired assignment: %v %v", processed, err)
 	}
 	reply, err := centralWorkerRequest(t.Context(), oldWorker, restarted.URL+"/v1/worker/jobs/"+first.ID+"/result",
-		[]byte(`{"generation":1,"state":"failed"}`))
+		[]byte(`{"generation":1,"state":"failed","lease_token":"`+first.Token+`"}`))
 	if err != nil {
 		t.Fatal(err)
 	}

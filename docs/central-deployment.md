@@ -215,3 +215,34 @@ The controller exposes events from the last 30 days and keeps at most
 The event cap applies independently of the request store cap. An audit
 export is a scoped view of controller records, with integrity depending on
 the controller's trusted local storage.
+
+### Back up and restore the controller journal
+
+```sh
+serverupdateops central backup /absolute/private/backup-directory lab-copy
+serverupdateops central restore /absolute/private/backup-directory lab-copy
+```
+
+Backup creates a named snapshot from a consistent journal read. The backup
+directory and files use the private local store. Existing backup names are
+preserved. The artifact contains a capture timestamp, the canonical journal
+and its SHA-256 digest. This digest detects accidental corruption. Protect the
+backup and its transport using operator-managed storage and access controls.
+
+Restore verifies the digest and validates the embedded journal before
+creating state. Use a stopped controller and a new local state directory.
+Restore refuses to replace a central journal, including a corrupt journal.
+The lab listener and restore share an exclusive controller lock.
+
+Queued requests retain their identity and can be claimed after startup.
+Requests running at the snapshot are recorded as interrupted, with recovery
+events in the audit journal. Review and submit interrupted work under a fresh
+idempotency key. Restore clears previous lease tokens; every new claim
+receives a new random token even if its generation number appears in a
+discarded history. Upgrade the worker and controller together for the
+token-bearing result contract. Start a fresh audit export cursor for the
+restored history and retain prior exports separately.
+
+The snapshot covers the central request and audit journal. Provision the
+inventory, role mapping, TLS certificates, and worker credentials separately.
+The restore operation has no automatic startup or worker dispatch.

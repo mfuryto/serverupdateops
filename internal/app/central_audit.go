@@ -79,6 +79,10 @@ func validCentralAudit(journal centralJournal) bool {
 				return false
 			}
 		case "failed":
+		case "restore_interrupted":
+			if event.ActorID != centralRecoveryActor || event.Generation == 0 {
+				return false
+			}
 		default:
 			return false
 		}

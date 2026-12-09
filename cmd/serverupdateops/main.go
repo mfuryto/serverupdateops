@@ -105,6 +105,10 @@ const help = `Usage: serverupdateops <command>
                     Start the loopback central lab API
   central work --cert FILE --key FILE --server-ca FILE
                     Claim and run one read-only lab assessment
+  central backup ABSOLUTE_DIRECTORY NAME
+                    Save a validated private snapshot of the central journal
+  central restore ABSOLUTE_DIRECTORY NAME
+                    Restore into an empty central state directory
   tui               Open the interactive local status view
   help              Show this help
 `
@@ -160,7 +164,7 @@ func run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 		return runSchedule(ctx, args[1:], input, output, diagnostics)
 	}
 	if len(args) != 0 && args[0] == "central" {
-		return runCentral(ctx, args[1:], diagnostics)
+		return runCentral(ctx, args[1:], output, diagnostics)
 	}
 	command := strings.Join(args, " ")
 	switch command {

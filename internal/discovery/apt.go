@@ -22,7 +22,13 @@ case "$requested" in
   *:*) selector=$requested ;;
   *) selector=$requested:$native ;;
 esac
-record=$(dpkg-query --admindir=/var/lib/dpkg -W -f='${Package}\t${Architecture}\t${Version}\t${db:Status-Abbrev}\n' -- "$selector" 2>/dev/null) || [ "$?" -eq 1 ]
+package_record() {
+  dpkg-query --admindir=/var/lib/dpkg -W -f='${Package}\t${Architecture}\t${Version}\t${db:Status-Abbrev}\n' -- "$1" 2>/dev/null
+}
+record=$(package_record "$selector") || [ "$?" -eq 1 ]
+if [ -z "$record" ]; then
+  record=$(package_record "${selector%:*}:all") || [ "$?" -eq 1 ]
+fi
 policy=$(apt-cache -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= policy -- "$selector")
 installed=$(printf '%s\n' "$policy" | awk '$1 == "Installed:" {print $2}')
 candidate=$(printf '%s\n' "$policy" | awk '$1 == "Candidate:" {print $2}')

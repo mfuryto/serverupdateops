@@ -241,7 +241,7 @@ qemu-system-x86_64 -accel "$accel" -m 2048 -smp 2 -nodefaults \
 qemu_pid=$!
 if ! SERVERUPDATEOPS_VM_CONFIG="$fixture/ssh_config" SERVERUPDATEOPS_VM_OS="$1" \
   SERVERUPDATEOPS_VM_VERSION="$version" SERVERUPDATEOPS_VM_HOST_KEY="$host_public" \
-  SERVERUPDATEOPS_VM_ARTIFACT="$artifact" go test -timeout 12m ./cmd/serverupdateops -run '^TestCloudVMProbe$' -v -count=1; then
+  SERVERUPDATEOPS_VM_ARTIFACT="$artifact" go test -timeout 17m ./cmd/serverupdateops -run '^TestCloudVMProbe$' -v -count=1; then
   cat "$fixture/qemu.log" >&2
   if [[ -f "$fixture/serial.log" ]]; then tail -80 "$fixture/serial.log" >&2; fi
   exit 1

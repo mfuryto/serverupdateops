@@ -16,6 +16,7 @@ Phase 6 adds [vendor vulnerability feeds, signed offline import, and installed p
 Phase 7 adds [verified offline OCI image scans and CycloneDX evidence](docs/image-assessment.md).
 Phase 8 adds [controlled Compose rollout, health verification and rollback](docs/compose-rollout.md).
 Phase 9 adds [read-only configuration baselines, drift comparison and remediation verification](docs/configuration-assessment.md).
+Phase 10 starts with [local maintenance schedule evaluation](docs/scheduling.md).
 
 ## Run locally
 

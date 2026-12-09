@@ -86,9 +86,12 @@ because their results are checked again.
 
 The password fields are cleared on submission or cancel. ServerUpdateOps uses
 the credentials in process memory for that operation, including any follow-up
-SSH connections in the same operation. It does not write passwords to
-inventory, plans, rollout history, files, browser storage or logs. Enter them
-again for a later operation. Use a trusted local OS account and browser
+SSH connections in the same operation. Select **Remember these passwords in
+this tab for 10 minutes** to prefill the next prompt for the same route and
+credential type. You still review each operation. The tab discards remembered
+passwords on expiry, reload or when you choose **Forget remembered passwords**.
+ServerUpdateOps does not write passwords to inventory, plans, rollout history,
+files, browser storage or logs. Use a trusted local OS account and browser
 profile, and enroll the target's SSH host key through a trusted channel before
 using a password.
 
@@ -106,6 +109,21 @@ The count is per affected package/advisory match. The dashboard shows up to
 for application exposure or business impact. A version in the advisory
 describes a vendor fix, and available APT candidates require a separate
 [APT assessment](apt-assessment.md).
+
+## Install or update the APT helper
+
+Enroll each Debian or Ubuntu target once using trusted provisioning. Deploy
+the [scoped installer, signing key and sudo rule](apt-helper-installation.md)
+through your existing configuration management or image build. Subsequent
+helper installations and updates can run from the browser.
+
+Select an enrolled server and open **Updates → APT updates → Install or update
+the APT helper**. Select the signed bundle, enter the independently verified
+Ed25519 SSH host public key, review the route and sequence, and confirm the
+full digest with the maintenance code. If the installer requires a sudo
+password, enable **Use passwords for remote actions**. The dashboard reads
+the installed executable's digest back over the pinned SSH connection before
+reporting success. A helper installation does not authorize a package update.
 
 ## Plan and execute updates
 

@@ -228,6 +228,7 @@ export function initializeMaintenance(request, showAssessment) {
     show("vendor-workflow", value === "vendor");
     show("apt-workflow", value === "apt");
     show("apt-rollout-workflow", value === "apt");
+    show("apt-helper-workflow", value === "apt");
     show("compose-workflow", value === "compose");
     show("plan-workflow", value !== "vendor");
     show("rollout-workflow", value !== "vendor");
@@ -244,7 +245,9 @@ export function initializeMaintenance(request, showAssessment) {
       if ((result.id && result.hosts) || (result.plan_digest && result.state)) renderRollout(result);
       if (job.action === "compose-register" && !job.error) await loadProjects();
     }
-    if (job.action === "vendor-refresh" && result) {
+    if (job.action === "apt-helper-install" && result) {
+      message("APT helper installed and verified at sequence " + result.sequence + " · " + result.sha256);
+    } else if (job.action === "vendor-refresh" && result) {
       if (sameRoute(result.release, host)) {
         detected = result.release;
         detectionError = "";
@@ -390,6 +393,28 @@ export function initializeMaintenance(request, showAssessment) {
     const input = {host_id: id, package: value(fields, "package"), security_only: fields.namedItem("security-only").checked};
     if (Object.values(execution).some(Boolean)) input.execution = execution;
     run("apt-plan", input);
+  });
+  submit("apt-helper-form", async (fields) => {
+    if (!selectedHost()) return;
+    const reviewed = host;
+    const key = value(fields, "host-key");
+    const file = fields.namedItem("bundle").files[0];
+    try {
+      if (!file || file.size > 11_189_000) throw new Error("Choose a signed helper bundle under 11 MiB.");
+      const bundle = JSON.parse(await file.text());
+      if (!/^[a-f0-9]{64}$/.test(bundle?.sha256) || !Number.isSafeInteger(bundle.sequence) ||
+          bundle.sequence < 1 || !["amd64", "arm64"].includes(bundle.architecture)) {
+        throw new Error("The file is not a valid helper bundle.");
+      }
+      if (reviewed !== host) throw new Error("The selected server changed. Review the helper installation again.");
+      const destination = reviewed.destination + (reviewed.bastion ? " via " + reviewed.bastion : "");
+      ask("apt-helper-install", {
+        host_id: reviewed.id, destination: reviewed.destination, bastion: reviewed.bastion || "", host_key: key, bundle,
+      }, bundle.sha256, "Install APT helper",
+      "Sequence " + bundle.sequence + " · " + bundle.architecture + " · " + reviewed.id + " (" + destination + ").");
+    } catch (error) {
+      message(error.message);
+    }
   });
   submit("compose-register-form", (fields) => {
     const id = selectedHost();

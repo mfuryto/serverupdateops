@@ -14,6 +14,7 @@ import (
 
 	"github.com/mfuryto/serverupdateops/internal/app"
 	"github.com/mfuryto/serverupdateops/internal/discovery"
+	"github.com/mfuryto/serverupdateops/internal/helperbundle"
 	"github.com/mfuryto/serverupdateops/internal/intelligence"
 	"github.com/mfuryto/serverupdateops/internal/rolloutwire"
 )
@@ -95,6 +96,7 @@ func TestCloudVMProbe(t *testing.T) {
 				t.Fatalf("wrong SSH password did not fail authentication: %v", err)
 			}
 			t.Log("verified password login and rejection of an incorrect SSH password")
+			verifyVMHelperInstallation(t, passwordContext, a, ssh)
 			configuration, err := a.AssessConfiguration(ctx, "vm", app.LinuxBaselineProfile, ssh)
 			if err != nil || len(configuration.Checks) != 3 || configuration.Profile != app.LinuxBaselineProfile {
 				t.Fatalf("read-only kernel profile: %+v (%v)", configuration, err)
@@ -190,6 +192,39 @@ func TestCloudVMProbe(t *testing.T) {
 		case <-time.After(2 * time.Second):
 		}
 	}
+}
+
+func verifyVMHelperInstallation(t *testing.T, ctx context.Context, a app.App, transport discovery.SSH) {
+	t.Helper()
+	host, err := a.Host("vm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := os.Getenv("SERVERUPDATEOPS_VM_HOST_KEY")
+	loadBundle := func(name string) helperbundle.Bundle {
+		t.Helper()
+		file, err := os.Open(os.Getenv(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer file.Close()
+		b, err := helperbundle.Decode(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	first := loadBundle("SERVERUPDATEOPS_VM_HELPER_FIRST")
+	update := loadBundle("SERVERUPDATEOPS_VM_HELPER_UPDATE")
+	for _, bundle := range []helperbundle.Bundle{first, update} {
+		if result, err := a.InstallAPTHelper(ctx, host, key, bundle, transport); err != nil || result.Digest != bundle.Digest {
+			t.Fatalf("signed helper installation at sequence %d: %+v (%v)", bundle.Sequence, result, err)
+		}
+	}
+	if _, err := a.InstallAPTHelper(ctx, host, key, first, transport); !errors.Is(err, discovery.ErrHelperInstall) {
+		t.Fatalf("expected a rejected helper downgrade: %v", err)
+	}
+	t.Log("verified signed helper first installation, update, readback and downgrade rejection")
 }
 
 type lostVMReply struct{ discovery.SSH }

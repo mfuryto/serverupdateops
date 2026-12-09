@@ -35,14 +35,7 @@ func (s SSH) RunAPTTransaction(ctx context.Context, destination, bastion string,
 	if request.Operation == "apply" {
 		s.timeout = 8 * time.Minute
 	}
-	command := "exec /usr/bin/sudo -n -- " + rolloutwire.HelperPath
-	var exchange *sudoExchange
-	if len(routePassword(ctx, destination, bastion).Sudo) != 0 {
-		prompt := "serverupdateops-sudo-" + hex.EncodeToString(randomChallenge()) + ":"
-		command = "exec /usr/bin/sudo -S -k -p " + prompt + " -- " + rolloutwire.HelperPath
-		exchange = &sudoExchange{prompt: []byte(prompt), events: make(chan bool, 4)}
-	}
-	output, err := s.runSSH(ctx, destination, bastion, command, string(data)+"\n", outputLimit, exchange)
+	output, err := s.runPrivileged(ctx, destination, bastion, rolloutwire.HelperPath, string(data)+"\n")
 	if err != nil {
 		return rolloutwire.Result{}, err
 	}
@@ -51,4 +44,15 @@ func (s SSH) RunAPTTransaction(ctx context.Context, destination, bastion string,
 		return rolloutwire.Result{}, ErrTransport
 	}
 	return result, nil
+}
+
+func (s SSH) runPrivileged(ctx context.Context, destination, bastion, path, input string) (string, error) {
+	command := "exec /usr/bin/sudo -n -- " + path
+	var exchange *sudoExchange
+	if len(routePassword(ctx, destination, bastion).Sudo) != 0 {
+		prompt := "serverupdateops-sudo-" + hex.EncodeToString(randomChallenge()) + ":"
+		command = "exec /usr/bin/sudo -S -k -p " + prompt + " -- " + path
+		exchange = &sudoExchange{prompt: []byte(prompt), events: make(chan bool, 4)}
+	}
+	return s.runSSH(ctx, destination, bastion, command, input, outputLimit, exchange)
 }

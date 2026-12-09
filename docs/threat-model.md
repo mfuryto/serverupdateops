@@ -60,6 +60,14 @@ SSH route and operation. OpenSSH obtains the login password through a
 one-use, same-user socket after verifying the host key. APT sudo uses the exact
 helper command with timestamp caching disabled. Wait for the sudo prompt
 before sending the password and for helper readiness before sending the
-transaction. Passwords remain in operation memory. The local OS account,
-browser environment, OpenSSH configuration and authenticated target remain
-trusted.
+transaction. Passwords remain in operation memory. An explicit browser
+opt-in remembers them in the current tab for up to ten minutes, scoped to
+the reviewed route and credential type. The local OS account, browser
+environment, OpenSSH configuration and authenticated target remain trusted.
+
+An enrolled installer uses its own no-arguments sudo rule. It verifies the
+digest, architecture and increasing sequence of a bundle signed by a
+root-provisioned Ed25519 key and shares the root APT transaction lock.
+The browser confirms the exact digest and independently pinned host key,
+then checks the installed digest over that pinned route. The signing account
+and root provisioning are trusted to approve code that will run as root.

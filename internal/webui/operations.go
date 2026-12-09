@@ -12,6 +12,7 @@ import (
 
 	"github.com/mfuryto/serverupdateops/internal/app"
 	"github.com/mfuryto/serverupdateops/internal/discovery"
+	"github.com/mfuryto/serverupdateops/internal/helperbundle"
 	"github.com/mfuryto/serverupdateops/internal/intelligence"
 	"github.com/mfuryto/serverupdateops/internal/local"
 	"github.com/mfuryto/serverupdateops/internal/registry"
@@ -113,7 +114,7 @@ func (d *dashboard) maintenance(w http.ResponseWriter, r *http.Request, action s
 			d.maintenanceStatus(w, action)
 		}
 		return
-	case "vendor-detect", "vendor-refresh", "apt-plan", "apt-show", "apt-approve", "apt-preview", "apt-start",
+	case "vendor-detect", "vendor-refresh", "apt-helper-install", "apt-plan", "apt-show", "apt-approve", "apt-preview", "apt-start",
 		"apt-status", "apt-reconcile", "apt-continue", "compose-register", "compose-plan", "compose-show",
 		"compose-approve", "compose-start", "compose-status", "compose-reconcile", "compose-rollback":
 	default:
@@ -135,7 +136,7 @@ func (d *dashboard) maintenance(w http.ResponseWriter, r *http.Request, action s
 		return
 	}
 	switch action {
-	case "apt-approve", "apt-start", "apt-continue", "compose-register", "compose-plan",
+	case "apt-approve", "apt-start", "apt-continue", "apt-helper-install", "compose-register", "compose-plan",
 		"compose-approve", "compose-start", "compose-rollback":
 		headers := r.Header.Values("X-ServerUpdateOps-Maintenance")
 		if d.maintenanceCode == "" || len(headers) != 1 ||
@@ -189,6 +190,10 @@ func (d *dashboard) maintenanceStatus(w http.ResponseWriter, action string) {
 }
 
 func (d *dashboard) prepareAction(w http.ResponseWriter, r *http.Request, action string, passwords *operationPasswords) (updateAction, bool) {
+	if action == "apt-helper-install" {
+		return d.prepareHelperInstall(w, r, passwords)
+	}
+
 	if action == "vendor-refresh" {
 		input := struct {
 			*operationPasswords
@@ -394,6 +399,8 @@ func updateError(err error) string {
 		return "The vendor data is stale or older than the active snapshot. Existing data was preserved."
 	case errors.Is(err, intelligence.ErrVendor), errors.Is(err, intelligence.ErrScope):
 		return "The official vendor data could not be fetched or validated. Existing data was preserved."
+	case errors.Is(err, discovery.ErrHelperInstall):
+		return discovery.ErrHelperInstall.Error()
 	case errors.Is(err, discovery.ErrSudoAuth):
 		return "Sudo authentication or the APT helper handshake failed. Check the password and helper setup. Reconcile a paused rollout before continuing."
 	case errors.Is(err, app.ErrRolloutPaused):
@@ -413,6 +420,7 @@ var updateErrors = []error{
 	errUpdateConfirmation,
 	errUnsupportedVendor,
 	errVendorReleaseChanged,
+	helperbundle.ErrBundle,
 	app.ErrHostEdited,
 	app.ErrNoHost,
 	app.ErrPlanDigest,

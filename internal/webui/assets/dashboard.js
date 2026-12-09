@@ -31,16 +31,64 @@ import { initializeMaintenance } from "/maintenance.js";
 
   const passwordActions = new Set([
     "vendor-detect", "vendor-refresh", "apt-plan", "apt-approve", "apt-start", "apt-continue",
-    "apt-reconcile", "compose-register", "compose-plan", "compose-approve", "compose-start",
+    "apt-reconcile", "apt-helper-install", "compose-register", "compose-plan", "compose-approve", "compose-start",
     "compose-reconcile", "compose-rollback",
   ]);
-  const sudoActions = new Set(["apt-start", "apt-continue", "apt-reconcile"]);
+  const sudoActions = new Set(["apt-start", "apt-continue", "apt-reconcile", "apt-helper-install"]);
   const passwordDialog = byID("password-dialog");
   const passwordRoutes = byID("password-routes");
   const passwordForm = byID("password-form");
   let pendingPasswords;
 
   const field = (row, name) => row.querySelector('[data-field="' + name + '"]');
+
+  const remembered = new Map();
+  const prefilled = new WeakMap();
+  const rememberFor = 10 * 60 * 1000;
+  let expiryTimer;
+
+  const routeKey = (host) => JSON.stringify([host.id, host.destination, host.bastion || ""]);
+  function clearPrefilled(expiredOnly) {
+    for (const row of passwordRoutes.children) {
+      for (const role of ["ssh", "sudo"]) {
+        const input = field(row, role);
+        const saved = prefilled.get(input);
+        if (saved && (!expiredOnly || saved.until <= Date.now())) {
+          input.value = "";
+          prefilled.delete(input);
+        }
+      }
+    }
+  }
+
+  function expirePasswords() {
+    clearTimeout(expiryTimer);
+    const now = Date.now();
+    let next = Infinity;
+    for (const [key, roles] of remembered) {
+      for (const role of ["ssh", "sudo"]) {
+        if (!roles[role]) continue;
+        if (roles[role].until <= now) delete roles[role];
+        else next = Math.min(next, roles[role].until);
+      }
+      if (!roles.ssh && !roles.sudo) remembered.delete(key);
+    }
+    clearPrefilled(true);
+    show("forget-passwords", remembered.size > 0);
+    if (Number.isFinite(next)) expiryTimer = setTimeout(expirePasswords, Math.max(1, next - now));
+  }
+
+  function forgetPasswords() {
+    remembered.clear();
+    clearPrefilled(false);
+    expirePasswords();
+  }
+
+  byID("forget-passwords").addEventListener("click", forgetPasswords);
+  byID("use-passwords").addEventListener("change", () => {
+    if (!byID("use-passwords").checked) forgetPasswords();
+  });
+  window.addEventListener("pagehide", forgetPasswords);
 
   function addPasswordRoute(defaultID) {
     const {choices, sudo} = pendingPasswords;
@@ -50,13 +98,25 @@ import { initializeMaintenance } from "/maintenance.js";
       picker.add(new Option(host.id, host.id));
     }
     if (defaultID) picker.value = defaultID;
-    const summarize = () => {
-      field(row, "summary").textContent = route(choices.find((host) => host.id === picker.value));
+    const populate = () => {
+      const host = choices.find((host) => host.id === picker.value);
+      field(row, "summary").textContent = route(host);
+      const saved = remembered.get(routeKey(host));
+      for (const role of ["ssh", "sudo"]) {
+        const input = field(row, role);
+        const password = role === "ssh" || sudo ? saved?.[role] : undefined;
+        input.value = password?.value || "";
+        if (password) prefilled.set(input, password);
+        else prefilled.delete(input);
+      }
     };
+    for (const role of ["ssh", "sudo"]) {
+      const input = field(row, role);
+      input.addEventListener("input", () => prefilled.delete(input));
+    }
     picker.addEventListener("change", () => {
-      field(row, "ssh").value = "";
-      field(row, "sudo").value = "";
-      summarize();
+      expirePasswords();
+      populate();
     });
     picker.disabled = choices.length === 1;
     field(row, "sudo-label").hidden = !sudo;
@@ -65,7 +125,7 @@ import { initializeMaintenance } from "/maintenance.js";
       row.remove();
       byID("add-password-route").disabled = false;
     });
-    summarize();
+    populate();
     passwordRoutes.append(row);
     byID("add-password-route").disabled = passwordRoutes.children.length >= Math.min(32, choices.length);
   }
@@ -75,11 +135,16 @@ import { initializeMaintenance } from "/maintenance.js";
     if (choices.some((host) => !host)) throw new Error("Refresh the inventory and review the operation's server routes.");
     if (choices.length === 0) return Promise.resolve([]);
     if (pendingPasswords) throw new Error("Finish the current password prompt first.");
+    expirePasswords();
     return new Promise((resolve, reject) => {
       pendingPasswords = {choices, sudo, resolve, reject};
       notice("password-status", "");
       show("add-password-route", choices.length > 1);
       addPasswordRoute(choices[0].id);
+      for (const host of choices.slice(1, 32)) {
+        const saved = remembered.get(routeKey(host));
+        if (saved?.ssh || (sudo && saved?.sudo)) addPasswordRoute(host.id);
+      }
       passwordDialog.showModal();
     });
   }
@@ -103,6 +168,7 @@ import { initializeMaintenance } from "/maintenance.js";
   passwordForm.addEventListener("submit", (event) => {
     event.preventDefault();
     if (!pendingPasswords) return;
+    expirePasswords();
     const {choices, sudo} = pendingPasswords;
     const passwords = [];
     const used = new Set();
@@ -119,6 +185,18 @@ import { initializeMaintenance } from "/maintenance.js";
       used.add(key);
       passwords.push({host_id: host.id, destination: host.destination, bastion: host.bastion || "",
         ssh_password: ssh, sudo_password: elevation});
+    }
+    if (byID("remember-passwords").checked) {
+      for (const item of passwords) {
+        const key = routeKey({id: item.host_id, destination: item.destination, bastion: item.bastion});
+        if (!remembered.has(key) && remembered.size >= 32) remembered.delete(remembered.keys().next().value);
+        const roles = remembered.get(key) || {};
+        const until = Date.now() + rememberFor;
+        if (item.ssh_password) roles.ssh = {value: item.ssh_password, until};
+        if (item.sudo_password) roles.sudo = {value: item.sudo_password, until};
+        remembered.set(key, roles);
+      }
+      expirePasswords();
     }
     const prompt = finishPasswords();
     passwordDialog.close();

@@ -61,7 +61,8 @@ The controller verifies the pinned host key, checks plan expiry and reruns the
 read-only assessment and simulation before it saves dispatch intent and calls
 the helper. Older plans without the execution fields remain reviewable.
 
-Root provisions the helper and stages an independently authenticated archive
+Root provisions the helper directly or through the [enrolled installer](apt-helper-installation.md)
+and stages an independently authenticated archive
 at `/var/lib/serverupdateops/apt-artifacts/<sha256>.deb`. The helper is built
 from `./cmd/serverupdateops-apt-helper` and installed as a root-owned executable
 at `/usr/libexec/serverupdateops-apt-helper`. Use root-owned, non-group- and

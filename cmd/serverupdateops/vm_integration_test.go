@@ -39,16 +39,39 @@ func TestCloudVMProbe(t *testing.T) {
 				t.Fatalf("unexpected VM facts: %+v", facts)
 			}
 			t.Logf("verified unprivileged probe in %s %s on %s, kernel %s", facts.OSID, facts.OSVersion, facts.Architecture, facts.Kernel)
-			result, err := a.AssessAPT(ctx, "vm", "dpkg:amd64", ssh)
-			if err != nil {
-				t.Fatalf("native APT assessment: %v", err)
+			var pkg discovery.APTAssessment
+			for {
+				result, err := a.AssessAPT(ctx, "vm", "dpkg:amd64", ssh)
+				if err != nil {
+					t.Fatalf("native APT assessment: %v", err)
+				}
+				pkg = result.Assessment
+				if pkg.Candidate == "99:1.0+fixture" {
+					break
+				}
+				select {
+				case <-ctx.Done():
+					t.Fatalf("cloud-init did not seed signed local APT metadata: %+v", pkg)
+				case <-time.After(2 * time.Second):
+				}
 			}
-			pkg := result.Assessment
 			if pkg.DPKG == nil || pkg.DPKG.Architecture != "amd64" || pkg.Installed == "" ||
-				pkg.Candidate == "" || pkg.CandidatePriority == nil {
+				pkg.CandidatePriority == nil || pkg.Support.Distribution != os.Getenv("SERVERUPDATEOPS_VM_OS") ||
+				pkg.Support.Version != os.Getenv("SERVERUPDATEOPS_VM_VERSION") || pkg.Support.Status == "unknown" ||
+				!pkg.SecurityUpdateCandidate || pkg.SecurityScope != "vendor_security" ||
+				pkg.Readiness.DPKGAudit != "no_issues_reported" || pkg.Readiness.DPKGAvailableKiB == nil {
 				t.Fatalf("incomplete native APT evidence: %+v", pkg)
 			}
-			t.Logf("verified native APT policy for dpkg:amd64, installed %s, candidate %s", pkg.Installed, pkg.Candidate)
+			if len(pkg.CandidateSources) != 1 || pkg.CandidateSources[0].MetadataStatus != "fresh" ||
+				pkg.CandidateSources[0].PublishedAt == nil || pkg.CandidateSources[0].ValidUntil == nil {
+				t.Fatalf("unexpected fresh archive evidence: %+v", pkg.CandidateSources)
+			}
+			stale, err := a.AssessAPT(ctx, "vm", "serverupdateops-stale-fixture", ssh)
+			if err != nil || stale.Assessment.SecurityUpdateCandidate || len(stale.Assessment.CandidateSources) != 1 ||
+				stale.Assessment.CandidateSources[0].MetadataStatus != "stale" {
+				t.Fatalf("unexpected stale archive evidence: %+v (%v)", stale.Assessment, err)
+			}
+			t.Logf("verified signed fixture metadata, native APT policy and release support for %s %s", pkg.Support.Distribution, pkg.Support.Version)
 			all, err := a.AssessAPT(ctx, "vm", "ca-certificates", ssh)
 			if err != nil || all.Assessment.DPKG == nil || all.Assessment.DPKG.Architecture != "all" ||
 				all.Assessment.Installed == "" {

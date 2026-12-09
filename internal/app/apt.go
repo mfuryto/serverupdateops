@@ -32,7 +32,7 @@ func (a App) AssessAPT(ctx context.Context, id, selector string, transport APTAs
 		return HostAPTAssessment{}, err
 	}
 	return HostAPTAssessment{
-		SchemaVersion: SchemaVersion, HostID: host.ID, Source: "dpkg-and-cached-apt-policy",
+		SchemaVersion: 2, HostID: host.ID, Source: "dpkg-and-cached-apt-policy",
 		ObservedAt: time.Now().UTC(), Assessment: assessment,
 	}, nil
 }

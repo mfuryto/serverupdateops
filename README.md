@@ -49,9 +49,10 @@ Open the inventory view with `./serverupdateops tui`. See the
 
 Run `./serverupdateops web` on the workstation with SSH access to the
 registered hosts. The [dashboard](docs/browser.md) opens on loopback port
-8765 with an access code. It registers servers and shows read-only
-assessments and prioritized package findings. A systemd user service
-can start it at login.
+8765 with an access code. It covers inventory, assessments, vendor data
+refresh, and approved APT and Compose updates. Approval and rollout
+require a separate maintenance code. A systemd user service can start
+the dashboard at login.
 
 ## Compatibility and release status
 

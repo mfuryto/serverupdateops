@@ -1,0 +1,419 @@
+package webui
+
+import (
+	"context"
+	"crypto/subtle"
+	"errors"
+	"net/http"
+	"os"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/mfuryto/serverupdateops/internal/app"
+	"github.com/mfuryto/serverupdateops/internal/discovery"
+	"github.com/mfuryto/serverupdateops/internal/intelligence"
+	"github.com/mfuryto/serverupdateops/internal/local"
+	"github.com/mfuryto/serverupdateops/internal/registry"
+	"github.com/mfuryto/serverupdateops/internal/rolloutwire"
+)
+
+type updateTransport interface {
+	app.APTPlanner
+	app.HostKeyPinner
+	app.ComposeExecutionTransport
+	app.ComposeInspector
+}
+
+type operation struct {
+	ID      uint64 `json:"id"`
+	Action  string `json:"action"`
+	Running bool   `json:"running"`
+	Result  any    `json:"result,omitempty"`
+	Error   string `json:"error,omitempty"`
+}
+
+type operations struct {
+	mu   sync.Mutex
+	last operation
+	done chan struct{}
+}
+
+func (o *operations) current() operation {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.last
+}
+
+func (o *operations) wait() {
+	o.mu.Lock()
+	done := o.done
+	o.mu.Unlock()
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+		}
+	}
+}
+
+type updateAction func(context.Context) (any, error)
+
+func (d *dashboard) submit(w http.ResponseWriter, action string, run updateAction) {
+	if d.ctx.Err() != nil {
+		http.Error(w, "The dashboard is shutting down.", http.StatusServiceUnavailable)
+		return
+	}
+	select {
+	case d.running <- struct{}{}:
+	default:
+		http.Error(w, "An operation is already running.", http.StatusTooManyRequests)
+		return
+	}
+	d.operations.mu.Lock()
+	job := operation{ID: d.operations.last.ID + 1, Action: action, Running: true}
+	done := make(chan struct{})
+	d.operations.last, d.operations.done = job, done
+	d.operations.mu.Unlock()
+	go func(job operation) {
+		defer close(done)
+		defer func() { <-d.running }()
+		// The explicit dispatch survives browser reloads. Shutdown cancels
+		// the transport; the application owns durable reconciliation.
+		ctx, cancel := context.WithTimeout(d.ctx, 40*time.Minute)
+		defer cancel()
+		var result any
+		err := ctx.Err()
+		if err == nil {
+			result, err = run(ctx)
+		}
+		job.Running, job.Result = false, result
+		if err != nil {
+			job.Error = updateError(err)
+		}
+		d.operations.mu.Lock()
+		d.operations.last = job
+		d.operations.mu.Unlock()
+	}(job)
+	writeJSONStatus(w, http.StatusAccepted, job)
+}
+
+func (d *dashboard) maintenance(w http.ResponseWriter, r *http.Request, action string, sameOrigin bool) {
+	switch action {
+	case "operation", "history", "projects":
+		if acceptMethod(w, r, http.MethodGet) && d.authorize(w, r) {
+			d.maintenanceStatus(w, action)
+		}
+		return
+	case "vendor-refresh", "apt-plan", "apt-show", "apt-approve", "apt-preview", "apt-start",
+		"apt-status", "apt-reconcile", "apt-continue", "compose-register", "compose-plan", "compose-show",
+		"compose-approve", "compose-start", "compose-status", "compose-reconcile", "compose-rollback":
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	if !acceptMethod(w, r, http.MethodPost) {
+		return
+	}
+	if !sameOrigin {
+		http.Error(w, "A same-origin request is required.", http.StatusForbidden)
+		return
+	}
+	if !d.authorize(w, r) {
+		return
+	}
+	switch action {
+	case "apt-approve", "apt-start", "apt-continue", "compose-register", "compose-plan",
+		"compose-approve", "compose-start", "compose-rollback":
+		headers := r.Header.Values("X-ServerUpdateOps-Maintenance")
+		if d.maintenanceCode == "" || len(headers) != 1 ||
+			subtle.ConstantTimeCompare([]byte(headers[0]), []byte(d.maintenanceCode)) != 1 {
+			http.Error(w, "Enter the separate maintenance code.", http.StatusForbidden)
+			return
+		}
+	}
+	run, ok := d.prepareAction(w, r, action)
+	if ok {
+		d.submit(w, action, run)
+	}
+}
+
+func (d *dashboard) maintenanceStatus(w http.ResponseWriter, action string) {
+	switch action {
+	case "operation":
+		writeJSON(w, d.operations.current())
+	case "projects":
+		projects, err := d.app.ComposeProjects()
+		if err != nil {
+			http.Error(w, updateError(err), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, projects)
+	case "history":
+		apt, err := d.app.Rollouts()
+		if err != nil {
+			http.Error(w, updateError(err), http.StatusInternalServerError)
+			return
+		}
+		compose, err := d.app.ComposeRollouts()
+		if err != nil {
+			http.Error(w, updateError(err), http.StatusInternalServerError)
+			return
+		}
+		slices.Reverse(apt)
+		slices.Reverse(compose)
+		writeJSON(w, struct {
+			APT     []app.Rollout        `json:"apt"`
+			Compose []app.ComposeRollout `json:"compose"`
+		}{apt, compose})
+	}
+}
+
+func (d *dashboard) prepareAction(w http.ResponseWriter, r *http.Request, action string) (updateAction, bool) {
+	if action == "vendor-refresh" {
+		var input struct {
+			Distribution string `json:"distribution"`
+			Release      string `json:"release"`
+		}
+		if !readJSON(w, r, 1024, &input) {
+			return nil, false
+		}
+		if _, err := intelligence.VendorSource(input.Distribution, input.Release); err != nil {
+			http.Error(w, "Select a valid Debian or Ubuntu release.", http.StatusBadRequest)
+			return nil, false
+		}
+		return func(ctx context.Context) (any, error) {
+			return d.vendorFetch(ctx, input.Distribution, input.Release)
+		}, true
+	}
+	transport, ok := d.transport.(updateTransport)
+	if !ok {
+		http.Error(w, "Update transport is unavailable.", http.StatusServiceUnavailable)
+		return nil, false
+	}
+
+	switch action {
+	case "apt-plan":
+		var input struct {
+			HostID       string             `json:"host_id"`
+			Package      string             `json:"package"`
+			SecurityOnly bool               `json:"security_only"`
+			Execution    *app.ExecutionSpec `json:"execution,omitempty"`
+		}
+		if !readJSON(w, r, 4096, &input) {
+			return nil, false
+		}
+		return func(ctx context.Context) (any, error) {
+			return d.app.CreatePlanWithExecution(ctx, input.HostID, input.Package, input.SecurityOnly, input.Execution, transport)
+		}, true
+	case "apt-preview", "apt-start":
+		var input struct {
+			Digests []string `json:"digests"`
+			Confirm string   `json:"confirm,omitempty"`
+		}
+		if !readJSON(w, r, 4096, &input) {
+			return nil, false
+		}
+		if len(input.Digests) < 1 || len(input.Digests) > 32 || slices.ContainsFunc(input.Digests, func(id string) bool {
+			return !rolloutwire.ValidDigest(id)
+		}) || (action == "apt-start" && !rolloutwire.ValidDigest(input.Confirm)) {
+			http.Error(w, "Enter one canary digest and up to 31 follower digests. Confirm the full reviewed rollout ID to start.", http.StatusBadRequest)
+			return nil, false
+		}
+		return func(ctx context.Context) (any, error) {
+			preview, err := d.app.PreviewRollout(input.Digests)
+			if err != nil || action == "apt-preview" {
+				return preview, err
+			}
+			if preview.ID != input.Confirm {
+				return nil, errUpdateConfirmation
+			}
+			job, err := d.app.StartRollout(ctx, input.Digests, transport)
+			return d.aptOutcome(job, err)
+		}, true
+	case "compose-register":
+		var input struct {
+			HostID    string   `json:"host_id"`
+			Project   string   `json:"project"`
+			Directory string   `json:"directory"`
+			Files     []string `json:"files"`
+			Replace   bool     `json:"replace"`
+		}
+		if !readJSON(w, r, 8192, &input) {
+			return nil, false
+		}
+		return func(ctx context.Context) (any, error) {
+			return d.app.RegisterCompose(ctx, input.HostID, input.Project, input.Directory, input.Files, input.Replace, transport)
+		}, true
+	case "compose-plan":
+		var input struct {
+			HostID      string `json:"host_id"`
+			Project     string `json:"project"`
+			Container   string `json:"container"`
+			Image       string `json:"image"`
+			TokenOrigin string `json:"token_origin,omitempty"`
+		}
+		if !readJSON(w, r, 4096, &input) {
+			return nil, false
+		}
+		client, ok := d.registryClient(w, input.TokenOrigin)
+		if !ok {
+			return nil, false
+		}
+		return func(ctx context.Context) (any, error) {
+			return d.app.CreateComposePlan(ctx, input.HostID, input.Project, input.Container, input.Image, transport, client)
+		}, true
+	default:
+		return d.referenceAction(w, r, action, transport)
+	}
+}
+
+func (d *dashboard) registryClient(w http.ResponseWriter, value string) (registry.Resolver, bool) {
+	origin, err := registry.ParseTokenOrigin(value)
+	if err != nil {
+		http.Error(w, "Enter an HTTPS token issuer origin.", http.StatusBadRequest)
+		return nil, false
+	}
+	return d.registryFor(origin), true
+}
+
+func (d *dashboard) referenceAction(w http.ResponseWriter, r *http.Request, action string, transport updateTransport) (updateAction, bool) {
+	var input struct {
+		ID          string `json:"id"`
+		Confirm     string `json:"confirm,omitempty"`
+		TokenOrigin string `json:"token_origin,omitempty"`
+	}
+	if !readJSON(w, r, 1024, &input) {
+		return nil, false
+	}
+	if !rolloutwire.ValidDigest(input.ID) {
+		http.Error(w, "Enter the complete lowercase SHA-256 reference.", http.StatusBadRequest)
+		return nil, false
+	}
+	switch action {
+	case "apt-approve", "apt-continue", "compose-approve", "compose-start", "compose-rollback":
+		if input.Confirm != input.ID {
+			http.Error(w, errUpdateConfirmation.Error(), http.StatusBadRequest)
+			return nil, false
+		}
+	}
+	var resolver registry.Resolver
+	if action == "compose-approve" || action == "compose-start" {
+		var ok bool
+		resolver, ok = d.registryClient(w, input.TokenOrigin)
+		if !ok {
+			return nil, false
+		}
+	}
+	return func(ctx context.Context) (any, error) {
+		switch action {
+		case "apt-show":
+			return d.app.Plan(input.ID)
+		case "apt-approve":
+			return d.app.ApprovePlan(ctx, input.ID, transport)
+		case "apt-status":
+			return d.app.RolloutStatus(input.ID)
+		case "apt-reconcile":
+			job, err := d.app.ReconcileRollout(ctx, input.ID, transport)
+			return d.aptOutcome(job, err)
+		case "apt-continue":
+			job, err := d.app.ContinueRollout(ctx, input.ID, transport)
+			return d.aptOutcome(job, err)
+		case "compose-show":
+			return d.app.ComposePlan(input.ID)
+		case "compose-approve":
+			return d.app.ApproveComposePlan(ctx, input.ID, transport, resolver)
+		case "compose-start":
+			job, err := d.app.StartComposeRollout(ctx, input.ID, transport, resolver)
+			return d.composeOutcome(job, err)
+		case "compose-status":
+			return d.app.ComposeRolloutStatus(input.ID)
+		case "compose-reconcile":
+			job, err := d.app.ReconcileComposeRollout(ctx, input.ID, transport)
+			return d.composeOutcome(job, err)
+		case "compose-rollback":
+			job, err := d.app.RollbackComposeRollout(ctx, input.ID, transport)
+			return d.composeOutcome(job, err)
+		default:
+			return nil, errors.New("unrecognized update action")
+		}
+	}, true
+}
+
+func (d *dashboard) aptOutcome(job app.Rollout, err error) (any, error) {
+	if err == nil {
+		return job, nil
+	}
+	if saved, readErr := d.app.RolloutStatus(job.ID); readErr == nil {
+		return saved, err
+	}
+	return nil, err
+}
+
+func (d *dashboard) composeOutcome(job app.ComposeRollout, err error) (any, error) {
+	if err == nil {
+		return job, nil
+	}
+	if saved, readErr := d.app.ComposeRolloutStatus(job.PlanDigest); readErr == nil {
+		return saved, err
+	}
+	return nil, err
+}
+
+var errUpdateConfirmation = errors.New("The exact reviewed reference is required for confirmation.")
+
+func updateError(err error) string {
+	switch {
+	case errors.Is(err, os.ErrNotExist), errors.Is(err, local.ErrStoreAbsent):
+		return "The referenced record was not found in local state."
+	case errors.Is(err, intelligence.ErrStale), errors.Is(err, app.ErrIntelligenceReplay):
+		return "The vendor data is stale or older than the active snapshot. Existing data was preserved."
+	case errors.Is(err, intelligence.ErrVendor), errors.Is(err, intelligence.ErrScope):
+		return "The official vendor data could not be fetched or validated. Existing data was preserved."
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return "The operation was interrupted. If a rollout was dispatched, check and reconcile it before making further changes."
+	}
+	for _, known := range updateErrors {
+		if errors.Is(err, known) {
+			return known.Error()
+		}
+	}
+	return assessmentError(err)
+}
+
+var updateErrors = []error{
+	errUpdateConfirmation,
+	app.ErrNoHost,
+	app.ErrPlanDigest,
+	app.ErrPlanExpired,
+	app.ErrPlanDrift,
+	app.ErrPlanPackage,
+	app.ErrPlanSource,
+	app.ErrPlanNotReady,
+	app.ErrRolloutApproval,
+	app.ErrRolloutPaused,
+	app.ErrRolloutFailed,
+	app.ErrRolloutExists,
+	app.ErrRolloutMissing,
+	app.ErrComposeMissing,
+	app.ErrComposeExists,
+	app.ErrComposeDrift,
+	app.ErrComposeMember,
+	app.ErrComposePinnedImage,
+	app.ErrComposeBaseline,
+	app.ErrComposeNoChange,
+	app.ErrComposePlanDrift,
+	app.ErrComposeApproval,
+	app.ErrComposeRolloutExists,
+	app.ErrComposeRolloutMissing,
+	app.ErrComposeRolloutUnknown,
+	app.ErrComposeRolloutHealth,
+	app.ErrComposeRollback,
+	discovery.ErrPackage,
+	discovery.ErrSimulationScope,
+	registry.ErrTokenOrigin,
+	registry.ErrReference,
+	registry.ErrAuth,
+	discovery.ErrComposeFiles,
+	discovery.ErrComposeTransaction,
+}

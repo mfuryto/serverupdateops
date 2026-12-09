@@ -50,8 +50,9 @@ listener and Host header to loopback, requires an in-memory bearer code,
 and checks request origins. Authenticated registration can add a validated
 local inventory entry. Connecting to the resulting route requires a
 separate user action and SSH host-key verification. Scope browser-triggered
-host operations to inventory IDs and typed, read-only probes. Test
-cross-origin requests, rejected host headers, malformed input, unauthorized
-inventory reads and writes, and overlapping assessments. The user service
-holds its access code in a private runtime file. The OS account and
-configured SSH identities remain trusted.
+updates to the same saved plans and closed operations as the CLI. Approval
+and execution require a separate maintenance code and the full reviewed
+reference. Test cross-origin requests, malformed input, absent authorization,
+stale or reordered plans, and interrupted rollouts. The user service stores
+codes in private runtime files. The OS account and configured SSH identities
+remain trusted.

@@ -24,8 +24,9 @@ as `~/.local/bin/serverupdateops` and run:
 
 Open `http://127.0.0.1:8765/`. A systemd user unit starts the dashboard on
 login under your account and keeps its access code in a private runtime
-file. Use `web code` to retrieve it. Restarting the service rotates the
-code. After replacing the binary, restart the service with
+file. Use `web code` to retrieve it. Use `web maintenance-code` to read
+the separate code for approval and execution. Restarting rotates both
+codes. After replacing the binary, restart the service with
 `systemctl --user restart serverupdateops-web.service`. To stop it and
 disable startup, run `systemctl --user disable --now serverupdateops-web.service`.
 
@@ -45,9 +46,10 @@ or Ubuntu package versions and the active Linux kernel settings in the
 and enroll each SSH host key through a trusted channel as described in the
 [inventory and SSH guide](inventory-and-ssh.md).
 
-Package matching uses the cached official vendor snapshot. Prepare it with
-`serverupdateops intelligence fetch DISTRIBUTION CODENAME` as a separate
-CLI operation. The dashboard labels missing, stale and partial evidence and
+Package matching uses the cached official vendor snapshot. Under **Updates**,
+select **Vulnerability data**, choose Debian or Ubuntu and the release
+codename, then select **Fetch vendor data**. Run a new assessment after a
+successful refresh. The dashboard labels missing, stale and partial evidence and
 shows when the assessment was observed. Affected matches are ordered by
 vendor severity. Unknown results or missing severity are marked for review.
 The count is per affected package/advisory match. The dashboard shows up to
@@ -56,27 +58,56 @@ for application exposure or business impact. A version in the advisory
 describes a vendor fix, and available APT candidates require a separate
 [APT assessment](apt-assessment.md).
 
+## Plan and execute updates
+
+For [APT updates](update-plans.md), select a host and a package. An executable
+plan needs the independently verified Ed25519 host public key, staged
+artifact SHA-256 and service name. These fields bind the existing root-owned
+helper and remote policy. After simulation, review and approve the exact plan.
+Add the approved plans to the rollout in order, canary first, then review and
+confirm the rollout reference. A failed or uncertain result stops followers.
+Use **Rollout status** to reconcile an unresolved member and then explicitly
+continue a verified rollout.
+
+For [Compose updates](compose-rollout.md), register the project and its
+ordered files, choose the running container and supply the exact candidate
+platform digest. Review the prior and candidate image, effective model and
+service in the plan before approval. Open the rollout history to reconcile
+an uncertain deployment or confirm a rollback to the recorded previous
+image. Registry credentials remain in the configured credential provider.
+An optional separate HTTPS token issuer uses the same explicit trust rule
+as the CLI. Confirm it independently before entering it.
+
+Approved actions in progress continue when a browser tab is closed. The
+service cancels actively running operations when it stops. Dispatch intent
+and verification results use the existing durable records. Open rollout
+history after restart to review outcomes before reconciling. The browser
+keeps only the latest operation result for the running instance. Saved plans
+can be reopened by their full digest.
+
 ## Security boundary
 
 The dashboard binds to `127.0.0.1` on port 8765 by default. It requires
 an unprivileged local account and a random 256-bit access code for every
-inventory or assessment request. The browser holds the code in page memory
+authenticated request. The browser holds the code in page memory
 and sends it as a bearer credential. URLs, cookies and browser storage
 carry no access code. HTTP responses use `Cache-Control: no-store`.
 Keep the terminal access code private.
 
 The HTTP listener accepts only its literal loopback host and port.
-Registration and assessment requests require the matching browser origin,
-a valid code and a bounded JSON body. Registration uses the same local
+POST requests require the matching browser origin, a valid code and a bounded
+JSON body. Approvals and remote writes require the separate maintenance code
+and confirmation of the exact reviewed reference. Compose registration and
+planning also require the maintenance code. Registration uses the same local
 validation and atomic storage as the CLI and rejects duplicate IDs.
 Assessments only accept registered host IDs. The browser interface
 uses bundled assets with a restrictive content security policy and does
-not permit framing or cross-origin reads. It starts one assessment at a
-time and uses the existing bounded read-only SSH probes with strict
-host-key checking, noninteractive authentication and no agent forwarding.
+not permit framing or cross-origin reads. It runs one assessment or
+maintenance operation at a time. OpenSSH keeps strict host-key checks,
+noninteractive authentication and disabled agent forwarding.
 
-The browser can register local inventory entries and run read-only
-assessments. SSH commands are fixed by the Go application. OpenSSH
+Planning, approval, dispatch and reconciliation use the same Go application
+checks as the CLI. SSH commands are fixed by the Go application. OpenSSH
 uses credentials available to the local operating-system account. A
 compromised workstation, browser extension, operator account or local
 SSH configuration can compromise that boundary. Keep the dashboard on
@@ -86,5 +117,5 @@ For a smaller blast radius, use a dedicated unprivileged assessment identity,
 scope it to the hosts and environment it needs, and avoid broad sudo or
 Docker access. Where supported, use short-lived SSH certificates and
 server-side restrictions on assessment accounts. Keep write-capable
-credentials and helpers separate. The existing CLI performs approved
-[APT](update-plans.md) and [Compose](compose-rollout.md) updates.
+credentials and helpers separate. The local OS account remains the
+administrative trust boundary for both browser codes.

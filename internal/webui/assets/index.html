@@ -5,12 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ServerUpdateOps</title>
   <link rel="stylesheet" href="/dashboard.css">
-  <script src="/dashboard.js" defer></script>
+  <script src="/dashboard.js" type="module"></script>
 </head>
 <body>
   <header class="top">
     <span class="brand">ServerUpdateOps</span>
-    <span class="mode">Local · Assessments</span>
+    <nav id="workspace-nav" class="workspace-nav" aria-label="Workspace" hidden>
+      <button id="show-assessment" type="button" aria-pressed="true">Assessment</button>
+      <button id="show-maintenance" type="button" aria-pressed="false">Updates</button>
+    </nav>
+    <span class="mode">Local workspace</span>
   </header>
 
   <main id="unlock" class="unlock panel">
@@ -40,6 +44,7 @@
     </aside>
 
     <main class="detail">
+      <div id="assessment-page">
       <div class="detail-header">
         <div>
           <h1 id="host-title" tabindex="-1">Host assessment</h1>
@@ -100,6 +105,128 @@
           </div>
         </section>
       </div>
+      </div>
+
+      <section id="maintenance-page" hidden aria-labelledby="maintenance-title">
+        <div class="detail-header">
+          <div>
+            <h1 id="maintenance-title" tabindex="-1">Updates</h1>
+            <p id="maintenance-host" class="muted"></p>
+          </div>
+          <div class="workflow-select">
+            <label for="maintenance-kind">Workflow</label>
+            <select id="maintenance-kind">
+              <option value="vendor">Vulnerability data</option>
+              <option value="apt">APT updates</option>
+              <option value="compose">Compose updates</option>
+            </select>
+          </div>
+        </div>
+        <p id="maintenance-status" class="notice" role="status" hidden></p>
+
+        <div class="maintenance-panels">
+          <section id="vendor-workflow" class="panel">
+            <h2>Refresh vulnerability data</h2>
+            <form id="vendor-form" class="operation-form">
+              <label>Distribution
+                <select name="distribution"><option value="debian">Debian</option><option value="ubuntu">Ubuntu</option></select>
+              </label>
+              <label>Release codename <input name="release" maxlength="32" placeholder="bookworm" required></label>
+              <button class="primary" type="submit">Fetch vendor data</button>
+            </form>
+            <p class="muted">Run an assessment again after the cache has been refreshed.</p>
+          </section>
+
+          <section id="apt-workflow" class="panel" hidden>
+            <h2>Create an APT plan</h2>
+            <form id="apt-plan-form" class="operation-form">
+              <label>Package <input name="package" maxlength="160" placeholder="openssl:amd64" required></label>
+              <label class="choice"><input name="security-only" type="checkbox" checked>Require a fresh security source</label>
+              <details class="wide">
+                <summary>Execution prerequisites</summary>
+                <p class="muted">Supply the independently verified key, staged artifact digest and service required by the target's scoped APT helper.</p>
+                <div class="operation-form">
+                  <label class="wide">SSH host public key <input name="host-key" placeholder="ssh-ed25519 AAAA…" maxlength="128"></label>
+                  <label>Artifact SHA-256 <input name="artifact" maxlength="64" spellcheck="false"></label>
+                  <label>Systemd service <input name="service" maxlength="128" placeholder="example.service"></label>
+                </div>
+              </details>
+              <button class="primary" type="submit">Simulate and create plan</button>
+            </form>
+          </section>
+
+          <section id="compose-workflow" class="panel" hidden>
+            <h2>Create a Compose plan</h2>
+            <form id="compose-plan-form" class="operation-form">
+              <label>Registered project <select id="compose-project" name="project" required></select></label>
+              <label>Container name or ID <input name="container" maxlength="128" required></label>
+              <label class="wide">Candidate image reference with platform digest
+                <input name="image" maxlength="1024" placeholder="registry.example/team/app@sha256:…" required>
+              </label>
+              <button class="primary" type="submit">Review and create plan</button>
+            </form>
+            <details class="registration">
+              <summary>Register Compose project</summary>
+              <form id="compose-register-form" class="operation-form">
+                <label>Project name <input name="project" maxlength="128" required></label>
+                <label>Remote project directory <input name="directory" maxlength="1024" required></label>
+                <label class="wide">Compose file paths, in order
+                  <textarea name="files" maxlength="4096" rows="2" required></textarea>
+                </label>
+                <label class="choice wide"><input name="replace" type="checkbox">Replace an existing registration</label>
+                <button class="secondary" type="submit">Review registration</button>
+              </form>
+            </details>
+          </section>
+
+          <section id="plan-workflow" class="panel" hidden>
+            <h2>Review and approve a plan</h2>
+            <form id="open-plan-form" class="operation-form">
+              <label class="wide">Plan SHA-256 <input name="id" maxlength="64" pattern="[a-f0-9]{64}" required spellcheck="false"></label>
+              <button type="submit" class="secondary">Open plan</button>
+            </form>
+            <div id="plan-review" hidden></div>
+            <div id="plan-actions" class="action-row" hidden>
+              <button id="approve-plan" type="button" class="primary">Approve plan</button>
+              <button id="use-apt-plan" type="button" class="secondary">Add to rollout</button>
+              <button id="deploy-compose" type="button" class="secondary">Review deployment</button>
+            </div>
+          </section>
+
+          <section id="apt-rollout-workflow" class="panel" hidden>
+            <h2>Review an APT rollout</h2>
+            <form id="apt-rollout-form" class="operation-form">
+              <label class="wide">Approved plan digests, one per line
+                <textarea name="digests" maxlength="2112" rows="3" required spellcheck="false"></textarea>
+              </label>
+              <p class="muted wide">The first plan is the canary. Followers run in the listed order after verification.</p>
+              <button type="submit" class="secondary">Review rollout</button>
+            </form>
+            <div id="rollout-preview" hidden></div>
+            <button id="deploy-apt" type="button" class="primary" hidden>Start reviewed rollout</button>
+          </section>
+
+          <section id="rollout-workflow" class="panel" hidden>
+            <div class="section-heading">
+              <h2>Rollout status</h2>
+              <button id="reload-rollouts" type="button" class="secondary">Refresh</button>
+            </div>
+            <form id="open-rollout-form" class="operation-form">
+              <label class="wide" id="rollout-id-label">Rollout reference
+                <input name="id" maxlength="64" pattern="[a-f0-9]{64}" required spellcheck="false">
+              </label>
+              <button type="submit" class="secondary">Open status</button>
+            </form>
+            <ul id="rollout-history" class="history"></ul>
+            <div id="rollout-review" hidden></div>
+            <div id="rollout-actions" class="action-row" hidden>
+              <button id="reconcile-rollout" type="button" class="secondary">Reconcile</button>
+              <button id="continue-rollout" type="button" class="primary">Continue verified rollout</button>
+              <button id="rollback-compose" type="button" class="secondary">Review image rollback</button>
+            </div>
+          </section>
+        </div>
+      </section>
     </main>
   </div>
   <dialog id="host-dialog" aria-labelledby="add-host-title">
@@ -131,6 +258,31 @@
       <div class="dialog-actions">
         <button id="cancel-host" class="secondary" type="button">Cancel</button>
         <button id="save-host" class="primary" type="submit">Add server</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="maintenance-dialog" aria-labelledby="confirmation-title">
+    <h2 id="confirmation-title" tabindex="-1"></h2>
+    <p id="confirmation-effect" class="muted"></p>
+    <form id="maintenance-confirmation">
+      <div id="confirmation-reference">
+        <span class="muted">Reviewed reference</span>
+        <code id="confirmation-digest"></code>
+        <label>Type or paste the full reference
+          <input name="confirm" maxlength="64" autocomplete="off" spellcheck="false">
+        </label>
+      </div>
+      <label id="confirmation-issuer">Trusted HTTPS token issuer (optional)
+        <input name="token-origin" type="url" maxlength="253" autocomplete="off">
+        <small class="muted">Registry credentials may be sent to this issuer. Enter only an independently trusted origin.</small>
+      </label>
+      <label>Maintenance code
+        <input name="code" type="password" required autocomplete="off" spellcheck="false">
+      </label>
+      <small class="muted">Read the separate code from the terminal, or use <code>serverupdateops web maintenance-code</code> for the user service.</small>
+      <div class="dialog-actions">
+        <button id="cancel-maintenance" class="secondary" type="button">Cancel</button>
+        <button id="confirm-maintenance" class="primary" type="submit"></button>
       </div>
     </form>
   </dialog>

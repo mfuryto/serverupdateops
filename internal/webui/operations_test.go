@@ -1,0 +1,271 @@
+package webui
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mfuryto/serverupdateops/internal/app"
+	"github.com/mfuryto/serverupdateops/internal/discovery"
+	"github.com/mfuryto/serverupdateops/internal/registry"
+	"github.com/mfuryto/serverupdateops/internal/rolloutwire"
+)
+
+const fixtureMaintenanceCode = "synthetic-maintenance"
+const fixtureRepository = "registry.example/team/web"
+
+type updateFixture struct {
+	discovery.SSH
+	calls   []string
+	lost    bool
+	runtime discovery.ComposeRuntime
+}
+
+func (f *updateFixture) AssessAPT(context.Context, string, string, string) (discovery.APTAssessment, error) {
+	trusted, priority := true, 990
+	return discovery.APTAssessment{
+		Package: "example", LookupArchitecture: "amd64", Installed: "1.0", Candidate: "2.0", Relation: "newer",
+		DPKG:              &discovery.DPKGRecord{Architecture: "amd64", Status: "ii ", Version: "1.0"},
+		CandidatePriority: &priority, CandidateInCachedIndex: true,
+		CandidateSources: []discovery.APTSource{{Origin: "Debian", SecurityPocket: "vendor_security", MetadataStatus: "fresh", APTTrusted: &trusted}},
+		Readiness:        discovery.APTReadiness{DPKGAudit: "no_issues_reported"},
+	}, nil
+}
+
+func (f *updateFixture) SimulateAPTUpgrade(context.Context, string, string, discovery.APTRemoteUpgrade) error {
+	return nil
+}
+
+func (f *updateFixture) PinHostKey(key string) (discovery.PinnedAPT, error) {
+	return f, rolloutwire.ValidateHostKey(key)
+}
+
+func (f *updateFixture) RunAPTTransaction(ctx context.Context, host, _ string, req rolloutwire.Request) (rolloutwire.Result, error) {
+	f.calls = append(f.calls, req.Operation+":"+host)
+	if f.lost && req.Operation == "apply" {
+		f.lost = false
+		return rolloutwire.Result{}, context.DeadlineExceeded
+	}
+	return rolloutwire.Result{
+		Version: 1, Plan: req.Plan, Status: "verified", PackageInstalled: true,
+		ServiceActive: true, NewInvocation: true, DPKGAuditClean: true,
+	}, ctx.Err()
+}
+
+func (f *updateFixture) InspectComposeFiles(context.Context, string, string, string, []string) (discovery.ComposeFiles, error) {
+	return discovery.ComposeFiles{
+		Directory: "/srv/lab", Files: []discovery.ComposeFile{{Path: "/srv/lab/compose.yaml", SHA256: strings.Repeat("f", 64)}},
+	}, nil
+}
+
+func (f *updateFixture) InspectDocker(context.Context, string, string) (discovery.DockerSnapshot, error) {
+	config := "sha256:" + strings.Repeat("a", 64)
+	return discovery.DockerSnapshot{
+		Containers: []discovery.DockerContainer{{
+			ID: strings.Repeat("0", 64), Name: "lab-web-1", ImageReference: fixtureRepository + "@sha256:" + strings.Repeat("e", 64),
+			ImageID: config, State: "running", Health: "healthy", ComposeProject: "lab", ComposeService: "web",
+			ComposeDirectory: "/srv/lab", ComposeFiles: "/srv/lab/compose.yaml",
+		}},
+		Images: []discovery.DockerImage{{ID: config, OS: "linux", Architecture: "amd64", MetadataStatus: "observed"}},
+	}, nil
+}
+
+func (f *updateFixture) InspectComposeModel(context.Context, string, string, discovery.ComposeTransaction) (string, error) {
+	return strings.Repeat("3", 64), nil
+}
+
+func (f *updateFixture) RunComposeTransaction(_ context.Context, _, _ string, req discovery.ComposeTransaction) (discovery.ComposeRuntime, error) {
+	f.calls = append(f.calls, req.Operation)
+	if req.Operation == "status" {
+		return f.runtime, nil
+	}
+	id := strings.Repeat("1", 64)
+	if req.Operation == "rollback" {
+		id = strings.Repeat("2", 64)
+	}
+	f.runtime = discovery.ComposeRuntime{
+		Outcome: "applied", ID: id, Image: req.Image, Config: req.Config,
+		State: "running", Health: "healthy", Registration: req.Registration,
+	}
+	return f.runtime, nil
+}
+
+type fixtureRegistry struct{}
+
+func (fixtureRegistry) Resolve(_ context.Context, ref registry.Reference, platform registry.Platform) (registry.Resolved, error) {
+	config := strings.Repeat("a", 64)
+	if strings.HasSuffix(ref.Selector, "c") {
+		config = strings.Repeat("b", 64)
+	}
+	return registry.Resolved{
+		ReferenceDigest: ref.Selector, ManifestDigest: ref.Selector, Platform: platform, ConfigDigest: "sha256:" + config,
+	}, nil
+}
+
+func newUpdateFixture(t *testing.T) (*dashboard, *updateFixture) {
+	t.Helper()
+	d, _ := newFixture(t)
+	transport := &updateFixture{}
+	d.transport, d.ctx, d.maintenanceCode = transport, t.Context(), fixtureMaintenanceCode
+	d.registryFor = func(string) registry.Resolver { return fixtureRegistry{} }
+	return d, transport
+}
+
+func postUpdate(t *testing.T, d *dashboard, action string, body any, grant bool, expected int) operation {
+	t.Helper()
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requestCtx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	req := authenticatedRequest(http.MethodPost, "/api/maintenance/"+action, string(raw)).WithContext(requestCtx)
+	if grant {
+		req.Header.Set("X-ServerUpdateOps-Maintenance", fixtureMaintenanceCode)
+	}
+	w := httptest.NewRecorder()
+	d.ServeHTTP(w, req)
+	cancel() // Browser disappearance must not cancel a submitted operation.
+	if w.Code != expected {
+		t.Fatalf("%s: status %d, want %d: %s", action, w.Code, expected, w.Body)
+	}
+	if expected != http.StatusAccepted {
+		return operation{}
+	}
+	d.operations.mu.Lock()
+	done := d.operations.done
+	d.operations.mu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("%s did not finish", action)
+	}
+	return d.operations.current()
+}
+
+func TestWebUpdateAuthorizationAndCanaryReconciliation(t *testing.T) {
+	d, transport := newUpdateFixture(t)
+	if err := d.app.AddHost(app.Host{ID: "follower", Destination: "second-target"}); err != nil {
+		t.Fatal(err)
+	}
+	var digests []string
+	for i, host := range []string{"fixture", "follower"} {
+		blob := append([]byte("\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20"), []byte(strings.Repeat(string(rune('a'+i)), 32))...)
+		created := postUpdate(t, d, "apt-plan", map[string]any{
+			"host_id": host, "package": "example", "security_only": true,
+			"execution": app.ExecutionSpec{HostKey: "ssh-ed25519 " + base64.StdEncoding.EncodeToString(blob), Artifact: strings.Repeat("a", 64), Service: "fixture.service"},
+		}, false, http.StatusAccepted)
+		plan := created.Result.(app.PlanRecord)
+		if created.Error != "" || plan.Approval != nil || plan.Digest == "" {
+			t.Fatalf("invalid plan creation: %+v", created)
+		}
+		postUpdate(t, d, "apt-approve", map[string]string{"id": plan.Digest, "confirm": plan.Digest}, false, http.StatusForbidden)
+		postUpdate(t, d, "apt-approve", map[string]string{"id": plan.Digest, "confirm": strings.Repeat("0", 64)}, true, http.StatusBadRequest)
+		before := postUpdate(t, d, "apt-start", map[string]any{"digests": []string{plan.Digest}, "confirm": strings.Repeat("0", 64)}, true, http.StatusAccepted)
+		if before.Error != app.ErrRolloutApproval.Error() {
+			t.Fatalf("unapproved rollout was not blocked: %+v", before)
+		}
+		approved := postUpdate(t, d, "apt-approve", map[string]string{"id": plan.Digest, "confirm": plan.Digest}, true, http.StatusAccepted)
+		if approved.Error != "" || approved.Result.(app.PlanRecord).Approval == nil {
+			t.Fatalf("missing explicit approval: %+v", approved)
+		}
+		digests = append(digests, plan.Digest)
+	}
+	if len(transport.calls) != 0 {
+		t.Fatal("planning or approval dispatched a mutation")
+	}
+	preview := postUpdate(t, d, "apt-preview", map[string]any{"digests": digests}, false, http.StatusAccepted)
+	ref := preview.Result.(app.RolloutPreview).ID
+	postUpdate(t, d, "apt-start", map[string]any{"digests": digests, "confirm": ref}, false, http.StatusForbidden)
+	reversed := []string{digests[1], digests[0]}
+	wrong := postUpdate(t, d, "apt-start", map[string]any{"digests": reversed, "confirm": ref}, true, http.StatusAccepted)
+	if wrong.Error != errUpdateConfirmation.Error() || len(transport.calls) != 0 {
+		t.Fatalf("changed plan order bypassed review: %+v", wrong)
+	}
+
+	transport.lost = true
+	start := postUpdate(t, d, "apt-start", map[string]any{"digests": digests, "confirm": ref}, true, http.StatusAccepted)
+	job := start.Result.(app.Rollout)
+	if start.Error != app.ErrRolloutPaused.Error() || job.Hosts[0].State != "unknown" || job.Hosts[1].State != "pending" {
+		t.Fatalf("unexpected durable state after lost reply: %+v", start)
+	}
+	postUpdate(t, d, "apt-continue", map[string]string{"id": ref, "confirm": ref}, true, http.StatusAccepted)
+	if len(transport.calls) != 1 {
+		t.Fatalf("unresolved dispatch was replayed: %v", transport.calls)
+	}
+	reconciled := postUpdate(t, d, "apt-reconcile", map[string]string{"id": ref}, false, http.StatusAccepted)
+	if reconciled.Error != "" || reconciled.Result.(app.Rollout).Hosts[0].State != "verified" {
+		t.Fatalf("missing reconciliation: %+v", reconciled)
+	}
+	continued := postUpdate(t, d, "apt-continue", map[string]string{"id": ref, "confirm": ref}, true, http.StatusAccepted)
+	if continued.Error != "" || continued.Result.(app.Rollout).Hosts[1].State != "verified" ||
+		!reflect.DeepEqual(transport.calls, []string{"apply:fixture-target", "status:fixture-target", "status:fixture-target", "apply:second-target"}) {
+		t.Fatalf("unexpected canary sequence: %v (%+v)", transport.calls, continued)
+	}
+}
+
+func TestWebComposePlanAndVerifiedRollback(t *testing.T) {
+	d, transport := newUpdateFixture(t)
+	registered := postUpdate(t, d, "compose-register", map[string]any{
+		"host_id": "fixture", "project": "lab", "directory": "/srv/lab", "files": []string{"/srv/lab/compose.yaml"},
+	}, true, http.StatusAccepted)
+	if registered.Error != "" {
+		t.Fatal(registered.Error)
+	}
+	candidate := fixtureRepository + "@sha256:" + strings.Repeat("c", 64)
+	input := map[string]string{"host_id": "fixture", "project": "lab", "container": "lab-web-1", "image": candidate}
+	postUpdate(t, d, "compose-plan", input, false, http.StatusForbidden)
+	created := postUpdate(t, d, "compose-plan", input, true, http.StatusAccepted)
+	if created.Error != "" {
+		t.Fatal(created.Error)
+	}
+	plan := created.Result.(app.ComposePlanRecord)
+	ref := map[string]string{"id": plan.Digest, "confirm": plan.Digest}
+	probe := postUpdate(t, d, "compose-start", ref, true, http.StatusAccepted)
+	if probe.Error != app.ErrComposeApproval.Error() || len(transport.calls) != 0 {
+		t.Fatalf("unapproved Compose dispatch: %+v", probe)
+	}
+	approved := postUpdate(t, d, "compose-approve", ref, true, http.StatusAccepted)
+	if approved.Error != "" {
+		t.Fatal(approved.Error)
+	}
+	deployed := postUpdate(t, d, "compose-start", ref, true, http.StatusAccepted)
+	if deployed.Error != "" || deployed.Result.(app.ComposeRollout).Observation.Image != candidate {
+		t.Fatalf("replacement digest was not verified: %+v", deployed)
+	}
+	postUpdate(t, d, "compose-rollback", ref, false, http.StatusForbidden)
+	rollback := postUpdate(t, d, "compose-rollback", ref, true, http.StatusAccepted)
+	if rollback.Error != "" || rollback.Result.(app.ComposeRollout).State != "rolled_back" ||
+		rollback.Result.(app.ComposeRollout).Observation.Image != plan.Plan.Evidence.PreviousImage ||
+		!reflect.DeepEqual(transport.calls, []string{"apply", "status", "rollback"}) {
+		t.Fatalf("incorrect Compose rollback scope: %+v, %v", rollback, transport.calls)
+	}
+}
+
+func TestWebVendorRefreshAndOriginGuard(t *testing.T) {
+	d, _ := newUpdateFixture(t)
+	calls := 0
+	d.vendorFetch = func(ctx context.Context, distribution, release string) (app.VendorIntelligenceStatus, error) {
+		calls++
+		return app.VendorIntelligenceStatus{Distribution: distribution, Release: release, Freshness: "fresh"}, ctx.Err()
+	}
+	postUpdate(t, d, "vendor-refresh", map[string]string{"distribution": "ubuntu", "release": "../fixture"}, false, http.StatusBadRequest)
+	postUpdate(t, d, "vendor-refresh", map[string]string{"distribution": "ubuntu", "release": "noble", "url": "https://fixture.invalid"}, false, http.StatusBadRequest)
+	req := authenticatedRequest(http.MethodPost, "/api/maintenance/vendor-refresh", `{"distribution":"ubuntu","release":"noble"}`)
+	req.Header.Set("Origin", "http://127.0.0.1:8000")
+	w := httptest.NewRecorder()
+	d.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden || calls != 0 {
+		t.Fatalf("untrusted origin initiated a vendor fetch: %d, %d", w.Code, calls)
+	}
+	job := postUpdate(t, d, "vendor-refresh", map[string]string{"distribution": "ubuntu", "release": "noble"}, false, http.StatusAccepted)
+	if job.Error != "" || job.Result.(app.VendorIntelligenceStatus).Release != "noble" || calls != 1 {
+		t.Fatalf("refresh did not use the approved vendor inputs: %+v", job)
+	}
+}

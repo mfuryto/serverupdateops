@@ -17,6 +17,7 @@ import (
 
 const webServiceName = "serverupdateops-web.service"
 const webAccessFile = "access-code"
+const webMaintenanceFile = "maintenance-code"
 
 const webServiceUnit = `[Unit]
 Description=ServerUpdateOps local browser dashboard
@@ -45,24 +46,27 @@ func webServiceStore() (local.Store, error) {
 	return local.Store(filepath.Join(runtime, "serverupdateops-web")), nil
 }
 
-func saveWebServiceCode(code string) error {
+func saveWebServiceCodes(access, maintenance string) error {
 	store, err := webServiceStore()
 	if err != nil {
 		return err
 	}
 	if err := store.WithLock(true, func(tx local.Tx) error {
-		return tx.Replace(webAccessFile, []byte(code))
+		if err := tx.Replace(webMaintenanceFile, []byte(maintenance)); err != nil {
+			return err
+		}
+		return tx.Replace(webAccessFile, []byte(access))
 	}); err != nil {
 		return fmt.Errorf("store the private access code: %w", err)
 	}
 	return nil
 }
 
-func readWebServiceCode(store local.Store) (string, error) {
+func readWebServiceCode(store local.Store, file string) (string, error) {
 	var code []byte
 	err := store.WithLock(false, func(tx local.Tx) error {
 		var err error
-		code, err = tx.ReadLimit(webAccessFile, 64)
+		code, err = tx.ReadLimit(file, 64)
 		return err
 	})
 	if err != nil {
@@ -77,12 +81,12 @@ func readWebServiceCode(store local.Store) (string, error) {
 	return string(code), nil
 }
 
-func printWebServiceCode(output io.Writer) error {
+func printWebServiceCode(output io.Writer, file string) error {
 	store, err := webServiceStore()
 	if err != nil {
 		return err
 	}
-	code, err := readWebServiceCode(store)
+	code, err := readWebServiceCode(store, file)
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, local.ErrStoreAbsent) {
 		return errors.New("access code unavailable; check systemctl --user status " + webServiceName)
 	}
@@ -144,7 +148,7 @@ func installWebService(ctx context.Context, output, diagnostics io.Writer) error
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		_, err := readWebServiceCode(store)
+		_, err := readWebServiceCode(store, webAccessFile)
 		switch {
 		case err == nil:
 			_, err := fmt.Fprintf(output, "Open http://127.0.0.1:%d/ and use `serverupdateops web code` to read the access code.\n", webui.DefaultPort)

@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/mfuryto/serverupdateops/internal/discovery"
 	"github.com/mfuryto/serverupdateops/internal/local"
 	"github.com/mfuryto/serverupdateops/internal/registry"
 )
@@ -41,6 +42,11 @@ type ComposePlanEvidence struct {
 	PreviousConfigDigest string            `json:"previous_config_digest"`
 	CandidateImage       string            `json:"candidate_image"`
 	Candidate            registry.Resolved `json:"candidate"`
+	ModelSHA256          string            `json:"model_sha256,omitempty"`
+}
+
+type ComposeModelInspector interface {
+	InspectComposeModel(context.Context, string, string, discovery.ComposeTransaction) (string, error)
 }
 
 type ComposePlanRecord struct {
@@ -117,12 +123,22 @@ func (a App) collectComposePlanEvidence(ctx context.Context, id, project, contai
 	}
 	host := observation.host
 	repo := ref.Registry + "/" + ref.Repository
-	return ComposePlanEvidence{
+	evidence := ComposePlanEvidence{
 		Target:  PlanTarget{HostID: host.ID, Destination: host.Destination, Bastion: host.Bastion},
 		Project: observation.project, Service: baseline.ComposeService, ContainerID: baseline.ID,
 		PreviousImage: repo + "@" + comparison.ObservedManifest, PreviousConfigDigest: baseline.ImageID,
 		CandidateImage: repo + "@" + resolved.ManifestDigest, Candidate: resolved,
-	}, nil
+	}
+	if inspector, ok := transport.(ComposeModelInspector); ok && (expected == nil || expected.ModelSHA256 != "") {
+		evidence.ModelSHA256, err = inspector.InspectComposeModel(ctx, host.Destination, host.Bastion, composeRequest(evidence))
+		if err != nil {
+			return ComposePlanEvidence{}, err
+		}
+		if !planDigestPattern.MatchString(evidence.ModelSHA256) {
+			return ComposePlanEvidence{}, discovery.ErrComposeTransaction
+		}
+	}
+	return evidence, nil
 }
 
 func (a App) ComposePlan(digest string) (ComposePlanRecord, error) {
@@ -225,7 +241,8 @@ func validComposePlanEvidence(evidence ComposePlanEvidence) bool {
 		!composeServicePattern.MatchString(evidence.Service) || !planDigestPattern.MatchString(evidence.ContainerID) ||
 		!registry.ValidDigest(evidence.PreviousConfigDigest) || !registry.ValidDigest(evidence.Candidate.ConfigDigest) ||
 		evidence.PreviousConfigDigest == evidence.Candidate.ConfigDigest || evidence.Candidate.Platform.OS != "linux" ||
-		evidence.Candidate.Platform.Architecture == "" {
+		evidence.Candidate.Platform.Architecture == "" ||
+		(evidence.ModelSHA256 != "" && !planDigestPattern.MatchString(evidence.ModelSHA256)) {
 		return false
 	}
 	previous, err := registry.ParseReference(evidence.PreviousImage)
@@ -236,4 +253,16 @@ func validComposePlanEvidence(evidence ComposePlanEvidence) bool {
 	return err == nil && candidate.Registry == previous.Registry && candidate.Repository == previous.Repository &&
 		candidate.Selector == evidence.Candidate.ManifestDigest && candidate.Selector == evidence.Candidate.ReferenceDigest &&
 		registry.ValidDigest(candidate.Selector) && candidate.Selector != previous.Selector
+}
+
+func composeRegistration(project ComposeProject) string {
+	digest, _ := digestPlan(project)
+	return digest
+}
+
+func composeRequest(evidence ComposePlanEvidence) discovery.ComposeTransaction {
+	return discovery.ComposeTransaction{
+		Files: evidence.Project.ComposeFiles, Project: evidence.Project.Name, Service: evidence.Service,
+		Registration: composeRegistration(evidence.Project), ModelSHA256: evidence.ModelSHA256,
+	}
 }

@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-const dockerContainerFormat = `{{.Image}} "name":{{json .Name}},"image_reference":{{json .Config.Image}},"image_id":{{json .Image}},"state":{{json .State.Status}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}""{{end}},"restart_policy":{{json .HostConfig.RestartPolicy.Name}},"compose_project":{{json (index .Config.Labels "com.docker.compose.project")}},"compose_service":{{json (index .Config.Labels "com.docker.compose.service")}},"compose_directory":{{json (index .Config.Labels "com.docker.compose.project.working_dir")}},"compose_files":{{json (index .Config.Labels "com.docker.compose.project.config_files")}}}`
+const dockerContainerFormat = `{{.Image}} "name":{{json .Name}},"image_reference":{{json .Config.Image}},"image_id":{{json .Image}},"state":{{json .State.Status}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}""{{end}},"restart_policy":{{json .HostConfig.RestartPolicy.Name}},"compose_project":{{json (index .Config.Labels "com.docker.compose.project")}},"compose_service":{{json (index .Config.Labels "com.docker.compose.service")}},"compose_directory":{{json (index .Config.Labels "com.docker.compose.project.working_dir")}},"compose_files":{{json (index .Config.Labels "com.docker.compose.project.config_files")}},"compose_registration":{{json (index .Config.Labels "io.serverupdateops.compose.registration")}}}`
 const dockerRuntimeFormat = `{"client_version":{{json .Client.Version}},"engine_version":{{json .Server.Version}},"api_version":{{json .Server.APIVersion}},"os":{{json .Server.Os}},"architecture":{{json .Server.Arch}}}`
 const dockerImageFormat = `"os":{{json .Os}},"architecture":{{json .Architecture}},"variant":{{json .Variant}},"repo_digests":{{json .RepoDigests}}}`
 
@@ -93,17 +93,18 @@ type DockerRuntime struct {
 }
 
 type DockerContainer struct {
-	ID               string `json:"id"`
-	Name             string `json:"name"`
-	ImageReference   string `json:"image_reference"`
-	ImageID          string `json:"image_id"`
-	State            string `json:"state"`
-	Health           string `json:"health,omitempty"`
-	RestartPolicy    string `json:"restart_policy,omitempty"`
-	ComposeProject   string `json:"compose_project,omitempty"`
-	ComposeService   string `json:"compose_service,omitempty"`
-	ComposeDirectory string `json:"-"`
-	ComposeFiles     string `json:"-"`
+	ID                  string `json:"id"`
+	Name                string `json:"name"`
+	ImageReference      string `json:"image_reference"`
+	ImageID             string `json:"image_id"`
+	State               string `json:"state"`
+	Health              string `json:"health,omitempty"`
+	RestartPolicy       string `json:"restart_policy,omitempty"`
+	ComposeProject      string `json:"compose_project,omitempty"`
+	ComposeService      string `json:"compose_service,omitempty"`
+	ComposeDirectory    string `json:"-"`
+	ComposeFiles        string `json:"-"`
+	ComposeRegistration string `json:"compose_registration,omitempty"`
 }
 
 type DockerImage struct {
@@ -233,7 +234,8 @@ func validDockerContainer(container DockerContainer) bool {
 		slices.Contains([]string{"", "none", "starting", "healthy", "unhealthy", "uninitialized"}, container.Health) &&
 		slices.Contains([]string{"", "no", "always", "on-failure", "unless-stopped"}, container.RestartPolicy) &&
 		(container.ComposeProject == "" || dockerToken.MatchString(container.ComposeProject)) &&
-		(container.ComposeService == "" || dockerToken.MatchString(container.ComposeService))
+		(container.ComposeService == "" || dockerToken.MatchString(container.ComposeService)) &&
+		(container.ComposeRegistration == "" || containerID.MatchString(container.ComposeRegistration))
 }
 
 func validDockerImage(image DockerImage) bool {

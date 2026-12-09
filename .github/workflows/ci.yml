@@ -45,6 +45,10 @@ jobs:
         env:
           SERVERUPDATEOPS_TEST_DISPOSABLE_DOCKER: '1'
         run: go test -race ./internal/discovery -run '^TestDisposableDockerInventory$' -count=1
+      - name: Test Compose rollout on the disposable Docker runner
+        env:
+          SERVERUPDATEOPS_TEST_DISPOSABLE_DOCKER: '1'
+        run: go test -race ./internal/discovery -run '^TestDisposableComposeRollout$' -count=1 -v
       - name: Fuzz Docker inventory parsing
         run: go test ./internal/discovery -run '^$' -fuzz '^FuzzDocker$' -fuzztime 10s -parallel 2
       - name: Fuzz local document parsing

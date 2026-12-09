@@ -90,8 +90,10 @@ func (a App) inspectComposeTarget(ctx context.Context, id, project, container st
 	if err != nil {
 		return composeObservation{}, err
 	}
+	legacyFiles := observed.ComposeFiles == strings.Join(entry.fileNames(), ",")
+	managedFiles := observed.ComposeRegistration != "" && observed.ComposeRegistration == composeRegistration(entry)
 	if observed.ComposeProject != project || observed.ComposeService == "" ||
-		observed.ComposeDirectory != entry.Directory || observed.ComposeFiles != strings.Join(entry.fileNames(), ",") {
+		observed.ComposeDirectory != entry.Directory || (!legacyFiles && !managedFiles) {
 		return composeObservation{}, ErrComposeMember
 	}
 	current, err := transport.InspectComposeFiles(ctx, host.Destination, host.Bastion, entry.Directory, entry.fileNames())

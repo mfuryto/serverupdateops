@@ -127,3 +127,45 @@ before qualifying a non-lab deployment.
 
 The owner review covers the single-controller deployment, operator-managed
 certificate model, read-only first slice and separate central-write gate.
+
+## First lab implementation slice
+
+The owner approved proceeding with the read-only lab design. The first slice
+provides a loopback mutual-TLS listener, scoped assessment submission and job
+status reads. The controller uses the existing local inventory and private
+atomic store. It queues requests without dispatching them.
+
+```sh
+serverupdateops central serve --cert server.pem --key server.key \
+  --client-ca lab-clients.pem --identities identities.json
+```
+
+Supply an operator-managed CA and server certificate appropriate for the
+loopback address. The default is `127.0.0.1:8443`. The identity file uses schema
+version 1. Pin the lowercase SHA-256 fingerprint of each leaf client
+certificate. Replace the policy and restart the lab listener to change scopes.
+
+```json
+{
+  "schema_version": 1,
+  "identities": [
+    {
+      "id": "lab-planner",
+      "role": "planner",
+      "certificate_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "hosts": ["fixture"]
+    }
+  ]
+}
+```
+
+`POST /v1/assessments` takes `{"host_id":"fixture","profile":"linux-baseline@1"}`
+and requires a planner certificate and an `Idempotency-Key` label. Identical
+submissions return the same job across restarts. Reusing a key with a different
+authorized request yields a conflict. `GET /v1/jobs/{id}` supports planners and
+observers within their explicit host scope. Responses include the stable ID,
+queue sequence, typed assessment request, and queued state. The initial
+append-only lab store accepts up to 2,048 requests, including replay metadata.
+
+Worker enrollment, lease recovery, execution, retention and audit export are
+later steps in the approved read-only lab design.

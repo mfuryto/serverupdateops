@@ -1,0 +1,96 @@
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/mfuryto/serverupdateops/internal/app"
+	"github.com/mfuryto/serverupdateops/internal/local"
+)
+
+func runCentral(ctx context.Context, args []string, diagnostics io.Writer) int {
+	const command = "central serve"
+	if len(args) == 0 || args[0] != "serve" {
+		return invalidCommand(diagnostics)
+	}
+	flags := flag.NewFlagSet(command, flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	listen := flags.String("listen", "127.0.0.1:8443", "loopback address and port")
+	certFile := flags.String("cert", "", "server certificate")
+	keyFile := flags.String("key", "", "server private key")
+	caFile := flags.String("client-ca", "", "client certificate authority")
+	identitiesPath := flags.String("identities", "", "role and host scope policy file")
+	if flags.Parse(args[1:]) != nil || flags.NArg() != 0 || *certFile == "" || *keyFile == "" || *caFile == "" || *identitiesPath == "" {
+		return invalidCommand(diagnostics)
+	}
+	host, _, err := net.SplitHostPort(*listen)
+	if err != nil || !net.ParseIP(host).IsLoopback() {
+		return report(diagnostics, command, errors.New("central lab requires a numeric loopback listen address"))
+	}
+	ca, err := openRegularInput(*caFile, "client CA input")
+	if err != nil {
+		return report(diagnostics, command, err)
+	}
+	pem, err := io.ReadAll(io.LimitReader(ca, local.MaxSize+1))
+	ca.Close()
+	roots := x509.NewCertPool()
+	if err != nil || len(pem) > local.MaxSize || !roots.AppendCertsFromPEM(pem) {
+		return report(diagnostics, command, errors.New("invalid client CA input"))
+	}
+	certificate, err := tls.LoadX509KeyPair(*certFile, *keyFile)
+	if err != nil {
+		return report(diagnostics, command, errors.New("could not load the server certificate and key"))
+	}
+	identities, err := openRegularInput(*identitiesPath, "central identity policy")
+	if err != nil {
+		return report(diagnostics, command, err)
+	}
+	a, err := app.FromEnvironment()
+	if err != nil {
+		identities.Close()
+		return report(diagnostics, command, err)
+	}
+	handler, err := a.CentralHandler(identities)
+	identities.Close()
+	if err != nil {
+		return report(diagnostics, command, err)
+	}
+	server := &http.Server{
+		Handler: handler,
+		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{certificate},
+			ClientCAs: roots, ClientAuth: tls.RequireAndVerifyClientCert},
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second,
+		MaxHeaderBytes: 8192, ErrorLog: log.New(io.Discard, "", 0),
+	}
+	listener, err := net.Listen("tcp", *listen)
+	if err != nil {
+		return report(diagnostics, command, err)
+	}
+	defer listener.Close()
+	done := make(chan error, 1)
+	go func() { done <- server.ServeTLS(listener, "", "") }()
+	fmt.Fprintln(diagnostics, "Central lab listening on", listener.Addr())
+	select {
+	case err = <-done:
+	case <-ctx.Done():
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		err = server.Shutdown(shutdown)
+		if err != nil {
+			_ = server.Close()
+		}
+	}
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return report(diagnostics, command, err)
+	}
+	return 0
+}

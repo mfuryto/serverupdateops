@@ -91,16 +91,25 @@ export function initializeMaintenance(request, showAssessment) {
     const active = sameRoute(updates?.target, host);
     show("apt-updates-view", Boolean(active && updates.updates.length));
     show("apt-updates-status", Boolean(active));
+    show("apt-updates-evidence", Boolean(active));
     $("list-apt-updates").disabled = busy || !host;
     const list = $("apt-updates-list");
     list.replaceChildren();
     if (!active) return;
     const filter = $("apt-updates-filter").value.trim().toLowerCase();
     const rows = updates.updates.filter((row) => (row.package + ":" + row.architecture).includes(filter));
-    const observation = " · Checked " + new Date(updates.observed_at).toLocaleString();
+    const evidence = [
+      updates.remote_hostname ? "SSH host " + updates.remote_hostname : "",
+      updates.index_count === undefined ? "" : updates.index_count + " accessible package indexes",
+      updates.newest_index ? "Newest index modified " + new Date(updates.newest_index).toLocaleString() : "",
+      "Checked " + new Date(updates.observed_at).toLocaleString(),
+    ].filter(Boolean).join(" · ");
+    setText("apt-updates-evidence", evidence);
     setText("apt-updates-status", rows.length
-      ? rows.length + " of " + updates.updates.length + " cached package updates" + observation
-      : (updates.updates.length ? "No packages match this filter." : "No newer packages in the cached indexes.") + observation);
+      ? rows.length + " of " + updates.updates.length + " cached package updates"
+      : updates.updates.length ? "No packages match this filter."
+        : updates.index_count === 0 ? "No accessible cached APT package indexes. Refresh the indexes on this host and check again."
+          : "No newer packages in the cached indexes.");
     for (const update of rows) {
       const row = element("tr", "");
       row.append(element("td", update.package + ":" + update.architecture),
@@ -248,6 +257,8 @@ export function initializeMaintenance(request, showAssessment) {
       ["Current image", plan.baseline.image],
       ["Candidate", plan.candidate_image],
       ["Configuration", plan.baseline.fingerprint],
+      ["Docker networks", plan.baseline.networks || "Default bridge (legacy plan)"],
+      ["Network evidence", plan.baseline.network_digest],
       ["State", labelState(record.state)],
       ["Expires", expires.toLocaleString()],
       ["Observed health", record.observation?.health],

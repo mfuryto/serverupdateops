@@ -417,6 +417,8 @@ func updateError(err error) string {
 		return "The vendor data is stale or older than the active snapshot. Existing data was preserved."
 	case errors.Is(err, intelligence.ErrVendor), errors.Is(err, intelligence.ErrScope):
 		return "The official vendor data could not be fetched or validated. Existing data was preserved."
+	case errors.Is(err, discovery.ErrDockerSocket):
+		return "SSH connected, but the registered user cannot access /var/run/docker.sock. Check Docker access for that same account on the target."
 	case errors.Is(err, discovery.ErrHelperInstall):
 		return discovery.ErrHelperInstall.Error()
 	case errors.Is(err, discovery.ErrSudoAuth):
@@ -452,7 +454,6 @@ var updateErrors = []error{
 	app.ErrFixUnavailable,
 	discovery.ErrAPTUpdates,
 	discovery.ErrDockerClient,
-	discovery.ErrDockerSocket,
 	discovery.ErrDockerDaemon,
 	discovery.ErrDockerLimit,
 	discovery.ErrDockerStale,

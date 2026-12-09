@@ -34,10 +34,11 @@ tests/build-candidate.sh REVISION OUTPUT_DIRECTORY
 
 The script builds only files tracked at the resolved commit, with module
 downloads disabled. The archive contains the CLI, the separately deployed
-APT helper, a CycloneDX SBOM, the Go distribution notices, `BUILD-INFO`
-with the commit and toolchain, and a manifest of SHA-256 checksums. It
-installs no files and has no signing
-or publishing credentials. CI uses the same builder for both VM tests.
+APT helper, a CycloneDX SBOM, the project GPL license, Go distribution
+notices, and `source.tar.gz` with the exact source and build scripts.
+`BUILD-INFO` records the commit and toolchain. `SHA256SUMS` covers each
+member. The builder installs no files and needs no signing or publishing
+credentials. CI uses the same builder for both VM tests.
 An operator should verify a signature over the archive digest using an
 independently trusted key before extraction. The internal checksums verify
 the extracted files against the archive manifest.
@@ -46,15 +47,17 @@ the extracted files against the archive manifest.
 
 1. Verify CI on the exact candidate and record the archive digest and
    toolchain. Record the qualified platforms and known limitations.
-2. Review the Git history and all refs intended for public visibility for
-   secrets, internal data, and third-party material. Review dependency
+2. Review Git history, Actions logs, and refs intended for public visibility
+   for secrets, internal data, and third-party material. Review dependency
    vulnerability and license evidence. Resolve findings before publication.
-3. Obtain owner approval for public visibility, distribution terms,
-   and the release scope. Establish the owner-controlled signing key and
-   trusted public-key distribution. Fixture keys are for automated tests.
+3. Obtain owner approval for public visibility and the release scope.
+   Establish the owner-controlled signing key and trusted public-key
+   distribution. Fixture keys are for automated tests.
 4. Promote the approved SHA to `main`, verify CI there, and reproduce
    the qualified archive. Sign its external digest from a separate
-   trusted environment. Publish only after owner release approval.
+   trusted environment. Reserve the annotated `v0.1.0` tag for the
+   approved first release. Publish the archive, external checksums,
+   signature, and release notes together after owner release approval.
 5. Verify the published signature and archive digest from a fresh
    consumer environment. Exercise offline installation, upgrade and
    removal on each advertised platform using the published bytes.

@@ -10,6 +10,4 @@ Git and CI. Document behavior, security implications, failure cases and
 verification evidence for each feature. Record new dependencies and associated
 license and data terms before adoption.
 
-The owner approves the Phase 0 design before application development starts.
-Repository visibility, public releases and a permanent project license require
-owner approval.
+Repository visibility changes and official releases require owner approval.

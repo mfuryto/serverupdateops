@@ -117,8 +117,7 @@ the [scoped installer, signing key and sudo rule](apt-helper-installation.md)
 through your existing configuration management or image build. Subsequent
 helper installations and updates can run from the browser.
 
-Select an enrolled server and open **Updates → APT updates → Install or update
-the APT helper**. Select the signed bundle, enter the independently verified
+Select an enrolled server and open **Updates → APT packages → APT helper**. Select the signed bundle, enter the independently verified
 Ed25519 SSH host public key, review the route and sequence, and confirm the
 full digest with the maintenance code. If the installer requires a sudo
 password, enable **Use passwords for remote actions**. The dashboard reads
@@ -127,10 +126,11 @@ reporting success. A helper installation does not authorize a package update.
 
 ## Plan and execute updates
 
-Under **Updates → APT updates**, select a server and choose **Check available
-updates**. This lists newer versions from that server's local APT indexes,
+Under **Updates → APT packages → Available updates**, select a server and
+choose **Check for package updates**. This lists newer versions from that server's local APT indexes,
 including packages without a matching advisory. **Plan update** opens the plan
-form for a package. The list reads existing indexes without refreshing them.
+form in **Plans**. Use **Rollouts** to review and start the ordered rollout or
+check rollout history. The list reads existing indexes without refreshing them.
 
 For [APT updates](update-plans.md), select a host and a package. An executable
 plan needs the independently verified Ed25519 host public key, staged

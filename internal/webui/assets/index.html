@@ -120,19 +120,23 @@
             <h1 id="maintenance-title" tabindex="-1">Updates</h1>
             <p id="maintenance-host" class="muted"></p>
           </div>
-          <div class="workflow-select">
-            <label for="maintenance-kind">Workflow</label>
-            <select id="maintenance-kind">
-              <option value="vendor">Vulnerability data</option>
-              <option value="apt">APT updates</option>
-              <option value="compose">Compose updates</option>
-            </select>
-          </div>
+          <button id="last-update-operation" class="secondary" type="button" hidden>Last operation</button>
         </div>
+        <nav id="update-workflows" class="update-workflows" aria-label="Update type">
+          <button id="open-apt-updates" type="button" data-workflow="apt" aria-pressed="true">APT packages</button>
+          <button id="open-compose-updates" type="button" data-workflow="compose" aria-pressed="false">Compose images</button>
+          <button id="open-vulnerability-data" type="button" data-workflow="vendor" aria-pressed="false">Vulnerability data</button>
+        </nav>
+        <nav id="update-views" class="update-views" aria-label="Update steps">
+          <button type="button" data-update-view="packages" data-apt-only aria-pressed="true">Available updates</button>
+          <button type="button" data-update-view="plans" aria-pressed="false">Plans</button>
+          <button type="button" data-update-view="rollouts" aria-pressed="false">Rollouts</button>
+          <button type="button" data-update-view="helper" data-apt-only aria-pressed="false">APT helper</button>
+        </nav>
         <p id="maintenance-status" class="notice" role="status" hidden></p>
 
         <div class="maintenance-panels">
-          <section id="vendor-workflow" class="panel">
+          <section id="vendor-workflow" class="panel" hidden>
             <h2>Vulnerability data</h2>
             <p id="detected-vendor-release" class="muted" role="status"></p>
             <div class="action-row">
@@ -142,10 +146,10 @@
             </div>
           </section>
 
-          <section id="apt-workflow" class="panel" hidden>
+          <section id="apt-workflow" class="panel">
             <h2>Available package updates</h2>
             <p class="muted">Newer versions in the selected server's cached APT indexes.</p>
-            <button id="list-apt-updates" class="secondary" type="button">Check available updates</button>
+            <button id="list-apt-updates" class="primary" type="button">Check for package updates</button>
             <p id="apt-updates-status" class="muted" role="status" hidden></p>
             <div id="apt-updates-view" hidden>
               <label for="apt-updates-filter">Filter packages</label>
@@ -210,10 +214,13 @@
 
           <section id="plan-workflow" class="panel" hidden>
             <h2>Review and approve a plan</h2>
-            <form id="open-plan-form" class="operation-form">
-              <label class="wide">Plan SHA-256 <input name="id" maxlength="64" pattern="[a-f0-9]{64}" required spellcheck="false"></label>
-              <button type="submit" class="secondary">Open plan</button>
-            </form>
+            <details>
+              <summary>Open a saved plan by SHA-256</summary>
+              <form id="open-plan-form" class="operation-form">
+                <label class="wide">Plan SHA-256 <input name="id" maxlength="64" pattern="[a-f0-9]{64}" required spellcheck="false"></label>
+                <button type="submit" class="secondary">Open plan</button>
+              </form>
+            </details>
             <div id="plan-review" hidden></div>
             <div id="plan-actions" class="action-row" hidden>
               <button id="approve-plan" type="button" class="primary">Approve plan</button>
@@ -242,7 +249,7 @@
               <button type="submit" class="secondary">Review rollout</button>
             </form>
             <div id="rollout-preview" hidden></div>
-            <button id="deploy-apt" type="button" class="primary" hidden>Start reviewed rollout</button>
+            <button id="deploy-apt" type="button" class="primary" hidden>Start rollout</button>
           </section>
 
           <section id="rollout-workflow" class="panel" hidden>

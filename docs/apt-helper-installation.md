@@ -67,7 +67,7 @@ go build -trimpath -o ./helper-bundle-tool ./cmd/serverupdateops-apt-helper-inst
 
 Use a strictly increasing sequence for each new binary per target
 architecture. One signed bundle can be used on every enrolled target that
-trusts the key. In **Updates → APT updates**, select the target and choose
+trusts the key. In **Updates → APT packages → APT helper**, select the target and choose
 **Review helper installation**. Upload the signed JSON, review the sequence
 and destination, and enter the verified Ed25519 SSH public key, exact
 SHA-256 and separate maintenance code.

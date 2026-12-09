@@ -9,7 +9,11 @@ export function initializeMaintenance(request, showAssessment) {
   const setText = (id, text) => { $(id).textContent = text; };
   const dialog = $("maintenance-dialog");
   const confirmation = $("maintenance-confirmation");
-  const kind = () => $("maintenance-kind").value;
+  let workflow = "apt";
+  let updateView = "packages";
+  const kind = () => workflow;
+  const workflowButtons = $("update-workflows").querySelectorAll("button");
+  const viewButtons = $("update-views").querySelectorAll("button");
   let host = null;
   let projects = [];
   let history = {};
@@ -106,6 +110,7 @@ export function initializeMaintenance(request, showAssessment) {
         $("apt-plan-form").reset();
         planFields().namedItem("package").value = selector(update.package, update.architecture);
         planFields().namedItem("security-only").checked = false;
+        showUpdateView("plans");
         planFields().namedItem("package").focus();
       });
       action.append(button);
@@ -323,29 +328,59 @@ export function initializeMaintenance(request, showAssessment) {
     drawProjects();
   }
 
-  function selectWorkflow(value) {
-    $("maintenance-kind").value = value;
+  function resetReviews() {
     reviewedPlan = undefined;
     reviewedRollout = undefined;
     aptPreview = undefined;
     $("open-plan-form").reset();
     $("open-rollout-form").reset();
-    show("vendor-workflow", value === "vendor");
-    show("apt-workflow", value === "apt");
-    show("apt-plan-workflow", value === "apt");
-    show("apt-rollout-workflow", value === "apt");
-    show("apt-helper-workflow", value === "apt");
-    show("compose-workflow", value === "compose");
-    show("plan-workflow", value !== "vendor");
-    show("rollout-workflow", value !== "vendor");
     for (const id of ["plan-review", "plan-actions", "rollout-preview", "deploy-apt", "rollout-review", "rollout-actions"]) show(id, false);
+  }
+
+  function showUpdateView(view) {
+    updateView = view;
+    const apt = kind() === "apt";
+    const vendor = kind() === "vendor";
+    show("update-views", !vendor);
+    for (const button of workflowButtons) {
+      button.setAttribute("aria-pressed", String(button.dataset.workflow === kind()));
+    }
+    for (const button of viewButtons) {
+      button.hidden = !apt && button.hasAttribute("data-apt-only");
+      button.setAttribute("aria-pressed", String(button.dataset.updateView === updateView));
+    }
+    show("vendor-workflow", vendor);
+    show("apt-workflow", apt && view === "packages");
+    show("apt-plan-workflow", apt && view === "plans");
+    show("apt-rollout-workflow", apt && view === "rollouts");
+    show("apt-helper-workflow", apt && view === "helper");
+    show("compose-workflow", kind() === "compose" && view === "plans");
+    show("plan-workflow", !vendor && view === "plans");
+    show("rollout-workflow", !vendor && view === "rollouts");
+  }
+
+  function selectWorkflow(value, view = value === "apt" ? "packages" : "plans") {
+    if (value !== kind()) {
+      resetReviews();
+      message("");
+    }
+    workflow = value;
+    showUpdateView(view);
     drawHistory();
     drawProjects();
+  }
+
+  function viewForAction(action) {
+    if (action === "apt-helper-install") return "helper";
+    if (action === "apt-list-updates") return "packages";
+    if (/-(preview|start|continue|reconcile|status|rollback)$/.test(action)) return "rollouts";
+    return "plans";
   }
 
   async function display(job) {
     const result = job.result;
     if (result && job.action.startsWith(kind() + "-")) {
+      if (kind() !== "vendor") showUpdateView(viewForAction(job.action));
       if (result.digest && result.plan) renderPlan(result);
       if (result.plans?.length) renderPreview(result);
       if ((result.id && result.hosts) || (result.plan_digest && result.state)) renderRollout(result);
@@ -396,6 +431,7 @@ export function initializeMaintenance(request, showAssessment) {
     message("Operation in progress…");
     try {
       const job = await request("/api/maintenance/" + action, input, code, targets);
+      show("last-update-operation", true);
       await watch(job);
     } catch (error) {
       message(error.message);
@@ -405,18 +441,19 @@ export function initializeMaintenance(request, showAssessment) {
     }
   }
 
-  async function resume() {
+  async function resume(openCompleted = false) {
     if (busy) return;
     setBusy(true);
     try {
       const job = await request("/api/maintenance/operation");
       const scope = job.action.split("-")[0];
-      if (job.id && scope !== kind()) selectWorkflow(scope);
-      if (job.id) {
+      show("last-update-operation", Boolean(job.id));
+      if (job.id && (job.running || openCompleted)) {
+        selectWorkflow(scope, viewForAction(job.action));
         if (job.running) message("Operation in progress…");
         await watch(job);
       }
-      if (kind() !== "vendor") await loadHistory();
+      if (updateView === "rollouts") await loadHistory();
       if (kind() === "compose") await loadProjects();
     } catch (error) {
       message(error.message);
@@ -479,18 +516,22 @@ export function initializeMaintenance(request, showAssessment) {
     return "";
   }
 
-  $("maintenance-kind").addEventListener("change", async () => {
-    const workflow = kind();
-    selectWorkflow(workflow);
-    message("");
-    detectIfNeeded();
-    try {
-      if (workflow !== "vendor") await loadHistory();
-      if (workflow === "compose") await loadProjects();
-    } catch (error) {
-      message(error.message);
-    }
-  });
+  for (const button of workflowButtons) {
+    button.addEventListener("click", async () => {
+      if (button.dataset.workflow === kind()) return;
+      selectWorkflow(button.dataset.workflow);
+      detectIfNeeded();
+      if (kind() === "compose") await loadProjects().catch((error) => message(error.message));
+    });
+  }
+  for (const button of viewButtons) {
+    button.addEventListener("click", () => {
+      showUpdateView(button.dataset.updateView);
+      message("");
+      if (updateView === "rollouts") loadHistory().catch((error) => message(error.message));
+    });
+  }
+  $("last-update-operation").addEventListener("click", () => resume(true));
   $("reload-rollouts").addEventListener("click", () => loadHistory().catch((error) => message(error.message)));
   $("detect-release").addEventListener("click", () => detectRelease());
   $("refresh-vendor").addEventListener("click", () => {
@@ -569,6 +610,8 @@ export function initializeMaintenance(request, showAssessment) {
       field.value = [...digests, reviewedPlan.digest].join("\n");
       clearPreview();
     }
+    showUpdateView("rollouts");
+    loadHistory().catch((error) => message(error.message));
     field.focus();
   });
   const clearPreview = () => {
@@ -613,7 +656,7 @@ export function initializeMaintenance(request, showAssessment) {
     resume,
     checkFinding(item) {
       if (!host || busy) return;
-      selectWorkflow("apt");
+      selectWorkflow("apt", "plans");
       clearFix();
       $("apt-plan-form").reset();
       const [pkg, architecture] = item.package.split(":");
@@ -629,6 +672,7 @@ export function initializeMaintenance(request, showAssessment) {
         detectionAttempted = false;
         vendorAssessment = undefined;
         updates = undefined;
+        resetReviews();
         clearFix();
       }
       host = selected;

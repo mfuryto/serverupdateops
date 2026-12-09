@@ -87,7 +87,22 @@ dialog summary { cursor: pointer; font-weight: 650; }
 .workspace-nav button { background: transparent; color: #e1edf4; border: 1px solid #52677a; border-radius: .4rem; padding: .35rem .65rem; }
 .workspace-nav button[aria-pressed="true"] { background: #dceeea; color: #142639; border-color: #dceeea; }
 .maintenance-panels { display: grid; gap: 1rem; }
-.workflow-select, .operation-form label, #maintenance-confirmation label { display: grid; gap: .35rem; }
+.update-workflows, .update-views { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: 1rem; }
+.update-workflows button, .update-views button {
+  border: 1px solid var(--line);
+  border-radius: .45rem;
+  background: white;
+  color: var(--ink);
+  font-weight: 650;
+  padding: .48rem .8rem;
+}
+.update-workflows button[aria-pressed="true"] { background: var(--accent); color: white; border-color: var(--accent); }
+.update-views button { background: transparent; border-color: transparent; }
+.update-views button[aria-pressed="true"] { background: #dceeea; border-color: #a4c9c5; color: #164b45; }
+.update-workflows button:hover:not(:disabled):not([aria-pressed="true"]),
+.update-views button:hover:not(:disabled):not([aria-pressed="true"]) { border-color: #9eacbb; }
+#apt-updates-view > input { margin: .55rem .65rem .75rem 0; }
+.operation-form label, #maintenance-confirmation label { display: grid; gap: .35rem; }
 .operation-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: .75rem; margin: .85rem 0; }
 .operation-form button { justify-self: start; }
 .operation-form .wide { grid-column: 1 / -1; }

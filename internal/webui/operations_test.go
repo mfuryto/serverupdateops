@@ -248,24 +248,62 @@ func TestWebComposePlanAndVerifiedRollback(t *testing.T) {
 	}
 }
 
-func TestWebVendorRefreshAndOriginGuard(t *testing.T) {
-	d, _ := newUpdateFixture(t)
-	calls := 0
+type vendorHostFixture struct {
+	*fixtureTransport
+	facts discovery.Facts
+}
+
+func (f *vendorHostFixture) Discover(_ context.Context, destination, bastion string) (discovery.Facts, error) {
+	f.checkRoute(destination, bastion)
+	return f.facts, nil
+}
+
+func TestWebVendorUsesSelectedHostRelease(t *testing.T) {
+	d, transport := newFixture(t)
+	d.ctx = t.Context()
+	fixture := &vendorHostFixture{fixtureTransport: transport, facts: discovery.Facts{
+		OSID: "ubuntu", OSVersion: "24.04", OSCodename: "noble", APTGetOnPath: true, DPKGOnPath: true,
+	}}
+	d.transport = fixture
+	var sources []string
 	d.vendorFetch = func(ctx context.Context, distribution, release string) (app.VendorIntelligenceStatus, error) {
-		calls++
+		sources = append(sources, distribution+"/"+release)
 		return app.VendorIntelligenceStatus{Distribution: distribution, Release: release, Freshness: "fresh"}, ctx.Err()
 	}
-	postUpdate(t, d, "vendor-refresh", map[string]string{"distribution": "ubuntu", "release": "../fixture"}, false, http.StatusBadRequest)
-	postUpdate(t, d, "vendor-refresh", map[string]string{"distribution": "ubuntu", "release": "noble", "url": "https://fixture.invalid"}, false, http.StatusBadRequest)
-	req := authenticatedRequest(http.MethodPost, "/api/maintenance/vendor-refresh", `{"distribution":"ubuntu","release":"noble"}`)
+
+	input := map[string]string{"host_id": "fixture"}
+	discover := httptest.NewRecorder()
+	d.ServeHTTP(discover, authenticatedRequest(http.MethodPost, "/api/maintenance/vendor-detect", `{"host_id":"fixture"}`))
+	var detected detectedRelease
+	if err := json.Unmarshal(discover.Body.Bytes(), &detected); discover.Code != http.StatusOK || err != nil ||
+		!detected.Supported || detected.Distribution != "ubuntu" || detected.Codename != "noble" ||
+		detected.Destination != "fixture-target" || len(sources) != 0 {
+		t.Fatalf("detected release: %+v (%d %v), fetches: %v", detected, discover.Code, err, sources)
+	}
+
+	postUpdate(t, d, "vendor-refresh", map[string]string{"host_id": "fixture", "distribution": "ubuntu", "release": "noble"}, false, http.StatusBadRequest)
+	postUpdate(t, d, "vendor-refresh", map[string]string{"host_id": "fixture", "url": "https://fixture.invalid"}, false, http.StatusBadRequest)
+	req := authenticatedRequest(http.MethodPost, "/api/maintenance/vendor-refresh", `{"host_id":"fixture"}`)
 	req.Header.Set("Origin", "http://127.0.0.1:8000")
 	w := httptest.NewRecorder()
 	d.ServeHTTP(w, req)
-	if w.Code != http.StatusForbidden || calls != 0 {
-		t.Fatalf("untrusted origin initiated a vendor fetch: %d, %d", w.Code, calls)
+	if w.Code != http.StatusForbidden || len(sources) != 0 {
+		t.Fatalf("untrusted origin initiated a vendor fetch: %d, %v", w.Code, sources)
 	}
-	job := postUpdate(t, d, "vendor-refresh", map[string]string{"distribution": "ubuntu", "release": "noble"}, false, http.StatusAccepted)
-	if job.Error != "" || job.Result.(app.VendorIntelligenceStatus).Release != "noble" || calls != 1 {
-		t.Fatalf("refresh did not use the approved vendor inputs: %+v", job)
+
+	fixture.facts = discovery.Facts{OSID: "debian", OSVersion: "12", OSCodename: "bookworm", APTGetOnPath: true, DPKGOnPath: true}
+	job := postUpdate(t, d, "vendor-refresh", input, false, http.StatusAccepted)
+	refreshed := job.Result.(vendorRefresh)
+	if job.Error != "" || !reflect.DeepEqual(sources, []string{"debian/bookworm"}) ||
+		refreshed.Release.Codename != "bookworm" || refreshed.Snapshot == nil ||
+		refreshed.Assessment == nil || refreshed.Assessment.Configuration == nil {
+		t.Fatalf("refresh did not use the live host release and assess: %+v, fetches: %v", job, sources)
+	}
+
+	fixture.facts.OSID = "fedora"
+	unsupported := postUpdate(t, d, "vendor-refresh", input, false, http.StatusAccepted)
+	report := unsupported.Result.(vendorRefresh)
+	if unsupported.Error != errUnsupportedVendor.Error() || report.Release.Supported || report.Assessment != nil || len(sources) != 1 {
+		t.Fatalf("unsupported host triggered vendor refresh: %+v, fetches: %v", unsupported, sources)
 	}
 }

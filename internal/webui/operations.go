@@ -105,7 +105,7 @@ func (d *dashboard) maintenance(w http.ResponseWriter, r *http.Request, action s
 			d.maintenanceStatus(w, action)
 		}
 		return
-	case "vendor-refresh", "apt-plan", "apt-show", "apt-approve", "apt-preview", "apt-start",
+	case "vendor-detect", "vendor-refresh", "apt-plan", "apt-show", "apt-approve", "apt-preview", "apt-start",
 		"apt-status", "apt-reconcile", "apt-continue", "compose-register", "compose-plan", "compose-show",
 		"compose-approve", "compose-start", "compose-status", "compose-reconcile", "compose-rollback":
 	default:
@@ -120,6 +120,10 @@ func (d *dashboard) maintenance(w http.ResponseWriter, r *http.Request, action s
 		return
 	}
 	if !d.authorize(w, r) {
+		return
+	}
+	if action == "vendor-detect" {
+		d.detectVendor(w, r)
 		return
 	}
 	switch action {
@@ -172,18 +176,17 @@ func (d *dashboard) maintenanceStatus(w http.ResponseWriter, action string) {
 func (d *dashboard) prepareAction(w http.ResponseWriter, r *http.Request, action string) (updateAction, bool) {
 	if action == "vendor-refresh" {
 		var input struct {
-			Distribution string `json:"distribution"`
-			Release      string `json:"release"`
+			HostID string `json:"host_id"`
 		}
 		if !readJSON(w, r, 1024, &input) {
 			return nil, false
 		}
-		if _, err := intelligence.VendorSource(input.Distribution, input.Release); err != nil {
-			http.Error(w, "Select a valid Debian or Ubuntu release.", http.StatusBadRequest)
+		if input.HostID == "" {
+			http.Error(w, "Select a registered server.", http.StatusBadRequest)
 			return nil, false
 		}
 		return func(ctx context.Context) (any, error) {
-			return d.vendorFetch(ctx, input.Distribution, input.Release)
+			return d.refreshVendor(ctx, input.HostID)
 		}, true
 	}
 	transport, ok := d.transport.(updateTransport)
@@ -383,6 +386,9 @@ func updateError(err error) string {
 
 var updateErrors = []error{
 	errUpdateConfirmation,
+	errUnsupportedVendor,
+	errVendorReleaseChanged,
+	app.ErrHostEdited,
 	app.ErrNoHost,
 	app.ErrPlanDigest,
 	app.ErrPlanExpired,

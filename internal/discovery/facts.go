@@ -31,6 +31,7 @@ var (
 type Facts struct {
 	OSID                 string  `json:"os_id"`
 	OSVersion            string  `json:"os_version,omitempty"`
+	OSCodename           string  `json:"os_codename,omitempty"`
 	Architecture         string  `json:"architecture"`
 	Kernel               string  `json:"kernel"`
 	UptimeSeconds        float64 `json:"uptime_seconds"`
@@ -56,11 +57,11 @@ func parseFacts(output string) (Facts, error) {
 			return Facts{}, ErrFacts
 		}
 	}
-	var id, version string
+	var id, version, codename string
 	seen := make(map[string]bool)
 	for line := range strings.SplitSeq(lines[8], "\n") {
 		key, value, ok := strings.Cut(line, "=")
-		if !ok || (key != "ID" && key != "VERSION_ID") {
+		if !ok || (key != "ID" && key != "VERSION_ID" && key != "VERSION_CODENAME") {
 			continue
 		}
 		if seen[key] {
@@ -77,20 +78,23 @@ func parseFacts(output string) (Facts, error) {
 				break
 			}
 		}
-		if !factToken.MatchString(value) {
+		if !(key == "VERSION_CODENAME" && value == "") && !factToken.MatchString(value) {
 			return Facts{}, ErrFacts
 		}
-		if key == "ID" {
+		switch key {
+		case "ID":
 			id = value
-		} else {
+		case "VERSION_ID":
 			version = value
+		case "VERSION_CODENAME":
+			codename = value
 		}
 	}
 	if id == "" {
 		return Facts{}, ErrFacts
 	}
 	return Facts{
-		OSID: id, OSVersion: version, Architecture: lines[1], Kernel: lines[2],
+		OSID: id, OSVersion: version, OSCodename: codename, Architecture: lines[1], Kernel: lines[2],
 		UptimeSeconds: uptime, APTGetOnPath: lines[4] == "yes", DPKGOnPath: lines[5] == "yes",
 		DockerCLIOnPath: lines[6] == "yes", RebootRequiredMarker: lines[7] == "yes",
 	}, nil

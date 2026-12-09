@@ -66,10 +66,13 @@ server, enroll an SSH public key or arrange a certificate before using
 the dashboard. OpenSSH's batch mode keeps passwords out of requests,
 storage and automated operations.
 
-Package matching uses the cached official vendor snapshot. Under **Updates**,
-select **Vulnerability data**, choose Debian or Ubuntu and the release
-codename, then select **Fetch vendor data**. Run a new assessment after a
-successful refresh. The dashboard labels missing, stale and partial evidence and
+Package matching uses the cached official vendor snapshot. Select a server
+and open **Updates → Vulnerability data**. The dashboard identifies its
+distribution, version and release codename over SSH. **Fetch data and assess**
+checks the release again, refreshes its official vendor snapshot and assesses
+the same server. Use **View assessment** to open the findings. Unsupported
+or incomplete release evidence blocks the fetch. The dashboard labels
+missing, stale and partial evidence and
 shows when the assessment was observed. Affected matches are ordered by
 vendor severity. Unknown results or missing severity are marked for review.
 The count is per affected package/advisory match. The dashboard shows up to

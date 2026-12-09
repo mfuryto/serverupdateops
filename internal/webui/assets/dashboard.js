@@ -22,7 +22,12 @@ import { initializeMaintenance } from "/maintenance.js";
   let selected = null;
   let current = [];
   let busy = false;
-  const maintenance = initializeMaintenance(request);
+  const maintenance = initializeMaintenance(request, (report) => {
+    if (report.host_id === selected?.id) {
+      byID("show-assessment").click();
+      drawReport(report);
+    }
+  });
 
   async function request(path, body, maintenanceCode) {
     const headers = { Authorization: "Bearer " + code };
@@ -228,7 +233,7 @@ import { initializeMaintenance } from "/maintenance.js";
     notice("assessment-status", "Testing SSH…");
     try {
       const {facts} = await request("/api/inventory/ssh-check", {host_id: selected.id});
-      const platform = [facts.os_id, facts.os_version, facts.architecture].filter(Boolean).join(" ");
+      const platform = [facts.os_id, facts.os_version, facts.os_codename, facts.architecture].filter(Boolean).join(" ");
       notice("assessment-status", "SSH connection verified" + (platform ? " · " + platform : "."));
     } catch (error) {
       notice("assessment-status", error.message);
@@ -312,7 +317,6 @@ import { initializeMaintenance } from "/maintenance.js";
 
   function drawReport(report) {
     const packages = report.packages;
-    maintenance.setRelease(packages?.release);
     const covered = packages?.coverage === "package_matches_only";
     const evidence = packages ? [packages.release.distribution, packages.release.version, packages.release.codename,
       packages.release.status ? label(packages.release.status) : "", "Observed " + timestamp(packages.observed_at)]

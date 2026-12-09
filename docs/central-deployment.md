@@ -194,5 +194,24 @@ accepted result is idempotent. Late results from an expired or replaced
 lease cannot overwrite the current result.
 
 This slice uses one-shot worker invocation and fixed-duration leases.
-Automated worker enrollment, lease renewal for longer jobs, audit export,
+Automated worker enrollment, lease renewal for longer jobs, job-record
 retention and recovery qualification remain later lab work.
+
+### Export scoped audit events
+
+An identity with role `auditor` can call `GET /v1/audit` using its client
+certificate. Results include authorized host labels, job IDs, actor labels,
+timestamps, lease generation and event type. The export excludes routes, raw
+check evidence and credentials.
+
+A page contains up to 100 events in durable sequence order. Pass its
+`next_after` value as `?after=NUMBER` when `has_more` is true. Sequence
+gaps can reflect scope filtering or retention. Submissions, claims and
+accepted results are stored with their corresponding transitions. Existing
+requests created before audit support have no synthesized history.
+
+The controller exposes events from the last 30 days and keeps at most
+2,048 events. An expired event is pruned on the next audit-producing write.
+The event cap applies independently of the request store cap. An audit
+export is a scoped view of controller records, with integrity depending on
+the controller's trusted local storage.

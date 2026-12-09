@@ -54,8 +54,10 @@ func TestCentralLabMutualTLSAndScopedRequests(t *testing.T) {
 	unmapped, unmappedCert := fixtureClientCertificate(t, 3)
 	worker, workerCert := fixtureClientCertificate(t, 4)
 	replacement, replacementCert := fixtureClientCertificate(t, 5)
+	auditor, auditorCert := fixtureClientCertificate(t, 6)
+	otherAuditor, otherAuditCert := fixtureClientCertificate(t, 7)
 	roots := x509.NewCertPool()
-	for _, cert := range []*x509.Certificate{plannerCert, observerCert, unmappedCert, workerCert, replacementCert} {
+	for _, cert := range []*x509.Certificate{plannerCert, observerCert, unmappedCert, workerCert, replacementCert, auditorCert, otherAuditCert} {
 		roots.AddCert(cert)
 	}
 	fingerprint := func(cert *x509.Certificate) string { sum := sha256.Sum256(cert.Raw); return hex.EncodeToString(sum[:]) }
@@ -63,7 +65,9 @@ func TestCentralLabMutualTLSAndScopedRequests(t *testing.T) {
 		{"id":"lab-planner","role":"planner","certificate_sha256":"` + fingerprint(plannerCert) + `","hosts":["fixture-one","fixture-two"]},
 		{"id":"lab-observer","role":"observer","certificate_sha256":"` + fingerprint(observerCert) + `","hosts":["fixture-two"]},
 		{"id":"lab-worker","role":"worker","certificate_sha256":"` + fingerprint(workerCert) + `","hosts":["fixture-one"]},
-		{"id":"replacement","role":"worker","certificate_sha256":"` + fingerprint(replacementCert) + `","hosts":["fixture-one"]}]}`
+		{"id":"replacement","role":"worker","certificate_sha256":"` + fingerprint(replacementCert) + `","hosts":["fixture-one"]},
+		{"id":"lab-auditor","role":"auditor","certificate_sha256":"` + fingerprint(auditorCert) + `","hosts":["fixture-one"]},
+		{"id":"other-auditor","role":"auditor","certificate_sha256":"` + fingerprint(otherAuditCert) + `","hosts":["fixture-two"]}]}`
 	start := func() *httptest.Server {
 		t.Helper()
 		handler, err := a.CentralHandler(strings.NewReader(policy))
@@ -175,6 +179,25 @@ func TestCentralLabMutualTLSAndScopedRequests(t *testing.T) {
 	raw = request(restarted, makeClient(restarted, planner), "GET", path, "", 200)
 	if json.Unmarshal(raw, &job) != nil || job.State != "completed" || job.Counts == nil || *job.Counts != (ConfigurationCounts{1, 1, 1}) {
 		t.Fatalf("unexpected persisted result: %s", raw)
+	}
+
+	request(restarted, oldWorker, "GET", "/v1/audit", "", 403)
+	request(restarted, makeClient(restarted, auditor), "GET", path, "", 403)
+	auditRaw := request(restarted, makeClient(restarted, auditor), "GET", "/v1/audit", "", 200)
+	var audit centralAuditExport
+	if json.Unmarshal(auditRaw, &audit) != nil || len(audit.Events) != 4 || audit.NextAfter != 4 ||
+		audit.Events[0].Action != "submitted" || audit.Events[1].ActorID != "lab-worker" ||
+		audit.Events[2].Generation != 2 || audit.Events[3].Action != "completed" ||
+		strings.Contains(string(auditRaw), "private-route") || strings.Contains(string(auditRaw), "fixture-key") {
+		t.Fatalf("unexpected audit events: %s", auditRaw)
+	}
+	auditRaw = request(restarted, makeClient(restarted, otherAuditor), "GET", "/v1/audit", "", 200)
+	if json.Unmarshal(auditRaw, &audit) != nil || len(audit.Events) != 0 {
+		t.Fatalf("cross-scope audit data: %s", auditRaw)
+	}
+	auditRaw = request(restarted, makeClient(restarted, auditor), "GET", "/v1/audit?after=3", "", 200)
+	if json.Unmarshal(auditRaw, &audit) != nil || len(audit.Events) != 1 || audit.Events[0].Sequence != 4 {
+		t.Fatalf("audit cursor returned wrong events: %s", auditRaw)
 	}
 
 }

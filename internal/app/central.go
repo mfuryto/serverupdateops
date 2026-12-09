@@ -60,6 +60,8 @@ type centralRecord struct {
 type centralJournal struct {
 	SchemaVersion int             `json:"schema_version"`
 	Records       []centralRecord `json:"records"`
+	AuditSequence uint64          `json:"audit_sequence,omitempty"`
+	Audit         []centralEvent  `json:"audit,omitempty"`
 }
 
 // CentralHandler constructs the first read-only lab API with an explicit
@@ -91,7 +93,7 @@ func (a App) CentralHandler(input io.Reader) (http.Handler, error) {
 		var id centralIdentity
 		var fingerprint string
 		if err != nil || len(fields) != 4 || !field(fields, "id", &id.ID) || !target.ValidLabel(id.ID) || seen[id.ID] ||
-			!field(fields, "role", &id.Role) || (id.Role != "planner" && id.Role != "observer" && id.Role != "worker") ||
+			!field(fields, "role", &id.Role) || (id.Role != "planner" && id.Role != "observer" && id.Role != "worker" && id.Role != "auditor") ||
 			!field(fields, "certificate_sha256", &fingerprint) || !planDigestPattern.MatchString(fingerprint) ||
 			!field(fields, "hosts", &id.Hosts) || len(id.Hosts) == 0 || len(id.Hosts) > 256 {
 			return nil, ErrCorrupt
@@ -111,6 +113,7 @@ func (a App) CentralHandler(input io.Reader) (http.Handler, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/assessments", controller.submit)
 	mux.HandleFunc("GET /v1/jobs/{id}", controller.get)
+	mux.HandleFunc("GET /v1/audit", controller.exportAudit)
 	mux.HandleFunc("POST /v1/worker/claim", controller.claim)
 	mux.HandleFunc("POST /v1/worker/jobs/{id}/result", controller.workerResult)
 	return mux, nil
@@ -190,11 +193,10 @@ func (c centralController) submit(w http.ResponseWriter, r *http.Request) {
 		}
 		job = centralJob{SchemaVersion: 1, ID: id, Sequence: uint64(len(journal.Records) + 1), Assessment: assessment, State: "queued", SubmittedAt: time.Now().UTC()}
 		journal.Records = append(journal.Records, centralRecord{Actor: actor.ID, Job: job, TargetBinding: centralTargetBinding(host)})
-		data, err := json.Marshal(journal)
-		if err != nil {
+		if err := journal.recordEvent(actor.ID, job, "submitted", 0, job.SubmittedAt); err != nil {
 			return err
 		}
-		return tx.ReplaceLimit(centralJobFile, data, local.MaxSnapshotSize)
+		return saveCentralJournal(tx, journal)
 	})
 	switch {
 	case errors.Is(err, errCentralConflict):
@@ -210,7 +212,7 @@ func (c centralController) submit(w http.ResponseWriter, r *http.Request) {
 
 func (c centralController) get(w http.ResponseWriter, r *http.Request) {
 	actor, ok := c.identity(r)
-	if !ok || actor.Role == "worker" {
+	if !ok || (actor.Role != "planner" && actor.Role != "observer") {
 		http.Error(w, "Forbidden", 403)
 		return
 	}
@@ -249,7 +251,7 @@ func (c centralController) get(w http.ResponseWriter, r *http.Request) {
 func readCentralJournal(tx local.Tx) (centralJournal, error) {
 	data, err := tx.ReadLimit(centralJobFile, local.MaxSnapshotSize)
 	if errors.Is(err, os.ErrNotExist) {
-		return centralJournal{1, []centralRecord{}}, nil
+		return centralJournal{SchemaVersion: 1, Records: []centralRecord{}}, nil
 	}
 	if err != nil {
 		return centralJournal{}, err
@@ -271,6 +273,9 @@ func readCentralJournal(tx local.Tx) (centralJournal, error) {
 			return centralJournal{}, ErrCorrupt
 		}
 		seen[job.ID] = true
+	}
+	if !validCentralAudit(journal) {
+		return centralJournal{}, ErrCorrupt
 	}
 	return journal, nil
 }

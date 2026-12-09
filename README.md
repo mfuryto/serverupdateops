@@ -15,7 +15,7 @@ Phase 5 adds [Docker inventory, Compose registration and registry comparison](do
 Phase 6 adds [vendor vulnerability feeds, signed offline import, and installed package matching](docs/intelligence.md).
 Phase 7 adds [verified offline OCI image scans and CycloneDX evidence](docs/image-assessment.md).
 Phase 8 adds [controlled Compose rollout, health verification and rollback](docs/compose-rollout.md).
-Phase 9 starts with a [read-only Linux configuration profile](docs/configuration-assessment.md).
+Phase 9 adds [read-only configuration baselines, drift comparison and remediation verification](docs/configuration-assessment.md).
 
 ## Run locally
 

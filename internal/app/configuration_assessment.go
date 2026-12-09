@@ -12,6 +12,8 @@ const LinuxBaselineProfile = "linux-baseline@1"
 
 var ErrConfigurationProfile = errors.New("unknown or unsupported configuration profile")
 
+var linuxBaselineKeys = [...]string{"fs.protected_hardlinks", "fs.protected_symlinks", "kernel.dmesg_restrict"}
+
 type ConfigurationInspector interface {
 	InspectLinuxBaseline(context.Context, string, string) (discovery.LinuxBaseline, error)
 }
@@ -40,16 +42,20 @@ func (a App) AssessConfiguration(ctx context.Context, id, profile string, transp
 	if err != nil {
 		return ConfigurationAssessment{}, err
 	}
+	return assessLinuxConfiguration(ctx, host, transport)
+}
+
+func assessLinuxConfiguration(ctx context.Context, host Host, transport ConfigurationInspector) (ConfigurationAssessment, error) {
 	evidence, err := transport.InspectLinuxBaseline(ctx, host.Destination, host.Bastion)
 	if err != nil {
 		return ConfigurationAssessment{}, err
 	}
 	result := ConfigurationAssessment{
-		SchemaVersion: 1, HostID: host.ID, Profile: profile, Source: "ssh-proc-sys", ObservedAt: time.Now().UTC(),
+		SchemaVersion: 1, HostID: host.ID, Profile: LinuxBaselineProfile, Source: "ssh-proc-sys", ObservedAt: time.Now().UTC(),
 		Checks: []ConfigurationCheck{
-			{Key: "fs.protected_hardlinks", Expected: "1", Observed: evidence.ProtectedHardlinks},
-			{Key: "fs.protected_symlinks", Expected: "1", Observed: evidence.ProtectedSymlinks},
-			{Key: "kernel.dmesg_restrict", Expected: "1", Observed: evidence.DmesgRestrict},
+			{Key: linuxBaselineKeys[0], Expected: "1", Observed: evidence.ProtectedHardlinks},
+			{Key: linuxBaselineKeys[1], Expected: "1", Observed: evidence.ProtectedSymlinks},
+			{Key: linuxBaselineKeys[2], Expected: "1", Observed: evidence.DmesgRestrict},
 		},
 	}
 	for i := range result.Checks {

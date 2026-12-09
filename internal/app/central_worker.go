@@ -81,6 +81,9 @@ func (c centralController) claim(w http.ResponseWriter, r *http.Request) {
 			}
 			if attempt >= maxCentralAttempts {
 				entry.Job.State, entry.Lease = "failed", nil
+				if err := journal.recordEvent(worker.ID, entry.Job, "failed", attempt, now); err != nil {
+					return err
+				}
 				changed = true
 				continue
 			}
@@ -90,6 +93,9 @@ func (c centralController) claim(w http.ResponseWriter, r *http.Request) {
 			if entry.TargetBinding == "" || errors.Is(err, ErrNoHost) ||
 				(err == nil && centralTargetBinding(host) != entry.TargetBinding) {
 				entry.Job.State, entry.Lease = "failed", nil
+				if err := journal.recordEvent(worker.ID, entry.Job, "failed", attempt, now); err != nil {
+					return err
+				}
 				changed = true
 				continue
 			}
@@ -99,6 +105,9 @@ func (c centralController) claim(w http.ResponseWriter, r *http.Request) {
 			now = time.Now().UTC()
 			entry.Lease = &centralLease{worker.ID, attempt + 1, now.Add(centralLeaseDuration)}
 			entry.Job.State = "running"
+			if err := journal.recordEvent(worker.ID, entry.Job, "claimed", entry.Lease.Generation, now); err != nil {
+				return err
+			}
 			assignment = centralAssignment{entry.Job.ID, entry.Job.Assessment, entry.TargetBinding, entry.Lease.Generation, entry.Lease.Deadline}
 			changed = true
 			break
@@ -166,6 +175,9 @@ func (c centralController) workerResult(w http.ResponseWriter, r *http.Request) 
 				return errCentralLease
 			}
 			entry.Job.State, entry.Job.Counts = outcome.State, outcome.Counts
+			if err := journal.recordEvent(worker.ID, entry.Job, outcome.State, outcome.Generation, time.Now().UTC()); err != nil {
+				return err
+			}
 			return saveCentralJournal(tx, journal)
 		}
 		return errCentralLease

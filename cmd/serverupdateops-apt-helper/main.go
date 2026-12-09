@@ -274,11 +274,27 @@ func apply(request rolloutwire.Request) error {
 	if err != nil {
 		return err
 	}
+	// APT must ingest the staged local file. Expose only local acquire
+	// methods so even a changed solver cannot fetch anything remotely.
+	methods, err := os.MkdirTemp(baseDir, ".apt-methods-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(methods)
+	if err := os.Chmod(methods, 0755); err != nil {
+		return err
+	}
+	for _, method := range []string{"file", "copy", "store"} {
+		if err := os.Symlink(filepath.Join("/usr/lib/apt/methods", method), filepath.Join(methods, method)); err != nil {
+			return err
+		}
+	}
 	guard := rolloutwire.HelperPath + " guard"
-	cmd := command("/usr/bin/apt-get", "--yes", "--no-download", "--no-remove", "--only-upgrade",
+	cmd := command("/usr/bin/apt-get", "--yes", "--no-remove", "--only-upgrade",
+		"-o", "Dir::Bin::Methods="+methods, "-o", "APT::Get::AutomaticRemove=false",
 		"-o", "Debug::NoLocking=false", "-o", "APT::Get::Simulate=false",
 		"-o", "DPkg::ConfigurePending=false", "-o", "DPkg::Lock::Timeout=0",
-		"-o", "DPkg::Pre-Install-Pkgs::="+guard, "-o", "DPkg::Tools::options::"+guard+"::Version=3",
+		"-o", "DPkg::Pre-Install-Pkgs::="+guard, "-o", "DPkg::Tools::options::"+rolloutwire.HelperPath+"::Version=3",
 		"-o", "Dir::Cache::pkgcache=", "-o", "Dir::Cache::srcpkgcache=",
 		"install", "--", artifactPath(request.Change))
 	cmd.Env = append(cmd.Env, guardEnv+"="+string(data))

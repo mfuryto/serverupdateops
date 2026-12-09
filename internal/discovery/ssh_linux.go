@@ -69,7 +69,7 @@ func (s SSH) run(ctx context.Context, destination, bastion, command, input strin
 	defer cancel()
 	args := s.arguments(binary, destination, bastion, command, input != "")
 	if s.hostKey != "" {
-		file, err := os.CreateTemp("", "serverupdateops-known-hosts-*")
+		file, err := os.CreateTemp("/tmp", "serverupdateops-known-hosts-*")
 		if err != nil {
 			return "", ErrTransport
 		}

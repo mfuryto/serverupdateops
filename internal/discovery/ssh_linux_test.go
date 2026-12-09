@@ -42,7 +42,7 @@ func TestSSHProcessBoundaries(t *testing.T) {
 		{"remote exit", "test-host", "printf 'Permission denied (publickey). SECRET-CANARY' >&2; exit 1", ErrTransport},
 		{"injected option", "-oProxyCommand=canary", "exit 0", nil},
 		{"injected shell", "test$(canary)", "exit 0", nil},
-		{"injected user", "test@host", "exit 0", nil},
+		{"injected destination after user", "test@-oProxyCommand=canary", "exit 0", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := os.WriteFile(path, []byte("#!/bin/sh\n"+tc.script+"\n"), 0700); err != nil {
@@ -65,6 +65,16 @@ func TestSSHProcessBoundaries(t *testing.T) {
 				t.Fatal("SSH process did not stop promptly")
 			}
 		})
+	}
+}
+
+func TestSSHSeparatesExplicitLogins(t *testing.T) {
+	args := (SSH{}).arguments("/usr/bin/ssh", "operator@2001:db8::4", "relay@jump-lab", "fixed command", false)
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "-l operator -o ProxyCommand=") ||
+		!strings.Contains(joined, "'-l' 'relay' -W '[%h]:%p' -- 'jump-lab'") ||
+		args[len(args)-3] != "--" || args[len(args)-2] != "2001:db8::4" {
+		t.Fatalf("unexpected SSH arguments: %v", args)
 	}
 }
 

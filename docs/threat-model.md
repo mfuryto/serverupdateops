@@ -47,8 +47,9 @@ multi-store transaction or tamper-evidence guarantee.
 Treat the browser origin and operator workstation as separate boundaries.
 The [dashboard security model](browser.md#security-boundary) restricts the
 listener and Host header to loopback, requires an in-memory bearer code,
-and checks request origins. Authenticated registration can add a validated
-local inventory entry. Connecting to the resulting route requires a
+and checks request origins. Authenticated inventory changes use validated
+local entries and reject stale edits. Route changes cannot redirect active
+or uncertain rollouts. Connecting to the resulting route requires a
 separate user action and SSH host-key verification. Scope browser-triggered
 updates to the same saved plans and closed operations as the CLI. Approval
 and execution require a separate maintenance code and the full reviewed

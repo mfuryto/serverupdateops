@@ -62,10 +62,14 @@ func (d *dashboard) assessment(ctx context.Context, id string) assessmentReport 
 
 func assessmentError(err error) string {
 	switch {
-	case errors.Is(err, discovery.ErrKeyChanged), errors.Is(err, discovery.ErrKeyUnverified):
-		return "SSH host verification failed. Verify the host key before retrying."
+	case errors.Is(err, discovery.ErrKeyChanged):
+		return "The SSH host key changed. Verify it independently and review the known_hosts entry before retrying."
+	case errors.Is(err, discovery.ErrKeyUnverified):
+		return "The SSH host key is unverified. Confirm it through a trusted channel and enroll it in OpenSSH known_hosts."
 	case errors.Is(err, discovery.ErrAuth):
-		return "SSH authentication failed. Check the local SSH identity and its access."
+		return "SSH authentication failed. Check the SSH username and use a key or certificate available to the ServerUpdateOps process."
+	case errors.Is(err, discovery.ErrUnreachable):
+		return "SSH could not reach the destination. Check the address, SSH port and bastion route."
 	case errors.Is(err, discovery.ErrTimeout), errors.Is(err, context.DeadlineExceeded):
 		return "The assessment timed out."
 	default:

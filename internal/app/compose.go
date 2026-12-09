@@ -58,6 +58,18 @@ func (a App) RegisterCompose(ctx context.Context, id, project, directory string,
 		return ComposeProject{}, discovery.ErrComposeFiles
 	}
 	err = a.ConfigDir.WithLock(false, func(tx local.Tx) error {
+		inventory, err := readInventory(tx)
+		if err != nil {
+			return err
+		}
+		hostIndex, found := slices.BinarySearchFunc(inventory.Hosts, host.ID, compareHostID)
+		if !found {
+			return ErrNoHost
+		}
+		current := inventory.Hosts[hostIndex]
+		if current.Destination != host.Destination || current.Bastion != host.Bastion {
+			return ErrHostEdited
+		}
 		set, err := readComposeProjects(tx)
 		if err != nil {
 			return err

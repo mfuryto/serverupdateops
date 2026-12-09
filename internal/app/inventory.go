@@ -18,6 +18,9 @@ var (
 	ErrHostExists  = errors.New("host ID is already registered")
 	ErrNoHost      = errors.New("host ID is not registered")
 	ErrInvalidHost = errors.New("invalid inventory host")
+	ErrHostEdited  = errors.New("inventory entry changed; refresh before editing")
+	ErrHostRollout = errors.New("resolve the host's rollout before changing its SSH route")
+	ErrHostProject = errors.New("use a new host ID to move a registered Compose project to a different SSH destination")
 )
 
 type Host struct {
@@ -42,7 +45,9 @@ func (h Host) validate() error {
 		return err
 	}
 	if h.Bastion != "" {
-		if target.ValidateDestination(h.Bastion) != nil || strings.EqualFold(h.Destination, h.Bastion) {
+		_, destination := target.SplitDestination(h.Destination)
+		_, bastion := target.SplitDestination(h.Bastion)
+		if target.ValidateDestination(h.Bastion) != nil || strings.EqualFold(destination, bastion) {
 			return errors.New("invalid bastion destination")
 		}
 	}
@@ -59,6 +64,93 @@ func (h Host) validate() error {
 		}
 	}
 	return nil
+}
+
+// UpdateHost changes a host only if it still matches the entry the operator opened.
+func (a App) UpdateHost(before, after Host) error {
+	if before.ID != after.ID {
+		return fmt.Errorf("%w: the host ID cannot be changed", ErrInvalidHost)
+	}
+	if err := after.validate(); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidHost, err)
+	}
+	update := func() error {
+		err := a.ConfigDir.WithLock(false, func(tx local.Tx) error {
+			inventory, err := readInventory(tx)
+			if err != nil {
+				return err
+			}
+			index, found := slices.BinarySearchFunc(inventory.Hosts, before.ID, compareHostID)
+			if !found {
+				return ErrNoHost
+			}
+			if !sameHost(inventory.Hosts[index], before) {
+				return ErrHostEdited
+			}
+			_, oldTarget := target.SplitDestination(before.Destination)
+			_, newTarget := target.SplitDestination(after.Destination)
+			if oldTarget != newTarget {
+				projects, err := readComposeProjects(tx)
+				if err != nil {
+					return err
+				}
+				for _, project := range projects.Projects {
+					if project.HostID == before.ID {
+						return ErrHostProject
+					}
+				}
+			}
+			inventory.Hosts[index] = after
+			return write(tx, inventoryFile, inventory)
+		})
+		if errors.Is(err, local.ErrStoreAbsent) {
+			return ErrNoHost
+		}
+		return err
+	}
+	if before.Destination == after.Destination && before.Bastion == after.Bastion {
+		return update()
+	}
+	// Preserve the recorded route throughout dispatch and reconciliation.
+	return a.rolloutController().TryLock(true, func(local.Tx) error {
+		return a.composeController().TryLock(true, func(local.Tx) error {
+			if err := a.ensureRouteCanChange(before.ID); err != nil {
+				return err
+			}
+			return update()
+		})
+	})
+}
+
+func sameHost(a, b Host) bool {
+	return a.ID == b.ID && a.Destination == b.Destination && a.Bastion == b.Bastion &&
+		a.Environment == b.Environment && slices.Equal(a.Groups, b.Groups) && slices.Equal(a.Tags, b.Tags)
+}
+
+func (a App) ensureRouteCanChange(id string) error {
+	return a.StateDir.WithLock(true, func(tx local.Tx) error {
+		apt, err := loadRollouts(tx)
+		if err != nil {
+			return err
+		}
+		for _, job := range apt {
+			for _, step := range job.Hosts {
+				if step.Host == id && (step.State == "dispatching" || step.State == "unknown") {
+					return ErrHostRollout
+				}
+			}
+		}
+		compose, err := readComposeRollouts(tx)
+		if err != nil {
+			return err
+		}
+		for _, job := range compose.Entries {
+			if job.Target.HostID == id && unresolvedComposeState(job.State) {
+				return ErrHostRollout
+			}
+		}
+		return nil
+	})
 }
 
 func (a App) AddHost(host Host) error {

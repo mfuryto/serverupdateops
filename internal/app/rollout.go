@@ -191,6 +191,9 @@ func (a App) advanceRollout(ctx context.Context, job *Rollout, transport HostKey
 			// Recheck the last verified host before committing another dispatch.
 			previous := job.Hosts[i-1]
 			result, err := a.queryRolloutHost(ctx, previous.Plan, transport)
+			if errors.Is(err, ErrPlanDrift) || errors.Is(err, ErrNoHost) {
+				return err
+			}
 			if err := a.recordRolloutResult(job, i-1, result, err); err != nil {
 				return err
 			}
@@ -231,6 +234,13 @@ func (a App) queryRolloutHost(ctx context.Context, digest string, transport Host
 	plan := rec.Plan
 	if plan.Execution == nil {
 		return rolloutwire.Result{}, ErrRolloutApproval
+	}
+	host, err := a.Host(plan.Target.HostID)
+	if err != nil {
+		return rolloutwire.Result{}, err
+	}
+	if host.Destination != plan.Target.Destination || host.Bastion != plan.Target.Bastion {
+		return rolloutwire.Result{}, ErrPlanDrift
 	}
 	pinned, err := transport.PinHostKey(plan.Execution.HostKey)
 	if err != nil {
@@ -290,8 +300,11 @@ func rolloutID(digests []string) string {
 }
 
 func (a App) withRolloutController(run func() error) error {
-	controller := local.Store(filepath.Join(string(a.StateDir), "rollout-controller"))
-	return controller.WithLock(true, func(local.Tx) error { return run() })
+	return a.rolloutController().WithLock(true, func(local.Tx) error { return run() })
+}
+
+func (a App) rolloutController() local.Store {
+	return local.Store(filepath.Join(string(a.StateDir), "rollout-controller"))
 }
 
 func (a App) RolloutStatus(id string) (Rollout, error) {

@@ -1,6 +1,6 @@
 # Security policy
 
-Patchlens is a private design-stage project. Send suspected vulnerabilities
+ServerUpdateOps is a private project. Send suspected vulnerabilities
 privately to the repository owner through an agreed secure channel. Share the
 affected commit, impact and sanitized reproduction details. Keep credentials,
 customer data and production topology out of repository records.

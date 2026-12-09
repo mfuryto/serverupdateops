@@ -142,7 +142,7 @@ unnecessary sensitive details out of exchanged records.
 Each product must remain independently usable. Keep integrations opt-in,
 with no mandatory dependencies between repositories. The upstream projects
 own their respective diagnostic, account-management and authentication
-capabilities. Patchlens correlates their evidence with maintenance operations
+capabilities. ServerUpdateOps correlates their evidence with maintenance operations
 and avoids duplicating functionality they maintain.
 
 Sambactl is archived and discontinued. UserDock supersedes it. Sambactl is

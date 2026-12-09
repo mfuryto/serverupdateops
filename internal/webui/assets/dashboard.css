@@ -94,6 +94,8 @@ dialog summary { cursor: pointer; font-weight: 650; }
 .operation-form details, .registration { margin-top: .45rem; }
 .operation-form summary, .registration summary { cursor: pointer; font-weight: 650; }
 .action-row { display: flex; flex-wrap: wrap; gap: .55rem; margin-top: .75rem; }
+.host-actions { margin-top: 0; }
+.ssh-help p { margin-top: .5rem; }
 .review { border-top: 1px solid var(--line); padding-top: .8rem; margin-top: .7rem; }
 .review dl { display: grid; gap: .35rem; }
 .review dl div { display: grid; grid-template-columns: minmax(7rem, 10rem) minmax(0, 1fr); gap: .55rem; }

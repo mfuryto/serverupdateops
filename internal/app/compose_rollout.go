@@ -9,11 +9,13 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/mfuryto/serverupdateops/internal/discovery"
 	"github.com/mfuryto/serverupdateops/internal/local"
 	"github.com/mfuryto/serverupdateops/internal/registry"
+	"github.com/mfuryto/serverupdateops/internal/target"
 )
 
 const composeRolloutFile = "compose-rollouts.json"
@@ -296,12 +298,19 @@ func unresolvedComposeState(state string) bool {
 }
 
 func sameComposeProject(a, b ComposeRollout) bool {
-	return a.Target.Destination == b.Target.Destination && a.Target.Bastion == b.Target.Bastion && a.Project == b.Project
+	_, destinationA := target.SplitDestination(a.Target.Destination)
+	_, destinationB := target.SplitDestination(b.Target.Destination)
+	_, bastionA := target.SplitDestination(a.Target.Bastion)
+	_, bastionB := target.SplitDestination(b.Target.Bastion)
+	return strings.EqualFold(destinationA, destinationB) && strings.EqualFold(bastionA, bastionB) && a.Project == b.Project
 }
 
 func (a App) withComposeController(run func() error) error {
-	controller := local.Store(filepath.Join(string(a.StateDir), "compose-controller"))
-	return controller.WithLock(true, func(local.Tx) error { return run() })
+	return a.composeController().WithLock(true, func(local.Tx) error { return run() })
+}
+
+func (a App) composeController() local.Store {
+	return local.Store(filepath.Join(string(a.StateDir), "compose-controller"))
 }
 
 func (a App) saveComposeJob(job *ComposeRollout) error {

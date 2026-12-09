@@ -82,6 +82,8 @@ import { initializeMaintenance } from "/maintenance.js";
     text("host-route", host ? [route(host), host.environment, ...(host.groups || []), ...(host.tags || [])].filter(Boolean).join(" · ")
       : "Select a registered host from the inventory.");
     byID("assess").disabled = busy || !host;
+    byID("edit-host").disabled = busy || !host;
+    byID("test-ssh").disabled = busy || !host;
     notice("assessment-status", "");
     show("empty-report", Boolean(host));
     show("report", false);
@@ -93,6 +95,8 @@ import { initializeMaintenance } from "/maintenance.js";
     byID("reload").disabled = busy;
     byID("add-host").disabled = busy;
     byID("assess").disabled = busy || !selected;
+    byID("edit-host").disabled = busy || !selected;
+    byID("test-ssh").disabled = busy || !selected;
     drawInventory();
   }
 
@@ -139,13 +143,37 @@ import { initializeMaintenance } from "/maintenance.js";
   const hostForm = byID("host-form");
   const hostInput = (field) => byID("new-host-" + field).value.trim();
   const labels = (field) => hostInput(field).split(",").map((label) => label.trim()).filter(Boolean);
+  let previousHost = null;
 
-  byID("add-host").addEventListener("click", () => {
+  function openHostForm(host) {
     if (busy) return;
+    previousHost = host;
     hostForm.reset();
-    dialog.querySelector("details").open = false;
+    for (const panel of dialog.querySelectorAll("details")) panel.open = false;
+    byID("new-host-id").readOnly = Boolean(host);
+    text("add-host-title", host ? "Edit server" : "Add server");
+    text("save-host", host ? "Save changes" : "Add server");
+    text("host-id-help", host ? "This ID stays with the server’s saved plans and history."
+      : "A name you choose for the inventory. Use lowercase letters, numbers, hyphens or underscores.");
+    if (host) {
+      const separator = host.destination.indexOf("@");
+      byID("new-host-id").value = host.id;
+      byID("new-host-user").value = separator < 0 ? "" : host.destination.slice(0, separator);
+      byID("new-host-destination").value = host.destination.slice(separator + 1);
+      byID("new-host-bastion").value = host.bastion || "";
+      byID("new-host-environment").value = host.environment || "";
+      byID("new-host-groups").value = (host.groups || []).join(", ");
+      byID("new-host-tags").value = (host.tags || []).join(", ");
+      byID("host-optional").open = Boolean(host.bastion || host.environment || host.groups?.length || host.tags?.length);
+    }
     notice("add-host-status", "");
     dialog.showModal();
+    if (host) byID("new-host-destination").focus();
+  }
+
+  byID("add-host").addEventListener("click", () => openHostForm(null));
+  byID("edit-host").addEventListener("click", () => {
+    if (selected) openHostForm(selected);
   });
 
   byID("cancel-host").addEventListener("click", () => dialog.close());
@@ -156,30 +184,55 @@ import { initializeMaintenance } from "/maintenance.js";
   hostForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (busy) return;
+    const address = hostInput("destination");
+    const user = hostInput("user");
+    if (user && address.includes("@")) {
+      notice("add-host-status", "Use the separate username field or enter user@host as the address.");
+      byID("new-host-destination").focus();
+      return;
+    }
     setBusy(true);
     byID("save-host").disabled = true;
     byID("cancel-host").disabled = true;
     notice("add-host-status", "");
     try {
-      const added = await request("/api/inventory/hosts", {
+      const entry = {
         id: hostInput("id"),
-        destination: hostInput("destination"),
+        destination: user ? user + "@" + address : address,
         bastion: hostInput("bastion"),
         environment: hostInput("environment"),
         groups: labels("groups"),
         tags: labels("tags"),
-      });
+      };
+      const added = previousHost
+        ? await request("/api/inventory/hosts/edit", {before: previousHost, after: entry})
+        : await request("/api/inventory/hosts", entry);
       hosts = [...hosts.filter((host) => host.id !== added.id), added]
         .sort((left, right) => left.id.localeCompare(right.id));
       dialog.close();
       selectHost(added);
-      notice("assessment-status", "Server added to the local inventory.");
+      notice("assessment-status", previousHost ? "Changes saved. Test SSH to check the route." : "Server added. Test SSH to check the route.");
       byID("host-title").focus();
     } catch (error) {
       notice("add-host-status", error.message);
     } finally {
       byID("save-host").disabled = false;
       byID("cancel-host").disabled = false;
+      setBusy(false);
+    }
+  });
+
+  byID("test-ssh").addEventListener("click", async () => {
+    if (!selected || busy) return;
+    setBusy(true);
+    notice("assessment-status", "Testing SSH…");
+    try {
+      const {facts} = await request("/api/inventory/ssh-check", {host_id: selected.id});
+      const platform = [facts.os_id, facts.os_version, facts.architecture].filter(Boolean).join(" ");
+      notice("assessment-status", "SSH connection verified" + (platform ? " · " + platform : "."));
+    } catch (error) {
+      notice("assessment-status", error.message);
+    } finally {
       setBusy(false);
     }
   });

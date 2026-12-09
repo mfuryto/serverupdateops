@@ -157,16 +157,24 @@ func (s SSH) arguments(binary, destination, bastion, command string, hasInput bo
 		stdinNull = "no"
 	}
 	args := append(s.baseArguments(), "-o", "StdinNull="+stdinNull, "-o", "SessionType=default")
+	user, host := target.SplitDestination(destination)
+	if user != "" {
+		args = append(args, "-l", user)
+	}
 	proxy := "none"
 	if bastion != "" {
 		jump := append([]string{binary}, s.baseArguments()...)
 		jump = append(jump, "-o", "ProxyCommand=none", "-o", "SessionType=none")
+		jumpUser, jumpHost := target.SplitDestination(bastion)
+		if jumpUser != "" {
+			jump = append(jump, "-l", jumpUser)
+		}
 		for i, arg := range jump {
 			jump[i] = quoteProxyArgument(arg)
 		}
-		proxy = strings.Join(jump, " ") + " -W '[%h]:%p' -- " + quoteProxyArgument(bastion)
+		proxy = strings.Join(jump, " ") + " -W '[%h]:%p' -- " + quoteProxyArgument(jumpHost)
 	}
-	return append(args, "-o", "ProxyCommand="+proxy, "--", destination, command)
+	return append(args, "-o", "ProxyCommand="+proxy, "--", host, command)
 }
 
 func quoteProxyArgument(value string) string {

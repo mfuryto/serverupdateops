@@ -11,8 +11,10 @@ serverupdateops inventory list
 serverupdateops inventory discover debian-lab
 ```
 
-The destination accepts an OpenSSH alias or unbracketed IPv4 or IPv6 address.
-Set login user, port and credentials in the operator's OpenSSH configuration.
+The destination accepts an OpenSSH alias or unbracketed IPv4 or IPv6 address,
+optionally prefixed by `user@`. The same format applies to a bastion. Use
+OpenSSH configuration for the port and credentials, and for the login user
+when the destination has no explicit username.
 Host IDs, environments, group labels and tag labels use lowercase ASCII
 letters, digits, hyphens and underscores. IDs are unique. Groups and tags are
 comma-separated and reject duplicate entries. The version 1 inventory is

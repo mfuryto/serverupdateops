@@ -37,14 +37,34 @@ the agent works, then restart the service.
 
 ## Register and assess a server
 
-In **Inventory**, select **Add server**. Give the server a unique host ID
-and an OpenSSH alias or IP address. Optional fields include a bastion,
-environment, groups and tags. Registration saves the route to the local
-inventory. Select **Run assessment** to connect and read installed Debian
+In **Inventory**, select **Add server**. For example:
+
+| Field | Example | Purpose |
+| --- | --- | --- |
+| Host ID | `web-01` | A name you choose for the local inventory. |
+| SSH address | `192.0.2.10` or `web-ssh` | The server address, hostname or an existing OpenSSH alias. |
+| SSH username | `operator` | The user on the server. Leave it empty to use the configured OpenSSH user. |
+| Bastion | `jump-ssh` | Optional jump server used to reach the target. |
+| Environment | `lab` | Optional environment label. |
+| Groups | `web, linux` | Optional lists the server belongs to. |
+| Tags | `internal, eu` | Optional additional labels. |
+
+Select an existing server and choose **Edit server** to fix its connection
+details. The inventory ID stays stable. Saving only changes local inventory.
+Changing the SSH route makes plans for the previous route ineligible;
+resolve any uncertain rollout before changing the route. Use a new
+inventory ID for a different SSH destination when the old entry has
+registered Compose projects.
+
+Use **Test SSH** to verify the connection and **Run assessment** to read installed Debian
 or Ubuntu package versions and the active Linux kernel settings in the
 [configuration profile](configuration-assessment.md). Prepare authentication
 and enroll each SSH host key through a trusted channel as described in the
-[inventory and SSH guide](inventory-and-ssh.md).
+[inventory and SSH guide](inventory-and-ssh.md). Use an OpenSSH alias
+to configure a nondefault port, key or certificate. For a password-only
+server, enroll an SSH public key or arrange a certificate before using
+the dashboard. OpenSSH's batch mode keeps passwords out of requests,
+storage and automated operations.
 
 Package matching uses the cached official vendor snapshot. Under **Updates**,
 select **Vulnerability data**, choose Debian or Ubuntu and the release

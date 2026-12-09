@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/mfuryto/serverupdateops/internal/app"
+	"github.com/mfuryto/serverupdateops/internal/local"
 	"github.com/mfuryto/serverupdateops/internal/registry"
 )
 
@@ -135,7 +136,7 @@ func (d *dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			writeJSON(w, inventory)
 		}
-	case "/api/assessment", "/api/inventory/hosts":
+	case "/api/assessment", "/api/inventory/hosts", "/api/inventory/hosts/edit", "/api/inventory/ssh-check":
 		if !acceptMethod(w, r, http.MethodPost) {
 			return
 		}
@@ -146,10 +147,13 @@ func (d *dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !d.authorize(w, r) {
 			return
 		}
-		if r.URL.Path == "/api/inventory/hosts" {
+		switch r.URL.Path {
+		case "/api/inventory/hosts":
 			d.addHost(w, r)
-		} else {
-			d.assess(w, r)
+		case "/api/inventory/hosts/edit":
+			d.editHost(w, r)
+		default:
+			d.assess(w, r, r.URL.Path == "/api/inventory/ssh-check")
 		}
 	default:
 		if action, ok := strings.CutPrefix(r.URL.Path, "/api/maintenance/"); ok {
@@ -234,7 +238,38 @@ func (d *dashboard) addHost(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (d *dashboard) assess(w http.ResponseWriter, r *http.Request) {
+func (d *dashboard) editHost(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Before app.Host `json:"before"`
+		After  app.Host `json:"after"`
+	}
+	if !readJSON(w, r, 2*local.MaxSize+128, &input) {
+		return
+	}
+	select {
+	case d.running <- struct{}{}:
+		defer func() { <-d.running }()
+	default:
+		http.Error(w, "An assessment or maintenance operation is active. Try again when it finishes.", http.StatusTooManyRequests)
+		return
+	}
+	switch err := d.app.UpdateHost(input.Before, input.After); {
+	case errors.Is(err, app.ErrInvalidHost):
+		http.Error(w, err.Error(), http.StatusBadRequest)
+	case errors.Is(err, app.ErrNoHost):
+		http.Error(w, "That server is no longer in the inventory. Refresh and try again.", http.StatusNotFound)
+	case errors.Is(err, app.ErrHostEdited), errors.Is(err, app.ErrHostRollout), errors.Is(err, app.ErrHostProject):
+		http.Error(w, err.Error(), http.StatusConflict)
+	case errors.Is(err, local.ErrLocked):
+		http.Error(w, "A rollout is active. Try the route change again when it finishes.", http.StatusConflict)
+	case err != nil:
+		http.Error(w, "The local inventory could not be updated.", http.StatusInternalServerError)
+	default:
+		writeJSON(w, input.After)
+	}
+}
+
+func (d *dashboard) assess(w http.ResponseWriter, r *http.Request, sshCheck bool) {
 	var request struct {
 		HostID string `json:"host_id"`
 	}
@@ -260,6 +295,20 @@ func (d *dashboard) assess(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), assessmentTimeout)
 	defer cancel()
+	if sshCheck {
+		transport, ok := d.transport.(app.Discoverer)
+		if !ok {
+			http.Error(w, "SSH discovery is unavailable.", http.StatusServiceUnavailable)
+			return
+		}
+		result, err := d.app.DiscoverHost(ctx, host.ID, transport)
+		if err != nil {
+			http.Error(w, assessmentError(err), http.StatusBadGateway)
+			return
+		}
+		writeJSON(w, result)
+		return
+	}
 	result := d.assessment(ctx, host.ID)
 	writeJSON(w, result)
 }

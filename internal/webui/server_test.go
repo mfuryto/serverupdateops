@@ -101,6 +101,9 @@ func TestBrowserRequestBoundaries(t *testing.T) {
 		{"registration without origin", http.MethodPost, "/api/inventory/hosts", `{"id":"new","destination":"new-target"}`, func(r *http.Request) { r.Header.Del("Origin") }, http.StatusForbidden},
 		{"registration rejects extra fields", http.MethodPost, "/api/inventory/hosts", `{"id":"new","destination":"new-target","command":"id"}`, nil, http.StatusBadRequest},
 		{"registration rejects option-like destination", http.MethodPost, "/api/inventory/hosts", `{"id":"new","destination":"-oProxyCommand"}`, nil, http.StatusBadRequest},
+		{"unauthenticated edit", http.MethodPost, "/api/inventory/hosts/edit", `{"before":{},"after":{}}`, func(r *http.Request) { r.Header.Del("Authorization") }, http.StatusUnauthorized},
+		{"edit from another origin", http.MethodPost, "/api/inventory/hosts/edit", `{"before":{},"after":{}}`, func(r *http.Request) { r.Header.Set("Origin", "http://127.0.0.1:9001") }, http.StatusForbidden},
+		{"edit rejects password field", http.MethodPost, "/api/inventory/hosts/edit", `{"before":{},"after":{"password":"synthetic"}}`, nil, http.StatusBadRequest},
 		{"code cannot travel in query", http.MethodGet, "/api/inventory?code=synthetic-code", "", nil, http.StatusBadRequest},
 		{"unregistered host", http.MethodPost, "/api/assessment", `{"host_id":"example.invalid"}`, nil, http.StatusBadRequest},
 		{"no command or destination input", http.MethodPost, "/api/assessment", `{"host_id":"fixture","destination":"example.invalid","command":"id"}`, nil, http.StatusBadRequest},
@@ -162,6 +165,45 @@ func TestRegisterHostWithoutConnecting(t *testing.T) {
 	}
 	if probe.calls != 0 {
 		t.Fatalf("registration started %d probes", probe.calls)
+	}
+}
+
+type sshCheckFixture struct {
+	*fixtureTransport
+	destination, bastion string
+	err                  error
+}
+
+func (f *sshCheckFixture) Discover(_ context.Context, destination, bastion string) (discovery.Facts, error) {
+	f.destination, f.bastion = destination, bastion
+	return discovery.Facts{OSID: "debian", OSVersion: "12", Architecture: "x86_64"}, f.err
+}
+
+func TestEditHostAndCheckSSH(t *testing.T) {
+	d, probe := newFixture(t)
+	checked := &sshCheckFixture{fixtureTransport: probe}
+	d.transport = checked
+	body := `{"before":{"id":"fixture","destination":"fixture-target","bastion":"fixture-jump"},"after":{"id":"fixture","destination":"operator@edited-target","bastion":"relay@fixture-jump"}}`
+	save := httptest.NewRecorder()
+	d.ServeHTTP(save, authenticatedRequest(http.MethodPost, "/api/inventory/hosts/edit", body))
+	if save.Code != http.StatusOK || checked.destination != "" {
+		t.Fatalf("editing failed or connected to the target: %d %s", save.Code, save.Body.String())
+	}
+	stale := httptest.NewRecorder()
+	d.ServeHTTP(stale, authenticatedRequest(http.MethodPost, "/api/inventory/hosts/edit", body))
+	if stale.Code != http.StatusConflict {
+		t.Fatalf("stale inventory edit status: %d", stale.Code)
+	}
+	check := httptest.NewRecorder()
+	d.ServeHTTP(check, authenticatedRequest(http.MethodPost, "/api/inventory/ssh-check", `{"host_id":"fixture"}`))
+	if check.Code != http.StatusOK || checked.destination != "operator@edited-target" || checked.bastion != "relay@fixture-jump" {
+		t.Fatalf("SSH check did not use the corrected route: %d %+v", check.Code, checked)
+	}
+	checked.err = discovery.ErrAuth
+	failed := httptest.NewRecorder()
+	d.ServeHTTP(failed, authenticatedRequest(http.MethodPost, "/api/inventory/ssh-check", `{"host_id":"fixture"}`))
+	if failed.Code != http.StatusBadGateway || !strings.Contains(failed.Body.String(), "SSH username") || strings.Contains(failed.Body.String(), "edited-target") {
+		t.Fatalf("bad SSH diagnostic: %d %s", failed.Code, failed.Body.String())
 	}
 }
 

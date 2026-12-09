@@ -11,13 +11,18 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/mfuryto/serverupdateops/internal/app"
+	"github.com/mfuryto/serverupdateops/internal/discovery"
 	"github.com/mfuryto/serverupdateops/internal/local"
 )
 
 func runCentral(ctx context.Context, args []string, diagnostics io.Writer) int {
+	if len(args) > 0 && args[0] == "work" {
+		return runCentralWorker(ctx, args[1:], diagnostics)
+	}
 	const command = "central serve"
 	if len(args) == 0 || args[0] != "serve" {
 		return invalidCommand(diagnostics)
@@ -36,15 +41,9 @@ func runCentral(ctx context.Context, args []string, diagnostics io.Writer) int {
 	if err != nil || !net.ParseIP(host).IsLoopback() {
 		return report(diagnostics, command, errors.New("central lab requires a numeric loopback listen address"))
 	}
-	ca, err := openRegularInput(*caFile, "client CA input")
+	roots, err := readCentralCA(*caFile)
 	if err != nil {
 		return report(diagnostics, command, err)
-	}
-	pem, err := io.ReadAll(io.LimitReader(ca, local.MaxSize+1))
-	ca.Close()
-	roots := x509.NewCertPool()
-	if err != nil || len(pem) > local.MaxSize || !roots.AppendCertsFromPEM(pem) {
-		return report(diagnostics, command, errors.New("invalid client CA input"))
 	}
 	certificate, err := tls.LoadX509KeyPair(*certFile, *keyFile)
 	if err != nil {
@@ -91,6 +90,64 @@ func runCentral(ctx context.Context, args []string, diagnostics io.Writer) int {
 	}
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return report(diagnostics, command, err)
+	}
+	return 0
+}
+
+func readCentralCA(path string) (*x509.CertPool, error) {
+	ca, err := openRegularInput(path, "central CA input")
+	if err != nil {
+		return nil, err
+	}
+	defer ca.Close()
+	pem, err := io.ReadAll(io.LimitReader(ca, local.MaxSize+1))
+	roots := x509.NewCertPool()
+	if err != nil || len(pem) > local.MaxSize || !roots.AppendCertsFromPEM(pem) {
+		return nil, errors.New("invalid central CA input")
+	}
+	return roots, nil
+}
+
+func runCentralWorker(ctx context.Context, args []string, diagnostics io.Writer) int {
+	const command = "central work"
+	flags := flag.NewFlagSet(command, flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	address := flags.String("url", "https://127.0.0.1:8443", "loopback HTTPS controller origin")
+	certPath := flags.String("cert", "", "worker certificate")
+	keyPath := flags.String("key", "", "worker private key")
+	caPath := flags.String("server-ca", "", "controller certificate authority")
+	if flags.Parse(args) != nil || flags.NArg() != 0 || *certPath == "" || *keyPath == "" || *caPath == "" {
+		return invalidCommand(diagnostics)
+	}
+	origin, err := url.Parse(*address)
+	if err != nil || origin.Scheme != "https" || !net.ParseIP(origin.Hostname()).IsLoopback() ||
+		origin.User != nil || (origin.Path != "" && origin.Path != "/") || origin.RawQuery != "" || origin.ForceQuery || origin.Fragment != "" {
+		return report(diagnostics, command, errors.New("central lab worker requires a numeric loopback HTTPS origin"))
+	}
+	roots, err := readCentralCA(*caPath)
+	if err != nil {
+		return report(diagnostics, command, err)
+	}
+	cert, err := tls.LoadX509KeyPair(*certPath, *keyPath)
+	if err != nil {
+		return report(diagnostics, command, errors.New("could not load worker certificate and key"))
+	}
+	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, Certificates: []tls.Certificate{cert}}}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	a, err := app.FromEnvironment()
+	if err != nil {
+		return report(diagnostics, command, err)
+	}
+	processed, err := a.RunCentralWorker(ctx, client, "https://"+origin.Host, discovery.SSH{})
+	if err != nil {
+		return report(diagnostics, command, err)
+	}
+	if processed {
+		fmt.Fprintln(diagnostics, "Assessment result submitted")
+	} else {
+		fmt.Fprintln(diagnostics, "No eligible assessment requests")
 	}
 	return 0
 }

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
@@ -17,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mfuryto/serverupdateops/internal/discovery"
 	"github.com/mfuryto/serverupdateops/internal/local"
 )
 
@@ -50,14 +52,18 @@ func TestCentralLabMutualTLSAndScopedRequests(t *testing.T) {
 	planner, plannerCert := fixtureClientCertificate(t, 1)
 	observer, observerCert := fixtureClientCertificate(t, 2)
 	unmapped, unmappedCert := fixtureClientCertificate(t, 3)
+	worker, workerCert := fixtureClientCertificate(t, 4)
+	replacement, replacementCert := fixtureClientCertificate(t, 5)
 	roots := x509.NewCertPool()
-	for _, cert := range []*x509.Certificate{plannerCert, observerCert, unmappedCert} {
+	for _, cert := range []*x509.Certificate{plannerCert, observerCert, unmappedCert, workerCert, replacementCert} {
 		roots.AddCert(cert)
 	}
 	fingerprint := func(cert *x509.Certificate) string { sum := sha256.Sum256(cert.Raw); return hex.EncodeToString(sum[:]) }
 	policy := `{"schema_version":1,"identities":[
 		{"id":"lab-planner","role":"planner","certificate_sha256":"` + fingerprint(plannerCert) + `","hosts":["fixture-one","fixture-two"]},
-		{"id":"lab-observer","role":"observer","certificate_sha256":"` + fingerprint(observerCert) + `","hosts":["fixture-two"]}]}`
+		{"id":"lab-observer","role":"observer","certificate_sha256":"` + fingerprint(observerCert) + `","hosts":["fixture-two"]},
+		{"id":"lab-worker","role":"worker","certificate_sha256":"` + fingerprint(workerCert) + `","hosts":["fixture-one"]},
+		{"id":"replacement","role":"worker","certificate_sha256":"` + fingerprint(replacementCert) + `","hosts":["fixture-one"]}]}`
 	start := func() *httptest.Server {
 		t.Helper()
 		handler, err := a.CentralHandler(strings.NewReader(policy))
@@ -127,4 +133,48 @@ func TestCentralLabMutualTLSAndScopedRequests(t *testing.T) {
 	if string(raw) != string(replay) {
 		t.Fatalf("restart did not preserve idempotent response")
 	}
+	oldWorker := makeClient(restarted, worker)
+	newWorker := makeClient(restarted, replacement)
+	request(restarted, oldWorker, "GET", path, "", 403)
+	raw = request(restarted, oldWorker, "POST", "/v1/worker/claim", "", 200)
+	var first centralAssignment
+	if json.Unmarshal(raw, &first) != nil || first.ID != job.ID || first.Generation != 1 {
+		t.Fatalf("unexpected first claim: %s", raw)
+	}
+	request(restarted, newWorker, "POST", "/v1/worker/claim", "", 204)
+	// Simulate a missed lease deadline without delaying the test.
+	store := local.Store(filepath.Join(string(a.StateDir), "central"))
+	if err := store.WithLock(false, func(tx local.Tx) error {
+		journal, err := readCentralJournal(tx)
+		if err != nil {
+			return err
+		}
+		journal.Records[0].Lease.Deadline = time.Now().Add(-time.Second)
+		return saveCentralJournal(tx, journal)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	probe := configurationObserver(func(_ context.Context, dest, bastion string) (discovery.LinuxBaseline, error) {
+		if dest != "private-route-fixture-one" || bastion != "" {
+			t.Fatal("worker did not use its registered local route")
+		}
+		return discovery.LinuxBaseline{ProtectedHardlinks: "1", ProtectedSymlinks: "0", DmesgRestrict: "permission_denied"}, nil
+	})
+	if processed, err := a.RunCentralWorker(t.Context(), newWorker, restarted.URL, probe); !processed || err != nil {
+		t.Fatalf("replacement did not complete the expired assignment: %v %v", processed, err)
+	}
+	reply, err := centralWorkerRequest(t.Context(), oldWorker, restarted.URL+"/v1/worker/jobs/"+first.ID+"/result",
+		[]byte(`{"generation":1,"state":"failed"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply.Body.Close()
+	if reply.StatusCode != 409 {
+		t.Fatalf("late worker result accepted: %d", reply.StatusCode)
+	}
+	raw = request(restarted, makeClient(restarted, planner), "GET", path, "", 200)
+	if json.Unmarshal(raw, &job) != nil || job.State != "completed" || job.Counts == nil || *job.Counts != (ConfigurationCounts{1, 1, 1}) {
+		t.Fatalf("unexpected persisted result: %s", raw)
+	}
+
 }

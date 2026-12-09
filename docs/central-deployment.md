@@ -133,7 +133,8 @@ certificate model, read-only first slice and separate central-write gate.
 The owner approved proceeding with the read-only lab design. The first slice
 provides a loopback mutual-TLS listener, scoped assessment submission and job
 status reads. The controller uses the existing local inventory and private
-atomic store. It queues requests without dispatching them.
+atomic store. An explicitly invoked worker can now claim and process one
+read-only assessment.
 
 ```sh
 serverupdateops central serve --cert server.pem --key server.key \
@@ -164,8 +165,34 @@ and requires a planner certificate and an `Idempotency-Key` label. Identical
 submissions return the same job across restarts. Reusing a key with a different
 authorized request yields a conflict. `GET /v1/jobs/{id}` supports planners and
 observers within their explicit host scope. Responses include the stable ID,
-queue sequence, typed assessment request, and queued state. The initial
+queue sequence, typed assessment request, and job state. The initial
 append-only lab store accepts up to 2,048 requests, including replay metadata.
 
-Worker enrollment, lease recovery, execution, retention and audit export are
-later steps in the approved read-only lab design.
+### Run one lab worker
+
+Provision a separate client certificate and add a scoped identity with role
+`worker` to the controller policy. Restart the controller to load the mapping.
+Run the worker with its own local inventory and SSH credentials.
+
+```sh
+serverupdateops central work --cert worker.pem --key worker.key \
+  --server-ca lab-server-ca.pem
+```
+
+The worker verifies the controller's certificate and uses a numeric loopback
+HTTPS origin. It checks the registered host ID and the exact SSH route
+fingerprint before starting OpenSSH. Previously queued requests without a
+route fingerprint require a fresh submission with a new idempotency key.
+Drifted routes also require a fresh submission.
+
+A claim holds a 90-second lease. The worker budgets at most 30 seconds for
+the read-only probe. A later eligible claim can recover an expired lease,
+using a new generation, for up to three attempts. Results must match the
+worker identity, host scope and generation. Completed results contain
+counts only, with raw probe output and SSH routing excluded. Repeating an
+accepted result is idempotent. Late results from an expired or replaced
+lease cannot overwrite the current result.
+
+This slice uses one-shot worker invocation and fixed-duration leases.
+Automated worker enrollment, lease renewal for longer jobs, audit export,
+retention and recovery qualification remain later lab work.

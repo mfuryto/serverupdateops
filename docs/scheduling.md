@@ -39,6 +39,7 @@ instant and can also evaluate a hypothetical time.
 
 ```sh
 serverupdateops schedule run --profile linux-baseline@1 policy.json HOST_ID
+serverupdateops schedule run-local policy.json
 serverupdateops schedule history
 serverupdateops schedule history --format text
 ```
@@ -49,7 +50,10 @@ window governs admission. An admitted assessment can finish after the window
 closes. The local controller lock prevents overlap between scheduled
 assessment invocations sharing the same state directory.
 
-Job history records the host label, profile, timestamps, outcome and check
+The local variant uses the same schedule and overlap controls, reads the
+active profile on this machine, and records its local source in history.
+
+Job history records the host label or local source, profile, timestamps, outcome and check
 counts. SSH destinations, raw evidence and transport error details are
 excluded from these reports. Sequence numbers preserve admission order. A
 later admitted job marks a leftover running record as interrupted before

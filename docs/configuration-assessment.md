@@ -38,7 +38,22 @@ unrecognized setting has no observed value. An SSH or protocol error stops
 the assessment. A successful command produces a schema-versioned JSON report
 with host, profile and observation time.
 
-## Capture and recheck
+## Capture and recheck locally
+
+```sh
+serverupdateops config baseline capture-local before
+serverupdateops config baseline show before
+serverupdateops config compare before
+serverupdateops config verify before
+```
+
+A local baseline binds to a domain-separated digest of the machine identity.
+The raw machine ID is excluded from reports. Comparison and verification
+remeasure using the baseline's recorded source. Run local capture and recheck
+within the same host environment; a cloned machine or namespace can share a
+machine identity without sharing its active settings.
+
+## Capture and recheck over SSH
 
 ```sh
 serverupdateops config baseline capture --profile linux-baseline@1 before HOST_ID
@@ -61,6 +76,6 @@ now passing. If checks still fail, evidence is incomplete, or no prior
 failures were recorded, it exits one and prints the report. New failures on
 other checks remain visible in the comparison and current assessment.
 
-Both commands observe live kernel settings through an unprivileged SSH
-session. Remediation and verification of persistence across reboot are
-separate operations.
+Both commands observe live kernel settings using the baseline source.
+Remediation and verification of persistence across reboot are separate
+operations.

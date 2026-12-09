@@ -19,7 +19,7 @@ Exercise the public CLI/TUI routes as well as underlying adapters.
 | 9. Configuration assessment | Use versioned profiles, baseline and recheck. Test insufficient permission, missing evidence, failed remediation and successful post-remediation verification. |
 | 10. Scheduling and reporting | Verify timezone/DST, blackout, expiration, event ordering and no overlapping jobs. Compare JSON and TUI outcomes and confirm redacted presentation and retention rules. |
 | 11. Central deployment | Owner approves design first. Test role and approval separation, scoped worker credentials, lease recovery, idempotent submission, audit export and backup/restore. |
-| 12. Qualification | Test native install, upgrade, remove and offline use on every claimed release/architecture. Verify reproducibility target, signed checksums, SBOM and an isolated end-to-end rollout with failure injection. Owner authorizes release. |
+| 12. Qualification | Run [private binary qualification](qualification.md) for offline installation, upgrade, removal, checksums, SBOM and isolated rollout with failure injection. Qualify every advertised release and architecture before publishing. Owner authorizes packages and release. |
 
 For any optional integration, test a supported local format, an unsupported
 schema version and absent upstream software. Verify that ServerUpdateOps and the

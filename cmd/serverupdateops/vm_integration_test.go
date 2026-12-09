@@ -23,7 +23,7 @@ func TestCloudVMProbe(t *testing.T) {
 	if config == "" {
 		t.Skip("run tests/probe-vm.sh to provision an isolated cloud image")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 18*time.Minute)
 	defer cancel()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
@@ -63,6 +63,9 @@ func TestCloudVMProbe(t *testing.T) {
 					t.Fatal("cloud-init did not finish seeding local signed APT metadata")
 				case <-time.After(2 * time.Second):
 				}
+			}
+			if path := os.Getenv("SERVERUPDATEOPS_VM_QUALIFICATION"); path != "" {
+				qualifyGuestBinaries(t, ctx, config, path)
 			}
 			configuration, err := a.AssessConfiguration(ctx, "vm", app.LinuxBaselineProfile, ssh)
 			if err != nil || len(configuration.Checks) != 3 || configuration.Profile != app.LinuxBaselineProfile {
@@ -215,4 +218,29 @@ func assertVMIntelligence(t *testing.T, ctx context.Context, a app.App, ssh disc
 	if err != nil || result.InstalledPackages < 1 || len(result.Findings) != 1 || result.Findings[0].Result != want {
 		t.Fatalf("unexpected VM intelligence assessment: %+v (%v), want %s", result, err, want)
 	}
+}
+
+func qualifyGuestBinaries(t *testing.T, ctx context.Context, config, path string) {
+	t.Helper()
+	archive, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Close()
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	const receiver = `set -eu
+umask 077
+fixture=$(mktemp -d)
+trap 'rm -rf -- "$fixture"' EXIT
+tar -xzf - -C "$fixture"
+/bin/sh "$fixture/qualify-guest.sh" "$fixture"`
+	command := exec.CommandContext(ctx, "ssh", "-F", config, "-o", "BatchMode=yes",
+		"-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=5", "--", "fixture-vm", receiver)
+	command.Stdin = archive
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("offline binary lifecycle fixture: %v\n%s", err, output)
+	}
+	t.Logf("%s", output)
 }

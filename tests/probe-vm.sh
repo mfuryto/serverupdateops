@@ -72,6 +72,31 @@ sources=/etc/apt/sources.list.d/serverupdateops-fixture.list
 # Build two versions of an inert package and the scoped Go helper on
 # the runner. Only disposable guests install these synthetic artifacts.
 CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$fixture/apt-helper" ./cmd/serverupdateops-apt-helper
+# Build the previously approved standalone source and the current candidate
+# for the private guest lifecycle fixture. No release artifact is uploaded.
+baseline=32c495185498e0490849d2c1e0b26a00afac513a
+qualification="$fixture/qualification"
+mkdir -p "$fixture/previous-source" "$qualification/previous" "$qualification/current"
+git archive "$baseline" | tar -xf - -C "$fixture/previous-source"
+(
+  cd "$fixture/previous-source"
+  CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "$qualification/previous/" \
+    ./cmd/serverupdateops ./cmd/serverupdateops-apt-helper
+)
+CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "$qualification/current/" \
+  ./cmd/serverupdateops ./cmd/serverupdateops-apt-helper
+go run ./tests/qualification-sbom.go "$qualification/current/serverupdateops" \
+  "$qualification/current/serverupdateops-apt-helper" > "$qualification/qualification.cdx.json"
+cp tests/qualify-guest.sh "$qualification/qualify-guest.sh"
+gpg --homedir "$keyring" --batch --export > "$qualification/qualification.gpg"
+(
+  cd "$qualification"
+  sha256sum previous/serverupdateops previous/serverupdateops-apt-helper \
+    current/serverupdateops current/serverupdateops-apt-helper qualification.cdx.json > SHA256SUMS
+  gpg --homedir "$keyring" --batch --yes --detach-sign --output SHA256SUMS.sig SHA256SUMS
+  tar -czf "$fixture/qualification.tar.gz" -- previous current qualification.cdx.json \
+    qualification.gpg qualify-guest.sh SHA256SUMS SHA256SUMS.sig
+)
 rollout_package=serverupdateops-rollout-fixture
 rollout_service=serverupdateops-fixture.service
 for revision in 1.0 2.0; do
@@ -241,7 +266,8 @@ qemu-system-x86_64 -accel "$accel" -m 2048 -smp 2 -nodefaults \
 qemu_pid=$!
 if ! SERVERUPDATEOPS_VM_CONFIG="$fixture/ssh_config" SERVERUPDATEOPS_VM_OS="$1" \
   SERVERUPDATEOPS_VM_VERSION="$version" SERVERUPDATEOPS_VM_HOST_KEY="$host_public" \
-  SERVERUPDATEOPS_VM_ARTIFACT="$artifact" go test -timeout 17m ./cmd/serverupdateops -run '^TestCloudVMProbe$' -v -count=1; then
+  SERVERUPDATEOPS_VM_QUALIFICATION="$fixture/qualification.tar.gz" \
+  SERVERUPDATEOPS_VM_ARTIFACT="$artifact" go test -timeout 20m ./cmd/serverupdateops -run '^TestCloudVMProbe$' -v -count=1; then
   cat "$fixture/qemu.log" >&2
   if [[ -f "$fixture/serial.log" ]]; then tail -80 "$fixture/serial.log" >&2; fi
   exit 1

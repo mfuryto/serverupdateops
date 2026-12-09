@@ -17,6 +17,7 @@ Phase 7 adds [verified offline OCI image scans and CycloneDX evidence](docs/imag
 Phase 8 adds [controlled Compose rollout, health verification and rollback](docs/compose-rollout.md).
 Phase 9 adds [read-only configuration baselines, drift comparison and remediation verification](docs/configuration-assessment.md).
 Phase 10 adds [maintenance schedules and read-only assessment history](docs/scheduling.md).
+The [private qualification checklist](docs/qualification.md) covers the review builds and isolated runtime tests.
 
 ## Run locally
 

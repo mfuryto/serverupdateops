@@ -45,6 +45,13 @@ These assessment commands use existing APT metadata and do not apply updates.
 Open the inventory view with `./serverupdateops tui`. See the
 [foundation guide](docs/foundation.md) for storage, backup, and restore.
 
+## Local browser dashboard
+
+Run `./serverupdateops web` on the workstation with SSH access to the
+registered hosts. The [dashboard](docs/browser.md) opens on loopback with
+a terminal access code and shows inventory, read-only assessments and
+prioritized package findings.
+
 ## Compatibility and release status
 
 The first standalone release targets **Debian 12** and **Ubuntu 24.04 LTS**

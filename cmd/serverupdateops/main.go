@@ -115,6 +115,7 @@ const help = `Usage: serverupdateops <command>
                     Save a validated private snapshot of the central journal
   central restore ABSOLUTE_DIRECTORY NAME
                     Restore into an empty central state directory
+  web               Open the local read-only browser dashboard
   tui               Open the interactive local status view
   help              Show this help
 `
@@ -123,9 +124,9 @@ func main() {
 	args := os.Args[1:]
 	ctx := context.Background()
 	stop := func() {}
-	if len(args) >= 2 && ((args[0] == "inventory" && args[1] == "discover") ||
+	if (len(args) == 1 && args[0] == "web") || (len(args) >= 2 && ((args[0] == "inventory" && args[1] == "discover") ||
 		(args[0] == "config" && (args[1] == "assess" || args[1] == "baseline" || args[1] == "compare" || args[1] == "verify")) || (args[0] == "apt" && args[1] == "assess") ||
-		(args[0] == "plan" && (args[1] == "create" || args[1] == "approve")) || args[0] == "rollout" || args[0] == "docker" || args[0] == "compose" || args[0] == "intelligence" || args[0] == "image" || args[0] == "schedule" || args[0] == "central") {
+		(args[0] == "plan" && (args[1] == "create" || args[1] == "approve")) || args[0] == "rollout" || args[0] == "docker" || args[0] == "compose" || args[0] == "intelligence" || args[0] == "image" || args[0] == "schedule" || args[0] == "central")) {
 		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	}
 	status := run(ctx, args, os.Stdin, os.Stdout, os.Stderr)
@@ -134,6 +135,9 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, input io.Reader, output, diagnostics io.Writer) int {
+	if len(args) != 0 && args[0] == "web" {
+		return runWeb(ctx, args[1:], output, diagnostics)
+	}
 	if len(args) != 0 && args[0] == "inventory" {
 		return runInventory(ctx, args[1:], input, output, diagnostics, discovery.SSH{})
 	}

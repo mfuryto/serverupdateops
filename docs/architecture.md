@@ -127,7 +127,23 @@ by default and explicitly selected. Reassess after remediation.
 
 ## Optional interoperability
 
-Evaluate versioned local evidence exchange with Faultlens for pre/post-update
-diagnostics and incident correlation. Evaluate UserDock, Sambactl and Authward
-after reviewing their documented schemas and trust models. Keep all integrations
-optional and require a deliberate mapping for each schema.
+| Active project | Interoperability to evaluate |
+| --- | --- |
+| Faultlens | Import pre-update and post-update diagnostics, investigate failed maintenance, and correlate maintenance events with historical diagnostics. |
+| UserDock | Import evidence for security assessment of users, groups, permissions, privileged access and Samba. |
+| Authward | Import authentication evidence and authentication security context. |
+
+Use documented, versioned local data formats and interfaces. Agree on the
+schema and transport with each upstream project before implementing an adapter.
+Track provenance, collection time and coverage, and report missing or
+unsupported evidence separately from confirmed findings. Keep credentials and
+unnecessary sensitive details out of exchanged records.
+
+Each product must remain independently usable. Keep integrations opt-in,
+with no mandatory dependencies between repositories. The upstream projects
+own their respective diagnostic, account-management and authentication
+capabilities. Patchlens correlates their evidence with maintenance operations
+and avoids duplicating functionality they maintain.
+
+Sambactl is archived and discontinued. UserDock supersedes it. Sambactl is
+excluded from integrations and dependencies.

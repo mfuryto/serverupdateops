@@ -118,3 +118,54 @@ func TestInventoryCommands(t *testing.T) {
 	invoke(1, "list")
 	invoke(1, "add", "new-host", "host")
 }
+
+func TestInventoryImportPreviewAndApply(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", root)
+	t.Setenv("XDG_STATE_HOME", root)
+	invoke := func(code int, data string, args ...string) string {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		if got := run(context.Background(), append([]string{"inventory"}, args...), strings.NewReader(data), &stdout, &stderr); got != code {
+			t.Fatalf("%q: code %d, want %d; stdout %s; stderr %s", args, got, code, &stdout, &stderr)
+		}
+		result := stdout.String() + stderr.String()
+		if strings.Contains(result, "SECRET-CANARY") {
+			t.Fatal("import echoed unvalidated input")
+		}
+		return result
+	}
+	const fixture = `{"schema_version":1,"hosts":[{"id":"ubuntu","destination":"ubuntu-lab","bastion":"jump-lab"},{"id":"debian","destination":"192.0.2.10"}]}`
+	preview := invoke(0, fixture, "import", "-")
+	if !strings.Contains(preview, `"applied":false`) || !strings.Contains(preview, `"bastion":"jump-lab"`) {
+		t.Fatalf("unexpected preview: %s", preview)
+	}
+	if _, err := os.Stat(filepath.Join(root, "serverupdateops")); !os.IsNotExist(err) {
+		t.Fatalf("preview created local storage or returned unexpected error: %v", err)
+	}
+	invoke(0, fixture, "import", "--apply", "-")
+	if result := invoke(0, fixture, "import", "--apply", "-"); !strings.Contains(result, `"additions":[],"unchanged":2`) {
+		t.Fatalf("repeat import was not a no-op: %s", result)
+	}
+	before := invoke(0, "", "list")
+	const conflict = `{"schema_version":1,"hosts":[{"id":"new","destination":"new-host"},{"id":"ubuntu","destination":"different"}]}`
+	invoke(1, conflict, "import", "--apply", "-")
+	invoke(1, `{"schema_version":2,"hosts":[]}`, "import", "--apply", "-")
+	invoke(1, `{"schema_version":1,"hosts":[{"id":"a","destination":"target","bastion":"bad;SECRET-CANARY"}]}`, "import", "--apply", "-")
+	invoke(1, `{"schema_version":1,"hosts":[{"id":"a","destination":"target"},{"id":"a","destination":"target"}]}`, "import", "--apply", "-")
+	invoke(1, strings.Repeat("x", 65<<10), "import", "--apply", "-")
+	if after := invoke(0, "", "list"); after != before {
+		t.Fatal("rejected import modified inventory")
+	}
+
+	source := filepath.Join(root, "input.json")
+	if err := os.WriteFile(source, []byte(fixture), 0600); err != nil {
+		t.Fatal(err)
+	}
+	invoke(0, "", "import", source)
+	link := filepath.Join(root, "alias.json")
+	if err := os.Symlink(source, link); err != nil {
+		t.Fatal(err)
+	}
+	invoke(1, "", "import", "--apply", link)
+}

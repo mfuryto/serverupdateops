@@ -14,6 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mfuryto/serverupdateops/internal/app"
+	"github.com/mfuryto/serverupdateops/internal/ui"
+
 	"github.com/mfuryto/serverupdateops/internal/discovery"
 )
 
@@ -60,7 +63,7 @@ func TestOpenSSHDiscovery(t *testing.T) {
 		return path, strings.Join(fields[:2], " ")
 	}
 	hostKey, hostPublic := key("server")
-	_, unrelatedPublic := key("other-server")
+	jumpKey, unrelatedPublic := key("other-server")
 	clientKey, clientPublic := key("client")
 	badKey, _ := key("other-client")
 	authorized := write("authorized_keys", "restrict "+clientPublic+"\n")
@@ -100,44 +103,10 @@ ForceCommand /bin/sh %s
 		{"tcp6", "::1", "debian"},
 	} {
 		t.Run(tc.network, func(t *testing.T) {
-			listener, err := net.ListenTCP(tc.network, &net.TCPAddr{IP: net.ParseIP(tc.address)})
-			if err != nil {
-				t.Fatal(err)
-			}
+			listener := startFixtureSSH(t, sshd, tc.network, tc.address, serverConfig)
 			port := listener.Addr().(*net.TCPAddr).Port
-			serverCtx, cancel := context.WithCancel(context.Background())
-			var workers sync.WaitGroup
-			workers.Go(func() {
-				for {
-					conn, err := listener.AcceptTCP()
-					if err != nil {
-						return
-					}
-					workers.Go(func() {
-						defer conn.Close()
-						file, err := conn.File()
-						if err != nil {
-							t.Error(err)
-							return
-						}
-						defer file.Close()
-						cmd := exec.CommandContext(serverCtx, sshd, "-i", "-e", "-f", serverConfig)
-						cmd.Stdin, cmd.Stdout = file, file
-						var log bytes.Buffer
-						cmd.Stderr = &log
-						if err := cmd.Run(); err != nil && serverCtx.Err() == nil {
-							t.Logf("fixture sshd session: %v: %s", err, &log)
-						}
-					})
-				}
-			})
-			t.Cleanup(func() {
-				listener.Close()
-				cancel()
-				workers.Wait()
-			})
-			clientConfig := func(identity, known string) discovery.SSH {
-				path := write("ssh_config", fmt.Sprintf(`Host *
+			clientConfig := func(identity, known, extra string) discovery.SSH {
+				path := write("ssh_config", extra+fmt.Sprintf(`Host *
   Port %d
   User %s
   IdentityFile %s
@@ -157,13 +126,13 @@ ForceCommand /bin/sh %s
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 				defer cancel()
 				var stdout, stderr bytes.Buffer
-				if code := runInventory(ctx, args, &stdout, &stderr, ssh); code != status {
+				if code := runInventory(ctx, args, strings.NewReader(""), &stdout, &stderr, ssh); code != status {
 					t.Fatalf("%q: got status %d, want %d\nstdout: %s\nstderr: %s", args, code, status, &stdout, &stderr)
 				}
 				return stdout.String() + stderr.String()
 			}
 			call(discovery.SSH{}, 0, "add", tc.network, tc.address)
-			got := call(clientConfig(clientKey, trusted), 0, "discover", tc.network)
+			got := call(clientConfig(clientKey, trusted, ""), 0, "discover", tc.network)
 			if !strings.Contains(got, `"os_id":"`+tc.expected+`"`) || !strings.Contains(got, `"uptime_seconds":42`) {
 				t.Fatalf("unexpected discovery output: %s", got)
 			}
@@ -172,16 +141,110 @@ ForceCommand /bin/sh %s
 				{clientKey, empty, "SSH host key could not be verified"},
 				{badKey, trusted, "SSH authentication failed"},
 			} {
-				got := call(clientConfig(failure.key, failure.known), 1, "discover", tc.network)
+				got := call(clientConfig(failure.key, failure.known, ""), 1, "discover", tc.network)
 				if !strings.Contains(got, failure.diagnostic) {
 					t.Errorf("want %q, got %q", failure.diagnostic, got)
 				}
 			}
+			if tc.network == "tcp4" {
+				serverConfig := write("jump_sshd_config", fmt.Sprintf(`HostKey %s
+AuthorizedKeysFile %s
+StrictModes no
+UsePAM no
+AuthenticationMethods publickey
+AllowUsers %s
+AllowTcpForwarding local
+PermitOpen 127.0.0.1:%d
+MaxSessions 0
+`, jumpKey, write("jump_authorized", "restrict,port-forwarding "+clientPublic+"\n"), current.Username, port))
+				jump := startFixtureSSH(t, sshd, "tcp4", "127.0.0.1", serverConfig)
+				extra := fmt.Sprintf(`Host synthetic-jump
+  HostName 127.0.0.1
+  HostKeyAlias synthetic-jump
+  Port %d
+  StrictHostKeyChecking no
+`, jump.Addr().(*net.TCPAddr).Port)
+				call(discovery.SSH{}, 0, "add", "--bastion", "synthetic-jump", "via-jump", tc.address)
+				both := write("route_hosts", hostEntry+" "+hostPublic+"\nsynthetic-jump "+unrelatedPublic+"\n")
+				if result := call(clientConfig(clientKey, both, extra), 0, "discover", "via-jump"); !strings.Contains(result, `"os_id":"ubuntu"`) {
+					t.Fatalf("unexpected routed result: %s", result)
+				}
+				if result := call(clientConfig(clientKey, trusted, extra), 1, "discover", "via-jump"); !strings.Contains(result, "SSH host key could not be verified") {
+					t.Fatalf("unexpected untrusted bastion result: %s", result)
+				}
+				a, err := app.FromEnvironment()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := a.InitConfig(); err != nil {
+					t.Fatal(err)
+				}
+				if err := a.InitState(); err != nil {
+					t.Fatal(err)
+				}
+				var view bytes.Buffer
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				input := strings.NewReader("d missing\nd via-jump\nq\n")
+				if err := ui.Run(ctx, a, clientConfig(clientKey, both, extra), input, &view); err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(view.String(), "via synthetic-jump") ||
+					!strings.Contains(view.String(), `"os_id": "ubuntu"`) ||
+					!strings.Contains(view.String(), "host ID is not registered") {
+					t.Fatalf("unexpected TUI view: %s", &view)
+				}
+				badTarget := write("jump_only_hosts", "synthetic-jump "+unrelatedPublic+"\n")
+				if result := call(clientConfig(clientKey, badTarget, extra), 1, "discover", "via-jump"); !strings.Contains(result, "SSH host key could not be verified") {
+					t.Fatalf("unexpected untrusted target result: %s", result)
+				}
+			}
 			listener.Close()
-			got = call(clientConfig(clientKey, trusted), 1, "discover", tc.network)
+			got = call(clientConfig(clientKey, trusted, ""), 1, "discover", tc.network)
 			if !strings.Contains(got, "SSH target unreachable") {
 				t.Errorf("unexpected connection failure: %s", got)
 			}
 		})
 	}
+}
+
+func startFixtureSSH(t *testing.T, sshd, network, address, serverConfig string) *net.TCPListener {
+	t.Helper()
+	listener, err := net.ListenTCP(network, &net.TCPAddr{IP: net.ParseIP(address)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverCtx, cancel := context.WithCancel(context.Background())
+	var workers sync.WaitGroup
+	workers.Go(func() {
+		for {
+			conn, err := listener.AcceptTCP()
+			if err != nil {
+				return
+			}
+			workers.Go(func() {
+				defer conn.Close()
+				file, err := conn.File()
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer file.Close()
+				cmd := exec.CommandContext(serverCtx, sshd, "-i", "-e", "-f", serverConfig)
+				cmd.Stdin, cmd.Stdout = file, file
+				var log bytes.Buffer
+				cmd.Stderr = &log
+				if err := cmd.Run(); err != nil && serverCtx.Err() == nil {
+					t.Logf("fixture sshd session: %v: %s", err, &log)
+				}
+			})
+		}
+	})
+	t.Cleanup(func() {
+		listener.Close()
+		cancel()
+		workers.Wait()
+	})
+
+	return listener
 }

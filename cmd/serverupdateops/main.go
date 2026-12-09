@@ -25,8 +25,10 @@ const help = `Usage: serverupdateops <command>
   state status      Print validated state JSON
   state backup      Save a validated local snapshot
   state restore     Replace local state with the validated snapshot
-  inventory add [--environment LABEL] [--groups LABELS] [--tags LABELS] ID DESTINATION
+  inventory add [--bastion DESTINATION] [--environment LABEL] [--groups LABELS] [--tags LABELS] ID DESTINATION
                     Register an SSH destination
+  inventory import [--apply] FILE
+                    Preview or apply a versioned inventory import
   inventory list    Print validated inventory JSON
   inventory discover ID
                     Collect read-only facts from a registered host
@@ -48,7 +50,7 @@ func main() {
 
 func run(ctx context.Context, args []string, input io.Reader, output, diagnostics io.Writer) int {
 	if len(args) != 0 && args[0] == "inventory" {
-		return runInventory(ctx, args[1:], output, diagnostics, discovery.SSH{})
+		return runInventory(ctx, args[1:], input, output, diagnostics, discovery.SSH{})
 	}
 	command := strings.Join(args, " ")
 	switch command {
@@ -69,7 +71,7 @@ func run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 	}
 	a, err := app.FromEnvironment()
 	if err == nil {
-		err = execute(a, command, input, output)
+		err = execute(ctx, a, command, input, output)
 	}
 	if err != nil {
 		return report(diagnostics, command, err)
@@ -77,7 +79,7 @@ func run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 	return 0
 }
 
-func execute(a app.App, command string, input io.Reader, output io.Writer) error {
+func execute(ctx context.Context, a app.App, command string, input io.Reader, output io.Writer) error {
 	switch command {
 	case "config init":
 		return a.InitConfig()
@@ -102,7 +104,7 @@ func execute(a app.App, command string, input io.Reader, output io.Writer) error
 	case "state restore":
 		return a.RestoreState()
 	case "tui":
-		return ui.Run(a, input, output)
+		return ui.Run(ctx, a, discovery.SSH{}, input, output)
 	}
 	return errors.New("invalid command")
 }

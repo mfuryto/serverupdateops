@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+case "${1:-}" in
+  debian)
+    base=https://cloud.debian.org/images/cloud/bookworm/latest
+    image=debian-12-genericcloud-amd64.qcow2
+    manifest=SHA512SUMS
+    checksum=sha512sum
+    version=12
+    ;;
+  ubuntu)
+    base=https://cloud-images.ubuntu.com/releases/noble/release
+    image=ubuntu-24.04-server-cloudimg-amd64.img
+    manifest=SHA256SUMS
+    checksum=sha256sum
+    version=24.04
+    ;;
+  *) printf 'Usage: %s debian|ubuntu\n' "$0" >&2; exit 2 ;;
+esac
+
+fixture=$(mktemp -d)
+qemu_pid=
+cleanup() {
+  if [[ -n "$qemu_pid" ]]; then
+    kill "$qemu_pid" 2>/dev/null || true
+    wait "$qemu_pid" 2>/dev/null || true
+  fi
+  rm -r -- "$fixture"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+fetch() {
+  curl --fail --silent --show-error --location --retry 3 --max-time 300 \
+    --proto '=https' --proto-redir '=https' "$base/$1" -o "$fixture/$1"
+}
+fetch "$manifest"
+fetch "$image"
+(
+  cd "$fixture"
+  awk -v image="$image" '$2 == image || $2 == "*" image || $2 == "./" image' "$manifest" > checksum
+  test "$(wc -l < checksum)" -eq 1
+  "$checksum" --check checksum
+)
+
+ssh-keygen -q -t ed25519 -N '' -f "$fixture/client"
+ssh-keygen -q -t ed25519 -N '' -f "$fixture/host"
+client_public=$(cat "$fixture/client.pub")
+host_public=$(cat "$fixture/host.pub")
+cat > "$fixture/user-data" <<DATA
+#cloud-config
+users:
+  - name: probe
+    shell: /bin/sh
+    lock_passwd: true
+    ssh_authorized_keys:
+      - $client_public
+ssh_pwauth: false
+disable_root: true
+ssh_keys:
+  ed25519_private: |
+$(sed 's/^/    /' "$fixture/host")
+  ed25519_public: $host_public
+package_update: false
+package_upgrade: false
+DATA
+printf 'instance-id: serverupdateops-fixture\nlocal-hostname: serverupdateops-fixture\n' > "$fixture/meta-data"
+cat > "$fixture/network-config" <<'DATA'
+version: 2
+ethernets:
+  fixture:
+    match:
+      macaddress: "52:54:00:12:34:56"
+    dhcp4: true
+DATA
+cloud-localds --network-config="$fixture/network-config" "$fixture/seed.img" "$fixture/user-data" "$fixture/meta-data"
+
+port=${SERVERUPDATEOPS_VM_PORT:-22220}
+printf 'fixture-vm %s\n' "$host_public" > "$fixture/known_hosts"
+cat > "$fixture/ssh_config" <<CONFIG
+Host fixture-vm
+  HostName 127.0.0.1
+  HostKeyAlias fixture-vm
+  Port $port
+  User probe
+  IdentityFile "$fixture/client"
+  IdentitiesOnly yes
+  IdentityAgent none
+  UserKnownHostsFile "$fixture/known_hosts"
+  GlobalKnownHostsFile /dev/null
+CONFIG
+
+accel=tcg
+if [[ -r /dev/kvm && -w /dev/kvm ]]; then
+  accel=kvm
+fi
+cp /usr/share/OVMF/OVMF_VARS_4M.fd "$fixture/vars.fd"
+qemu-system-x86_64 -accel "$accel" -m 2048 -smp 2 -nodefaults \
+  -display none -monitor none -serial "file:$fixture/serial.log" -no-reboot \
+  -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+  -drive "if=pflash,format=raw,file=$fixture/vars.fd" \
+  -drive "if=virtio,format=qcow2,file=$fixture/$image" \
+  -drive "if=virtio,format=raw,readonly=on,file=$fixture/seed.img" \
+  -netdev "user,id=net,restrict=on,hostfwd=tcp:127.0.0.1:$port-:22" \
+  -device virtio-net-pci,netdev=net,mac=52:54:00:12:34:56 \
+  > "$fixture/qemu.log" 2>&1 &
+qemu_pid=$!
+if ! SERVERUPDATEOPS_VM_CONFIG="$fixture/ssh_config" SERVERUPDATEOPS_VM_OS="$1" \
+  SERVERUPDATEOPS_VM_VERSION="$version" go test ./cmd/serverupdateops -run '^TestCloudVMProbe$' -v -count=1; then
+  cat "$fixture/qemu.log" >&2
+  if [[ -f "$fixture/serial.log" ]]; then tail -80 "$fixture/serial.log" >&2; fi
+  exit 1
+fi

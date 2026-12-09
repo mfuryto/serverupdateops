@@ -45,3 +45,28 @@ jobs:
         run: go test ./internal/app -run '^$' -fuzz '^FuzzDocuments$' -fuzztime 10s -parallel 2
       - name: Fuzz discovery evidence parsing
         run: go test ./internal/discovery -run '^$' -fuzz '^FuzzFacts$' -fuzztime 10s -parallel 2
+
+  vm-probe:
+    name: Probe ${{ matrix.distro }} VM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [debian, ubuntu]
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Install VM fixture tools on the disposable runner
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf cloud-image-utils
+      - name: Test the unprivileged probe in isolation
+        run: tests/probe-vm.sh "${{ matrix.distro }}"

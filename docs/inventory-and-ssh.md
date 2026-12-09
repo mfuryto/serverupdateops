@@ -4,6 +4,9 @@ Register a target explicitly and use its stable inventory ID for discovery.
 
 ```sh
 serverupdateops inventory add --environment lab --groups test,linux --tags synthetic debian-lab debian-test
+serverupdateops inventory add --bastion jump-lab app-lab app-test
+serverupdateops inventory import inventory.json
+serverupdateops inventory import --apply inventory.json
 serverupdateops inventory list
 serverupdateops inventory discover debian-lab
 ```
@@ -16,12 +19,29 @@ comma-separated and reject duplicate entries. The version 1 inventory is
 stored in `inventory.json` alongside the configuration and validated under the
 same store lock. The private store limit of 64 KiB applies to inventory.
 
+Import accepts the same version 1 JSON document as `inventory list`. Host
+entries may be in any order. Pass `-` to read from standard input or name a
+regular file. The default preview reports validated additions and unchanged
+entries without writing. `--apply` recalculates the result under the store
+lock and atomically writes the complete merge. Matching entries are
+idempotent. Duplicate input IDs, conflicting stored entries, unsafe metadata
+and unsupported versions reject the whole import.
+
+After initializing configuration and state, run `serverupdateops tui` to
+see the registered routes. Use `d ID` for an explicit read-only probe,
+`r` to reload the inventory and `q` to exit. Discovery errors leave the
+session open. CLI and TUI use the same registry lookup and report schema.
+
 The system OpenSSH client preserves native SSH configuration, known_hosts and
 identity selection. Verify and enroll keys out of band before discovery.
 The target connection uses strict verification and batch authentication, with
-forwarding and connection multiplexing disabled. Treat SSH configuration and
-its proxy commands as trusted. Bastion routes need their own explicit OpenSSH
-host-key and authentication settings and await fixture coverage.
+forwarding and connection multiplexing disabled. Treat SSH configuration as trusted. A route
+can name one bastion explicitly. ServerUpdateOps uses OpenSSH stdio forwarding
+for that hop and applies strict verification and batch authentication to both
+connections. The bastion must allow forwarding to the intended target and port.
+Each host can select its own port, user, known_hosts and identity in OpenSSH
+configuration. Implicit ProxyJump and ProxyCommand settings are disabled for
+managed routes. Multi-hop chains are outside the current route format.
 
 The probe uses one fixed shell command, checks that the login identity is
 unprivileged, and reads OS release, architecture, kernel and uptime. It checks
@@ -52,7 +72,23 @@ go test ./internal/discovery -run '^$' -fuzz '^FuzzFacts$' -fuzztime 10s -parall
 
 The loopback test needs `ssh`, `sshd`, `ssh-keygen` and both loopback address
 families. It covers known, unknown and changed host keys, failed key
-authentication and connection refusal. The forced responses represent Debian
-and Ubuntu. Qualification of the remote probe on both operating systems,
-bastion coverage, inventory import and backup, and discovery in the TUI remain
-open in Phase 2.
+authentication, connection refusal, explicit bastion forwarding and refusal
+when either hop lacks a trusted key. It also exercises discovery from the
+TUI. The forced responses represent Debian and Ubuntu.
+
+The CI VM matrix uses QEMU and official Debian 12 and Ubuntu 24.04 amd64
+cloud images. The harness checks each download against its published
+checksum over HTTPS, injects temporary SSH keys using cloud-init, and launches
+the guest with restricted networking and a loopback-only forwarded SSH port.
+The guest uses an unprivileged probe account and the actual fixed discovery
+command. QEMU uses KVM when available and software emulation otherwise.
+
+```sh
+tests/probe-vm.sh debian
+tests/probe-vm.sh ubuntu
+```
+
+Run each fixture with QEMU, OVMF, cloud-image-utils, curl, OpenSSH and Go on the
+host. Set `SERVERUPDATEOPS_VM_PORT` to use a different loopback port. The VM
+checks qualify discovery on the two amd64 images. Broader architecture and
+release qualification remains on the roadmap.

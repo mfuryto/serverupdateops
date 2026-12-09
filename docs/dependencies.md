@@ -24,3 +24,8 @@ Record resolved versions, origin, license, distribution model, reason,
 transitive notices and data terms whenever a dependency is adopted. Generate
 and review an SBOM before distributing any package. Project licensing remains
 an owner decision.
+
+Phase 2 VM validation uses the Ubuntu runner's QEMU, OVMF and cloud-image-utils
+packages and downloads upstream Debian and Ubuntu cloud images for disposable
+testing. These dependencies are confined to test environments. The workflow
+does not redistribute images or tools. See [inventory and SSH discovery](inventory-and-ssh.md).

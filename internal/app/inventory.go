@@ -20,6 +20,7 @@ var (
 
 type Host struct {
 	ID          string   `json:"id"`
+	Bastion     string   `json:"bastion,omitempty"`
 	Destination string   `json:"destination"`
 	Environment string   `json:"environment,omitempty"`
 	Groups      []string `json:"groups,omitempty"`
@@ -37,6 +38,11 @@ func (h Host) validate() error {
 	}
 	if err := target.ValidateDestination(h.Destination); err != nil {
 		return err
+	}
+	if h.Bastion != "" {
+		if target.ValidateDestination(h.Bastion) != nil || strings.EqualFold(h.Destination, h.Bastion) {
+			return errors.New("invalid bastion destination")
+		}
 	}
 	if h.Environment != "" && !target.ValidLabel(h.Environment) {
 		return errors.New("invalid environment")
@@ -115,6 +121,10 @@ func readInventory(tx local.Tx) (Inventory, error) {
 	if err != nil {
 		return Inventory{}, err
 	}
+	return decodeInventory(data, true)
+}
+
+func decodeInventory(data []byte, stored bool) (Inventory, error) {
 	fields, version, err := decodeObject(data)
 	if err != nil {
 		return Inventory{}, err
@@ -132,10 +142,18 @@ func readInventory(tx local.Tx) (Inventory, error) {
 		if err != nil {
 			return Inventory{}, err
 		}
-		if len(inventory.Hosts) != 0 && inventory.Hosts[len(inventory.Hosts)-1].ID >= host.ID {
+		if stored && len(inventory.Hosts) != 0 && inventory.Hosts[len(inventory.Hosts)-1].ID >= host.ID {
 			return Inventory{}, ErrCorrupt
 		}
 		inventory.Hosts = append(inventory.Hosts, host)
+	}
+	if !stored {
+		slices.SortFunc(inventory.Hosts, func(a, b Host) int { return compareHostID(a, b.ID) })
+		for i := 1; i < len(inventory.Hosts); i++ {
+			if inventory.Hosts[i-1].ID == inventory.Hosts[i].ID {
+				return Inventory{}, ErrHostExists
+			}
+		}
 	}
 	return inventory, nil
 }
@@ -153,6 +171,8 @@ func decodeHost(data []byte) (Host, error) {
 			dst = &host.ID
 		case "destination":
 			dst = &host.Destination
+		case "bastion":
+			dst = &host.Bastion
 		case "environment":
 			dst = &host.Environment
 		case "groups":

@@ -65,6 +65,10 @@ const help = `Usage: serverupdateops <command>
                     Show the active vendor snapshot and freshness
   intelligence assess [--feed FEED] ID
                     Match installed packages locally against active intelligence
+  image assess SHA256_DIGEST FILE|-
+                    Read local CycloneDX image and vulnerability evidence
+  sbom inspect FILE|-
+                    Read local CycloneDX inventory and reported findings
   tui               Open the interactive local status view
   help              Show this help
 `
@@ -104,6 +108,9 @@ func run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 	}
 	if len(args) != 0 && args[0] == "intelligence" {
 		return runIntelligence(ctx, args[1:], input, output, diagnostics)
+	}
+	if len(args) != 0 && (args[0] == "image" || args[0] == "sbom") {
+		return runImageAssessment(args, input, output, diagnostics)
 	}
 	command := strings.Join(args, " ")
 	switch command {

@@ -11,7 +11,7 @@ registration and read-only SSH discovery. The first Phase 3 slice adds
 [read-only APT assessment](docs/apt-assessment.md) for explicitly selected
 packages. Phase 4 adds [approved APT rollouts](docs/update-plans.md), with canary
 verification and interruption reconciliation.
-Phase 5 starts with [read-only Docker and Compose inventory](docs/docker-inventory.md).
+Phase 5 adds [Docker inventory, Compose registration and registry comparison](docs/docker-inventory.md).
 
 ## Run locally
 

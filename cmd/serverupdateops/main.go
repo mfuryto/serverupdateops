@@ -46,6 +46,13 @@ const help = `Usage: serverupdateops <command>
   rollout continue ID   Continue with pending hosts after verification
   docker inventory ID
                     Read Docker containers, images and Compose membership
+  docker compare [--token-origin HTTPS_ORIGIN] ID CONTAINER IMAGE
+                    Compare a local container image to a registry platform digest
+  compose register [--replace] ID PROJECT DIRECTORY FILE [FILE ...]
+                    Register canonical Compose files and their SHA-256 hashes
+  compose list      Print registered Compose projects
+  compose compare [--token-origin HTTPS_ORIGIN] ID PROJECT CONTAINER IMAGE
+                    Verify Compose membership and compare a registry digest
   tui               Open the interactive local status view
   help              Show this help
 `
@@ -56,7 +63,7 @@ func main() {
 	stop := func() {}
 	if len(args) >= 2 && ((args[0] == "inventory" && args[1] == "discover") ||
 		(args[0] == "apt" && args[1] == "assess") ||
-		(args[0] == "plan" && (args[1] == "create" || args[1] == "approve")) || args[0] == "rollout" || args[0] == "docker") {
+		(args[0] == "plan" && (args[1] == "create" || args[1] == "approve")) || args[0] == "rollout" || args[0] == "docker" || args[0] == "compose") {
 		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	}
 	status := run(ctx, args, os.Stdin, os.Stdout, os.Stderr)
@@ -79,6 +86,9 @@ func run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 	}
 	if len(args) != 0 && args[0] == "docker" {
 		return runDocker(ctx, args[1:], output, diagnostics, discovery.SSH{})
+	}
+	if len(args) != 0 && args[0] == "compose" {
+		return runCompose(ctx, args[1:], output, diagnostics, discovery.SSH{})
 	}
 	command := strings.Join(args, " ")
 	switch command {

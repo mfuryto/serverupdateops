@@ -1,0 +1,188 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/mfuryto/serverupdateops/internal/discovery"
+	"github.com/mfuryto/serverupdateops/internal/registry"
+	"github.com/mfuryto/serverupdateops/internal/target"
+)
+
+var (
+	ErrDockerContainer = errors.New("Docker container was not found or did not uniquely match")
+	ErrDockerPlatform  = errors.New("platform of the observed local image is unavailable")
+)
+
+type ImageComparison struct {
+	SchemaVersion        int               `json:"schema_version"`
+	HostID               string            `json:"host_id"`
+	ObservedAt           time.Time         `json:"observed_at"`
+	ComparedAt           time.Time         `json:"compared_at"`
+	ContainerID          string            `json:"container_id"`
+	ContainerState       string            `json:"container_state"`
+	ComposeProject       string            `json:"compose_project,omitempty"`
+	ComposeService       string            `json:"compose_service,omitempty"`
+	RegistryReference    string            `json:"registry_reference"`
+	ConfiguredImage      string            `json:"configured_image"`
+	ObservedConfigDigest string            `json:"observed_config_digest"`
+	ObservedManifest     string            `json:"observed_manifest_digest,omitempty"`
+	Registry             registry.Resolved `json:"registry"`
+	ManifestComparison   string            `json:"manifest_comparison"`
+	ConfigComparison     string            `json:"config_comparison"`
+}
+
+type ComposeDockerInspector interface {
+	ComposeInspector
+	DockerInspector
+}
+
+func (a App) CompareComposeImage(ctx context.Context, id, project, container, image string, transport ComposeDockerInspector, resolver registry.Resolver) (ImageComparison, error) {
+	ref, err := registry.ParseReference(image)
+	if err != nil {
+		return ImageComparison{}, err
+	}
+	if !target.ValidLabel(id) || !projectName.MatchString(project) {
+		return ImageComparison{}, ErrComposeMissing
+	}
+	registered, err := a.ComposeProjects()
+	if err != nil {
+		return ImageComparison{}, err
+	}
+	index, found := slices.BinarySearchFunc(registered.Projects, ComposeProject{HostID: id, Name: project}, compareProjects)
+	if !found {
+		return ImageComparison{}, ErrComposeMissing
+	}
+	entry := registered.Projects[index]
+	host, err := a.Host(id)
+	if err != nil {
+		return ImageComparison{}, err
+	}
+	snapshot, err := transport.InspectDocker(ctx, host.Destination, host.Bastion)
+	if err != nil {
+		return ImageComparison{}, err
+	}
+	observedAt := time.Now().UTC()
+	observed, err := findContainer(snapshot, container)
+	if err != nil {
+		return ImageComparison{}, err
+	}
+	if observed.ComposeProject != project || observed.ComposeService == "" ||
+		observed.ComposeDirectory != entry.Directory || observed.ComposeFiles != strings.Join(entry.fileNames(), ",") {
+		return ImageComparison{}, ErrComposeMember
+	}
+	current, err := transport.InspectComposeFiles(ctx, host.Destination, host.Bastion, entry.Directory, entry.fileNames())
+	if err != nil {
+		return ImageComparison{}, err
+	}
+	if !reflect.DeepEqual(current, entry.ComposeFiles) {
+		return ImageComparison{}, ErrComposeDrift
+	}
+	return compareContainer(ctx, id, image, ref, snapshot, observed, observedAt, resolver)
+}
+
+func (a App) CompareDockerImage(ctx context.Context, id, container, image string, transport DockerInspector, resolver registry.Resolver) (ImageComparison, error) {
+	ref, err := registry.ParseReference(image)
+	if err != nil {
+		return ImageComparison{}, err
+	}
+	result, err := a.DockerInventory(ctx, id, transport)
+	if err != nil {
+		return ImageComparison{}, err
+	}
+	observed, err := findContainer(result.Inventory, container)
+	if err != nil {
+		return ImageComparison{}, err
+	}
+	return compareContainer(ctx, id, image, ref, result.Inventory, observed, result.ObservedAt, resolver)
+}
+
+func findContainer(snapshot discovery.DockerSnapshot, selector string) (discovery.DockerContainer, error) {
+	var result discovery.DockerContainer
+	for _, container := range snapshot.Containers {
+		if selector == container.ID || selector == container.Name {
+			if result.ID != "" {
+				return discovery.DockerContainer{}, ErrDockerContainer
+			}
+			result = container
+		}
+	}
+	if result.ID == "" {
+		return discovery.DockerContainer{}, ErrDockerContainer
+	}
+	return result, nil
+}
+
+func compareContainer(ctx context.Context, host, image string, ref registry.Reference, snapshot discovery.DockerSnapshot, container discovery.DockerContainer, observedAt time.Time, resolver registry.Resolver) (ImageComparison, error) {
+	var observed discovery.DockerImage
+	for _, image := range snapshot.Images {
+		if image.ID == container.ImageID {
+			observed = image
+			break
+		}
+	}
+	if observed.MetadataStatus != "observed" || observed.OS == "" || observed.Architecture == "" {
+		return ImageComparison{}, ErrDockerPlatform
+	}
+	platform := registry.Platform{OS: observed.OS, Architecture: observed.Architecture, Variant: observed.Variant}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	resolved, err := resolver.Resolve(ctx, ref, platform)
+	if err != nil {
+		return ImageComparison{}, err
+	}
+	result := ImageComparison{
+		SchemaVersion: SchemaVersion, HostID: host, ObservedAt: observedAt, ContainerID: container.ID,
+		ContainerState: container.State, ComposeProject: container.ComposeProject, ComposeService: container.ComposeService,
+		RegistryReference: image, ConfiguredImage: container.ImageReference, ObservedConfigDigest: container.ImageID,
+		Registry: resolved, ManifestComparison: "unknown", ConfigComparison: "different",
+	}
+	if resolved.ConfigDigest == container.ImageID {
+		result.ConfigComparison = "match"
+	}
+	cached := observedManifest(ctx, ref, platform, container, observed, resolved, resolver)
+	if cached != "" {
+		result.ObservedManifest = cached
+		result.ManifestComparison = "different"
+		if cached == resolved.ManifestDigest {
+			result.ManifestComparison = "match"
+		}
+	}
+	result.ComparedAt = time.Now().UTC()
+	return result, nil
+}
+
+func observedManifest(ctx context.Context, ref registry.Reference, platform registry.Platform, container discovery.DockerContainer, image discovery.DockerImage, candidate registry.Resolved, resolver registry.Resolver) string {
+	seen := map[string]bool{}
+	var observed string
+	for _, value := range append(append([]string{}, image.RepoDigests...), container.ImageReference) {
+		pinned, err := registry.ParseReference(value)
+		if err != nil || !registry.ValidDigest(pinned.Selector) || pinned.Registry != ref.Registry ||
+			pinned.Repository != ref.Repository || seen[pinned.Selector] {
+			continue
+		}
+		seen[pinned.Selector] = true
+		if len(seen) > 4 {
+			return ""
+		}
+		match := candidate
+		if pinned.Selector != candidate.ReferenceDigest && pinned.Selector != candidate.ManifestDigest {
+			match, err = resolver.Resolve(ctx, pinned, platform)
+		}
+		if err != nil {
+			return ""
+		}
+		if match.ConfigDigest != container.ImageID {
+			continue
+		}
+		if observed != "" && observed != match.ManifestDigest {
+			return ""
+		}
+		observed = match.ManifestDigest
+	}
+	return observed
+}

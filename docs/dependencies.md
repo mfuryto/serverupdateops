@@ -29,3 +29,10 @@ Phase 2 VM validation uses the Ubuntu runner's QEMU, OVMF and cloud-image-utils
 packages and downloads upstream Debian and Ubuntu cloud images for disposable
 testing. These dependencies are confined to test environments. The workflow
 does not redistribute images or tools. See [inventory and SSH discovery](inventory-and-ssh.md).
+
+Phase 5 implements registry metadata reads in Go with the standard library.
+The supported wire formats follow the [OCI Distribution Specification](https://github.com/opencontainers/distribution-spec/blob/main/spec.md),
+[OCI image index](https://github.com/opencontainers/image-spec/blob/main/image-index.md),
+[Distribution token authentication](https://distribution.github.io/distribution/spec/auth/token/),
+and the [Docker credential helper protocol](https://docs.docker.com/reference/cli/docker/login/).
+Credential helpers are supplied by the operator and are never bundled.

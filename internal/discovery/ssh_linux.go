@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -51,6 +52,10 @@ func (s SSH) run(ctx context.Context, destination, bastion, command, input strin
 }
 
 func (s SSH) runBounded(ctx context.Context, destination, bastion, command, input string, limit int) (string, error) {
+	return s.runSSH(ctx, destination, bastion, command, input, limit, nil)
+}
+
+func (s SSH) runSSH(ctx context.Context, destination, bastion, command, input string, limit int, elevation *sudoExchange) (string, error) {
 	if err := target.ValidateDestination(destination); err != nil {
 		return "", err
 	}
@@ -77,6 +82,22 @@ func (s SSH) runBounded(ctx context.Context, destination, bastion, command, inpu
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	args := s.arguments(binary, destination, bastion, command, input != "")
+	password := routePassword(ctx, destination, bastion)
+	env := append(os.Environ(), "LC_ALL=C")
+	if len(password.SSH) != 0 {
+		askpass, stop, err := serveSSHPassword(password.SSH)
+		if err != nil {
+			return "", err
+		}
+		defer stop()
+		env = append(env, askpass...)
+		args = append([]string{
+			"-o", "BatchMode=no", "-o", "PreferredAuthentications=password",
+			"-o", "PasswordAuthentication=yes", "-o", "NumberOfPasswordPrompts=1",
+			"-o", "KbdInteractiveAuthentication=no", "-o", "PubkeyAuthentication=no",
+			"-o", "NoHostAuthenticationForLocalhost=no", "-o", "VerifyHostKeyDNS=no",
+		}, args...)
+	}
 	if s.hostKey != "" {
 		file, err := os.CreateTemp("/tmp", "serverupdateops-known-hosts-*")
 		if err != nil {
@@ -94,10 +115,17 @@ func (s SSH) runBounded(ctx context.Context, destination, bastion, command, inpu
 		}, args...)
 	}
 	cmd := exec.CommandContext(ctx, binary, args...)
-	if input != "" {
+	var stdin io.WriteCloser
+	if elevation != nil {
+		stdin, err = cmd.StdinPipe()
+		if err != nil {
+			return "", ErrTransport
+		}
+		defer stdin.Close()
+	} else if input != "" {
 		cmd.Stdin = strings.NewReader(input)
 	}
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	cmd.Env = env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	cmd.Cancel = func() error {
 		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
@@ -110,8 +138,30 @@ func (s SSH) runBounded(ctx context.Context, destination, bastion, command, inpu
 	stdout := limitedBuffer{overflow: cancel, limit: limit}
 	stderr := limitedBuffer{overflow: cancel, limit: outputLimit}
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if elevation != nil {
+		cmd.Stderr = io.MultiWriter(&stderr, elevation)
+	}
 
-	err = cmd.Run()
+	var elevationErr error
+	if elevation == nil {
+		err = cmd.Run()
+	} else if err = cmd.Start(); err == nil {
+		exchangeCtx, stop := context.WithCancel(ctx)
+		authenticated := make(chan error, 1)
+		go func() {
+			authErr := elevation.authenticate(exchangeCtx, stdin, password.Sudo, input)
+			if errors.Is(authErr, ErrSudoAuth) {
+				_ = cmd.Cancel()
+			}
+			authenticated <- authErr
+		}()
+		err = cmd.Wait()
+		stop()
+		elevationErr = <-authenticated
+		if errors.Is(elevationErr, ErrSudoAuth) {
+			return "", ErrSudoAuth
+		}
+	}
 	switch {
 	case stdout.exceeded || stderr.exceeded:
 		return "", ErrOutput
@@ -122,7 +172,11 @@ func (s SSH) runBounded(ctx context.Context, destination, bastion, command, inpu
 	case errors.Is(err, exec.ErrNotFound):
 		return "", ErrUnavailable
 	case err != nil:
-		return "", classify(stderr.buffer.String(), err)
+		result := classify(stderr.buffer.String(), err)
+		if elevationErr != nil && errors.Is(result, ErrTransport) {
+			return "", ErrSudoAuth
+		}
+		return "", result
 	}
 	return stdout.buffer.String(), nil
 }

@@ -59,7 +59,13 @@ func (o *operations) wait() {
 
 type updateAction func(context.Context) (any, error)
 
-func (d *dashboard) submit(w http.ResponseWriter, action string, run updateAction) {
+func (d *dashboard) submit(w http.ResponseWriter, action string, run updateAction, passwords []discovery.Password) {
+	submitted := false
+	defer func() {
+		if !submitted {
+			clearPasswords(passwords)
+		}
+	}()
 	if d.ctx.Err() != nil {
 		http.Error(w, "The dashboard is shutting down.", http.StatusServiceUnavailable)
 		return
@@ -75,8 +81,10 @@ func (d *dashboard) submit(w http.ResponseWriter, action string, run updateActio
 	done := make(chan struct{})
 	d.operations.last, d.operations.done = job, done
 	d.operations.mu.Unlock()
+	submitted = true
 	go func(job operation) {
 		defer close(done)
+		defer clearPasswords(passwords)
 		defer func() { <-d.running }()
 		// The explicit dispatch survives browser reloads. Shutdown cancels
 		// the transport; the application owns durable reconciliation.
@@ -85,7 +93,7 @@ func (d *dashboard) submit(w http.ResponseWriter, action string, run updateActio
 		var result any
 		err := ctx.Err()
 		if err == nil {
-			result, err = run(ctx)
+			result, err = run(discovery.WithPasswords(ctx, passwords))
 		}
 		job.Running, job.Result = false, result
 		if err != nil {
@@ -136,9 +144,16 @@ func (d *dashboard) maintenance(w http.ResponseWriter, r *http.Request, action s
 			return
 		}
 	}
-	run, ok := d.prepareAction(w, r, action)
+	var input operationPasswords
+	defer func() { clear(input.Credentials) }()
+	run, ok := d.prepareAction(w, r, action, &input)
+	if !ok {
+		return
+	}
+	ssh, sudo := passwordAction(action)
+	passwords, ok := d.bindPasswords(w, &input, ssh, sudo)
 	if ok {
-		d.submit(w, action, run)
+		d.submit(w, action, run, passwords)
 	}
 }
 
@@ -173,12 +188,13 @@ func (d *dashboard) maintenanceStatus(w http.ResponseWriter, action string) {
 	}
 }
 
-func (d *dashboard) prepareAction(w http.ResponseWriter, r *http.Request, action string) (updateAction, bool) {
+func (d *dashboard) prepareAction(w http.ResponseWriter, r *http.Request, action string, passwords *operationPasswords) (updateAction, bool) {
 	if action == "vendor-refresh" {
-		var input struct {
+		input := struct {
+			*operationPasswords
 			HostID string `json:"host_id"`
-		}
-		if !readJSON(w, r, 1024, &input) {
+		}{operationPasswords: passwords}
+		if !readOperationJSON(w, r, 1024, &input) {
 			return nil, false
 		}
 		if input.HostID == "" {
@@ -197,24 +213,26 @@ func (d *dashboard) prepareAction(w http.ResponseWriter, r *http.Request, action
 
 	switch action {
 	case "apt-plan":
-		var input struct {
+		input := struct {
+			*operationPasswords
 			HostID       string             `json:"host_id"`
 			Package      string             `json:"package"`
 			SecurityOnly bool               `json:"security_only"`
 			Execution    *app.ExecutionSpec `json:"execution,omitempty"`
-		}
-		if !readJSON(w, r, 4096, &input) {
+		}{operationPasswords: passwords}
+		if !readOperationJSON(w, r, 4096, &input) {
 			return nil, false
 		}
 		return func(ctx context.Context) (any, error) {
 			return d.app.CreatePlanWithExecution(ctx, input.HostID, input.Package, input.SecurityOnly, input.Execution, transport)
 		}, true
 	case "apt-preview", "apt-start":
-		var input struct {
+		input := struct {
+			*operationPasswords
 			Digests []string `json:"digests"`
 			Confirm string   `json:"confirm,omitempty"`
-		}
-		if !readJSON(w, r, 4096, &input) {
+		}{operationPasswords: passwords}
+		if !readOperationJSON(w, r, 4096, &input) {
 			return nil, false
 		}
 		if len(input.Digests) < 1 || len(input.Digests) > 32 || slices.ContainsFunc(input.Digests, func(id string) bool {
@@ -235,28 +253,30 @@ func (d *dashboard) prepareAction(w http.ResponseWriter, r *http.Request, action
 			return d.aptOutcome(job, err)
 		}, true
 	case "compose-register":
-		var input struct {
+		input := struct {
+			*operationPasswords
 			HostID    string   `json:"host_id"`
 			Project   string   `json:"project"`
 			Directory string   `json:"directory"`
 			Files     []string `json:"files"`
 			Replace   bool     `json:"replace"`
-		}
-		if !readJSON(w, r, 8192, &input) {
+		}{operationPasswords: passwords}
+		if !readOperationJSON(w, r, 8192, &input) {
 			return nil, false
 		}
 		return func(ctx context.Context) (any, error) {
 			return d.app.RegisterCompose(ctx, input.HostID, input.Project, input.Directory, input.Files, input.Replace, transport)
 		}, true
 	case "compose-plan":
-		var input struct {
+		input := struct {
+			*operationPasswords
 			HostID      string `json:"host_id"`
 			Project     string `json:"project"`
 			Container   string `json:"container"`
 			Image       string `json:"image"`
 			TokenOrigin string `json:"token_origin,omitempty"`
-		}
-		if !readJSON(w, r, 4096, &input) {
+		}{operationPasswords: passwords}
+		if !readOperationJSON(w, r, 4096, &input) {
 			return nil, false
 		}
 		client, ok := d.registryClient(w, input.TokenOrigin)
@@ -267,7 +287,7 @@ func (d *dashboard) prepareAction(w http.ResponseWriter, r *http.Request, action
 			return d.app.CreateComposePlan(ctx, input.HostID, input.Project, input.Container, input.Image, transport, client)
 		}, true
 	default:
-		return d.referenceAction(w, r, action, transport)
+		return d.referenceAction(w, r, action, transport, passwords)
 	}
 }
 
@@ -280,13 +300,14 @@ func (d *dashboard) registryClient(w http.ResponseWriter, value string) (registr
 	return d.registryFor(origin), true
 }
 
-func (d *dashboard) referenceAction(w http.ResponseWriter, r *http.Request, action string, transport updateTransport) (updateAction, bool) {
-	var input struct {
+func (d *dashboard) referenceAction(w http.ResponseWriter, r *http.Request, action string, transport updateTransport, passwords *operationPasswords) (updateAction, bool) {
+	input := struct {
+		*operationPasswords
 		ID          string `json:"id"`
 		Confirm     string `json:"confirm,omitempty"`
 		TokenOrigin string `json:"token_origin,omitempty"`
-	}
-	if !readJSON(w, r, 1024, &input) {
+	}{operationPasswords: passwords}
+	if !readOperationJSON(w, r, 1024, &input) {
 		return nil, false
 	}
 	if !rolloutwire.ValidDigest(input.ID) {
@@ -373,6 +394,10 @@ func updateError(err error) string {
 		return "The vendor data is stale or older than the active snapshot. Existing data was preserved."
 	case errors.Is(err, intelligence.ErrVendor), errors.Is(err, intelligence.ErrScope):
 		return "The official vendor data could not be fetched or validated. Existing data was preserved."
+	case errors.Is(err, discovery.ErrSudoAuth):
+		return "Sudo authentication or the APT helper handshake failed. Check the password and helper setup. Reconcile a paused rollout before continuing."
+	case errors.Is(err, app.ErrRolloutPaused):
+		return app.ErrRolloutPaused.Error()
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return "The operation was interrupted. If a rollout was dispatched, check and reconcile it before making further changes."
 	}
@@ -397,7 +422,6 @@ var updateErrors = []error{
 	app.ErrPlanSource,
 	app.ErrPlanNotReady,
 	app.ErrRolloutApproval,
-	app.ErrRolloutPaused,
 	app.ErrRolloutFailed,
 	app.ErrRolloutExists,
 	app.ErrRolloutMissing,

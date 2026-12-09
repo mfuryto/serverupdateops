@@ -91,6 +91,22 @@ For example, a sudoers rule for a dedicated user named `maintenance` is:
 maintenance ALL=(root) NOPASSWD: /usr/libexec/serverupdateops-apt-helper ""
 ```
 
+To require interactive sudo authentication in the local browser, use the same
+command-specific rule with `PASSWD`:
+
+```sudoers
+maintenance ALL=(root) PASSWD: /usr/libexec/serverupdateops-apt-helper ""
+```
+
+Install the current helper on the target before using this mode. The browser
+still requires the maintenance code and exact rollout confirmation. Sudo
+authenticates the invoking account for the helper without using or updating a
+cached sudo timestamp. The controller waits for the helper to signal
+readiness before it writes the transaction. The default sudo prompt must be
+overridable with `sudo -p`. Multi-factor or custom challenge-response sudo
+policies are outside this flow. A failed or interrupted dispatch is still
+subject to the normal reconciliation rules.
+
 The helper serializes transactions on the target and persists its own receipt
 before invoking APT. It checks the exact staged artifact, healthy installed
 baseline, native version ordering, and policy. A version 3 APT hook checks the

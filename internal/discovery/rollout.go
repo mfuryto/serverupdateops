@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"time"
@@ -34,7 +35,14 @@ func (s SSH) RunAPTTransaction(ctx context.Context, destination, bastion string,
 	if request.Operation == "apply" {
 		s.timeout = 8 * time.Minute
 	}
-	output, err := s.run(ctx, destination, bastion, "exec /usr/bin/sudo -n -- "+rolloutwire.HelperPath, string(data)+"\n")
+	command := "exec /usr/bin/sudo -n -- " + rolloutwire.HelperPath
+	var exchange *sudoExchange
+	if len(routePassword(ctx, destination, bastion).Sudo) != 0 {
+		prompt := "serverupdateops-sudo-" + hex.EncodeToString(randomChallenge()) + ":"
+		command = "exec /usr/bin/sudo -S -k -p " + prompt + " -- " + rolloutwire.HelperPath
+		exchange = &sudoExchange{prompt: []byte(prompt), events: make(chan bool, 4)}
+	}
+	output, err := s.runSSH(ctx, destination, bastion, command, string(data)+"\n", outputLimit, exchange)
 	if err != nil {
 		return rolloutwire.Result{}, err
 	}

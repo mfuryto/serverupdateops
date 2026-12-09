@@ -57,8 +57,9 @@ API and invoke a closed set of reviewed remote commands. User-controlled data
 must never be executable shell source. Reject option-like aliases, bound output
 and duration, classify failures, and strip terminal controls from output.
 Treat the local SSH configuration and referenced proxy commands as operator
-trusted. Enforce strict host-key checking and noninteractive authentication for
-managed jobs. Require out-of-band fingerprint confirmation before the operator
+trusted. Enforce strict host-key checking. Managed jobs use noninteractive
+authentication by default. The local browser can supply an explicit
+per-operation password for the verified target route. Require out-of-band fingerprint confirmation before the operator
 enrolls keys. Changed keys block jobs until explicitly reconciled. Revalidate
 destination and host identity when executing a previously approved plan.
 

@@ -127,6 +127,12 @@ const help = `Usage: serverupdateops <command>
 
 func main() {
 	args := os.Args[1:]
+	if handled, success := discovery.SSHAskpass(args, os.Stdout); handled {
+		if success {
+			return
+		}
+		os.Exit(1)
+	}
 	ctx := context.Background()
 	stop := func() {}
 	if (len(args) != 0 && args[0] == "web") || (len(args) >= 2 && ((args[0] == "inventory" && args[1] == "discover") ||

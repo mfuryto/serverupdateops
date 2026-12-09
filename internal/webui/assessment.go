@@ -67,7 +67,7 @@ func assessmentError(err error) string {
 	case errors.Is(err, discovery.ErrKeyUnverified):
 		return "The SSH host key is unverified. Confirm it through a trusted channel and enroll it in OpenSSH known_hosts."
 	case errors.Is(err, discovery.ErrAuth):
-		return "SSH authentication failed. Check the SSH username and use a key or certificate available to the ServerUpdateOps process."
+		return "SSH authentication failed. Check the SSH username and authentication method. For password login, enable Use passwords and retry."
 	case errors.Is(err, discovery.ErrUnreachable):
 		return "SSH could not reach the destination. Check the address, SSH port and bastion route."
 	case errors.Is(err, discovery.ErrTimeout), errors.Is(err, context.DeadlineExceeded):

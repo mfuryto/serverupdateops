@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/mfuryto/serverupdateops/internal/app"
+	"github.com/mfuryto/serverupdateops/internal/discovery"
 	"github.com/mfuryto/serverupdateops/internal/intelligence"
 )
 
@@ -53,9 +54,11 @@ func (d *dashboard) observeRelease(ctx context.Context, id string) (detectedRele
 
 func (d *dashboard) detectVendor(w http.ResponseWriter, r *http.Request) {
 	var input struct {
+		operationPasswords
 		HostID string `json:"host_id"`
 	}
-	if !readJSON(w, r, 1024, &input) {
+	defer func() { clear(input.Credentials) }()
+	if !readOperationJSON(w, r, 1024, &input) {
 		return
 	}
 	select {
@@ -65,8 +68,14 @@ func (d *dashboard) detectVendor(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "An assessment or maintenance operation is active. Try detection again when it finishes.", http.StatusTooManyRequests)
 		return
 	}
+	passwords, ok := d.bindPasswords(w, &input.operationPasswords, true, false)
+	if !ok {
+		return
+	}
+	defer clearPasswords(passwords)
 	ctx, cancel := context.WithTimeout(r.Context(), assessmentTimeout)
 	defer cancel()
+	ctx = discovery.WithPasswords(ctx, passwords)
 	result, _, err := d.observeRelease(ctx, input.HostID)
 	if err != nil {
 		http.Error(w, updateError(err), http.StatusBadGateway)

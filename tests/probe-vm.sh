@@ -129,7 +129,9 @@ artifact=$(sha256sum "$fixture/rollout-2.0.deb" | cut -d' ' -f1)
 cat > "$fixture/rollout-policy.json" <<DATA
 {"schema_version":1,"allowed":[{"package":"$rollout_package","architecture":"amd64","installed":"1.0","candidate":"2.0","artifact_sha256":"$artifact","service":"$rollout_service"}]}
 DATA
-printf 'probe ALL=(root) NOPASSWD: /usr/libexec/serverupdateops-apt-helper ""\n' > "$fixture/sudoers"
+fixture_password=$(openssl rand -hex 24)
+fixture_password_hash=$(printf '%s\n' "$fixture_password" | openssl passwd -6 -stdin)
+printf 'probe ALL=(root) PASSWD: /usr/libexec/serverupdateops-apt-helper ""\n' > "$fixture/sudoers"
 
 for repo in fresh stale; do
   published=$(date -uR)
@@ -188,10 +190,11 @@ cat > "$fixture/user-data" <<DATA
 users:
   - name: probe
     shell: /bin/sh
-    lock_passwd: true
+    lock_passwd: false
+    passwd: $fixture_password_hash
     ssh_authorized_keys:
       - $client_public
-ssh_pwauth: false
+ssh_pwauth: true
 disable_root: true
 ssh_keys:
   ed25519_private: |
@@ -265,7 +268,7 @@ qemu_pid=$!
 if ! SERVERUPDATEOPS_VM_CONFIG="$fixture/ssh_config" SERVERUPDATEOPS_VM_OS="$1" \
   SERVERUPDATEOPS_VM_VERSION="$version" SERVERUPDATEOPS_VM_HOST_KEY="$host_public" \
   SERVERUPDATEOPS_VM_QUALIFICATION="$fixture/qualification.tar.gz" \
-  SERVERUPDATEOPS_VM_ARTIFACT="$artifact" go test -timeout 20m ./cmd/serverupdateops -run '^TestCloudVMProbe$' -v -count=1; then
+  SERVERUPDATEOPS_VM_ARTIFACT="$artifact" SERVERUPDATEOPS_VM_PASSWORD="$fixture_password" go test -timeout 20m ./cmd/serverupdateops -run '^TestCloudVMProbe$' -v -count=1; then
   cat "$fixture/qemu.log" >&2
   if [[ -f "$fixture/serial.log" ]]; then tail -80 "$fixture/serial.log" >&2; fi
   exit 1

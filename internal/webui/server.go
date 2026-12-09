@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/mfuryto/serverupdateops/internal/app"
+	"github.com/mfuryto/serverupdateops/internal/discovery"
 	"github.com/mfuryto/serverupdateops/internal/local"
 	"github.com/mfuryto/serverupdateops/internal/registry"
 )
@@ -293,9 +294,11 @@ func (d *dashboard) changeInventory(w http.ResponseWriter, change func() error, 
 
 func (d *dashboard) assess(w http.ResponseWriter, r *http.Request, sshCheck bool) {
 	var request struct {
+		operationPasswords
 		HostID string `json:"host_id"`
 	}
-	if !readJSON(w, r, 1024, &request) {
+	defer func() { clear(request.Credentials) }()
+	if !readOperationJSON(w, r, 1024, &request) {
 		return
 	}
 	if request.HostID == "" {
@@ -315,8 +318,14 @@ func (d *dashboard) assess(w http.ResponseWriter, r *http.Request, sshCheck bool
 		return
 	}
 
+	passwords, ok := d.bindPasswords(w, &request.operationPasswords, true, false)
+	if !ok {
+		return
+	}
+	defer clearPasswords(passwords)
 	ctx, cancel := context.WithTimeout(r.Context(), assessmentTimeout)
 	defer cancel()
+	ctx = discovery.WithPasswords(ctx, passwords)
 	if sshCheck {
 		transport, ok := d.transport.(app.Discoverer)
 		if !ok {

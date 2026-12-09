@@ -55,5 +55,11 @@ updates to the same saved plans and closed operations as the CLI. Approval
 and execution require a separate maintenance code and the full reviewed
 reference. Test cross-origin requests, malformed input, absent authorization,
 stale or reordered plans, and interrupted rollouts. The user service stores
-codes in private runtime files. The OS account and configured SSH identities
-remain trusted.
+codes in private runtime files. Optional passwords are scoped to the reviewed
+SSH route and operation. OpenSSH obtains the login password through a
+one-use, same-user socket after verifying the host key. APT sudo uses the exact
+helper command with timestamp caching disabled. Wait for the sudo prompt
+before sending the password and for helper readiness before sending the
+transaction. Passwords remain in operation memory. The local OS account,
+browser environment, OpenSSH configuration and authenticated target remain
+trusted.

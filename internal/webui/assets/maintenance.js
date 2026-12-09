@@ -55,7 +55,9 @@ export function initializeMaintenance(request, showAssessment) {
   }
 
   function detectIfNeeded() {
-    if (!$("maintenance-page").hidden && kind() === "vendor" && !detectionAttempted) detectRelease();
+    if (!$("maintenance-page").hidden && kind() === "vendor" && !detectionAttempted && !$("use-passwords").checked) {
+      detectRelease();
+    }
   }
 
   async function detectRelease() {
@@ -269,12 +271,12 @@ export function initializeMaintenance(request, showAssessment) {
     await display(job);
   }
 
-  async function run(action, input, code) {
+  async function run(action, input, code, targets) {
     if (busy) return;
     setBusy(true);
     message("Operation in progress…");
     try {
-      const job = await request("/api/maintenance/" + action, input, code);
+      const job = await request("/api/maintenance/" + action, input, code, targets);
       await watch(job);
     } catch (error) {
       message(error.message);
@@ -312,9 +314,9 @@ export function initializeMaintenance(request, showAssessment) {
     });
   }
 
-  function ask(action, input, reference, title, effect, issuer = false) {
+  function ask(action, input, reference, title, effect, issuer = false, targets) {
     if (busy) return;
-    pending = {action, input, reference, issuer};
+    pending = {action, input, reference, issuer, targets};
     confirmation.reset();
     setText("confirmation-title", title);
     setText("confirmation-effect", effect);
@@ -334,7 +336,7 @@ export function initializeMaintenance(request, showAssessment) {
   });
   submit("maintenance-confirmation", (fields) => {
     if (!pending) return;
-    const {action, input, reference, issuer} = pending;
+    const {action, input, reference, issuer, targets} = pending;
     const confirm = value(fields, "confirm");
     if (reference && confirm !== reference) {
       const input = fields.namedItem("confirm");
@@ -349,7 +351,7 @@ export function initializeMaintenance(request, showAssessment) {
     dialog.close();
     // Keep the separate code only for this request.
     confirmation.reset();
-    run(action, input, code);
+    run(action, input, code, targets);
   });
 
   function selectedHost() {
@@ -371,7 +373,7 @@ export function initializeMaintenance(request, showAssessment) {
     }
   });
   $("reload-rollouts").addEventListener("click", () => loadHistory().catch((error) => message(error.message)));
-  $("detect-release").addEventListener("click", detectRelease);
+  $("detect-release").addEventListener("click", () => detectRelease());
   $("refresh-vendor").addEventListener("click", () => {
     if (sameRoute(detected, host) && detected.supported) {
       vendorAssessment = undefined;
@@ -403,10 +405,13 @@ export function initializeMaintenance(request, showAssessment) {
       image: value(fields, "image")}, null, "Create Compose plan", "Check the registered project and the exact image digest for " + id + ".", true);
   });
   submit("open-plan-form", (fields) => run(kind() + "-show", {id: value(fields, "id")}));
+  const planTarget = (record) => (record.plan.target || record.plan.evidence.target).host_id;
+  const rolloutTargets = (job) => job.hosts ? job.hosts.map((step) => step.host_id) : [job.target.host_id];
+
   $("approve-plan").addEventListener("click", () => {
     if (!reviewedPlan) return;
     ask(kind() + "-approve", {id: reviewedPlan.digest}, reviewedPlan.digest, "Approve plan",
-      "Record local approval for this exact plan after revalidating its evidence.", kind() === "compose");
+      "Record local approval for this exact plan after revalidating its evidence.", kind() === "compose", [planTarget(reviewedPlan)]);
   });
   $("use-apt-plan").addEventListener("click", () => {
     if (!reviewedPlan || !reviewedPlan.approval) return;
@@ -431,27 +436,29 @@ export function initializeMaintenance(request, showAssessment) {
   $("deploy-apt").addEventListener("click", () => {
     if (!aptPreview) return;
     ask("apt-start", {digests: aptPreview.plans.map((record) => record.digest)}, aptPreview.id, "Start APT rollout",
-      "Apply the canary first. Followers proceed only after verification of the preceding host.");
+      "Apply the canary first. Followers proceed only after verification of the preceding host.", false, aptPreview.plans.map(planTarget));
   });
   $("deploy-compose").addEventListener("click", () => {
     if (!reviewedPlan || !reviewedPlan.approval) return;
     ask("compose-start", {id: reviewedPlan.digest}, reviewedPlan.digest, "Deploy Compose image",
-      "Replace the reviewed service at the exact approved platform digest and verify its health.", true);
+      "Replace the reviewed service at the exact approved platform digest and verify its health.", true, [planTarget(reviewedPlan)]);
   });
   submit("open-rollout-form", (fields) => run(kind() + "-status", {id: value(fields, "id")}));
   $("reconcile-rollout").addEventListener("click", () => {
-    if (reviewedRollout) run(kind() + "-reconcile", {id: reviewedRollout.id || reviewedRollout.plan_digest});
+    if (reviewedRollout) {
+      run(kind() + "-reconcile", {id: reviewedRollout.id || reviewedRollout.plan_digest}, undefined, rolloutTargets(reviewedRollout));
+    }
   });
   $("continue-rollout").addEventListener("click", () => {
     if (!reviewedRollout?.id) return;
     const id = reviewedRollout.id;
-    ask("apt-continue", {id}, id, "Continue APT rollout", "Continue with the pending approved plans after verification.");
+    ask("apt-continue", {id}, id, "Continue APT rollout", "Continue with the pending approved plans after verification.", false, rolloutTargets(reviewedRollout));
   });
   $("rollback-compose").addEventListener("click", () => {
     if (!reviewedRollout?.plan_digest) return;
     const id = reviewedRollout.plan_digest;
     ask("compose-rollback", {id}, id, "Roll back Compose image",
-      "Restore the previous verified image and check the replacement. Data recovery is a separate operation.");
+      "Restore the previous verified image and check the replacement. Data recovery is a separate operation.", false, rolloutTargets(reviewedRollout));
   });
 
   return {

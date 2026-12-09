@@ -49,6 +49,11 @@ func TestCloudVMProbe(t *testing.T) {
 				t.Fatalf("incomplete native APT evidence: %+v", pkg)
 			}
 			t.Logf("verified native APT policy for dpkg:amd64, installed %s, candidate %s", pkg.Installed, pkg.Candidate)
+			all, err := a.AssessAPT(ctx, "vm", "ca-certificates", ssh)
+			if err != nil || all.Assessment.DPKG == nil || all.Assessment.DPKG.Architecture != "all" ||
+				all.Assessment.Installed == "" {
+				t.Fatalf("unexpected architecture-independent package evidence: %+v (%v)", all.Assessment, err)
+			}
 			missing, err := a.AssessAPT(ctx, "vm", "serverupdateops-nonexistent-fixture", ssh)
 			if err != nil || missing.Assessment.DPKG != nil || missing.Assessment.Candidate != "" {
 				t.Fatalf("unexpected missing package evidence: %+v (%v)", missing.Assessment, err)

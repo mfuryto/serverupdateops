@@ -17,6 +17,7 @@ type finding struct {
 	Package   string `json:"package"`
 	Installed string `json:"installed"`
 	Fixed     string `json:"fixed,omitempty"`
+	Basis     string `json:"version_basis"`
 	Priority  string `json:"priority"`
 	Result    string `json:"result"`
 }
@@ -108,13 +109,13 @@ func summarizePackages(report app.IntelligenceAssessment) *packageReport {
 		if len(buckets[index]) >= maxDisplayedFindings {
 			continue
 		}
-		installed := match.Package.SourceVersion
+		installed, basis := match.Package.SourceVersion, "source"
 		if match.Advisory.BinaryPackage != "" {
-			installed = match.Package.BinaryVersion
+			installed, basis = match.Package.BinaryVersion, "binary"
 		}
 		buckets[index] = append(buckets[index], finding{
 			Advisory: match.Advisory.ID, Package: match.Package.Binary + ":" + match.Package.Architecture,
-			Installed: installed, Fixed: match.Advisory.FixedVersion, Priority: priorityOrder[index], Result: match.Result,
+			Installed: installed, Basis: basis, Fixed: match.Advisory.FixedVersion, Priority: priorityOrder[index], Result: match.Result,
 		})
 	}
 	for _, bucket := range buckets {

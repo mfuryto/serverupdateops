@@ -21,6 +21,7 @@ import { initializeMaintenance } from "/maintenance.js";
   let hosts = [];
   let selected = null;
   let current = [];
+  let currentFreshness;
   let busy = false;
   const maintenance = initializeMaintenance(request, (report) => {
     if (report.host_id === selected?.id) {
@@ -30,7 +31,7 @@ import { initializeMaintenance } from "/maintenance.js";
   });
 
   const passwordActions = new Set([
-    "vendor-detect", "vendor-refresh", "apt-plan", "apt-approve", "apt-start", "apt-continue",
+    "vendor-detect", "vendor-refresh", "apt-list-updates", "apt-fix-check", "apt-fix-plan", "apt-plan", "apt-approve", "apt-start", "apt-continue",
     "apt-reconcile", "apt-helper-install", "compose-register", "compose-plan", "compose-approve", "compose-start",
     "compose-reconcile", "compose-rollback",
   ]);
@@ -288,6 +289,7 @@ import { initializeMaintenance } from "/maintenance.js";
     byID("edit-host").disabled = busy || !selected;
     byID("delete-host").disabled = busy || !selected;
     byID("test-ssh").disabled = busy || !selected;
+    for (const button of byID("findings").querySelectorAll("button")) button.disabled = busy;
     drawInventory();
   }
 
@@ -497,14 +499,15 @@ import { initializeMaintenance } from "/maintenance.js";
     }
   });
 
-  byID("show-maintenance").addEventListener("click", () => {
+  function openMaintenance(resume) {
     show("assessment-page", false);
     show("maintenance-page", true);
     byID("show-assessment").setAttribute("aria-pressed", "false");
     byID("show-maintenance").setAttribute("aria-pressed", "true");
     byID("maintenance-title").focus();
-    maintenance.resume();
-  });
+    if (resume) maintenance.resume();
+  }
+  byID("show-maintenance").addEventListener("click", () => openMaintenance(true));
 
   byID("show-assessment").addEventListener("click", () => {
     show("maintenance-page", false);
@@ -540,9 +543,24 @@ import { initializeMaintenance } from "/maintenance.js";
       const pkg = document.createElement("small");
       pkg.textContent = item.package;
       cell(row, item.advisory).append(pkg);
-      cell(row, item.installed);
-      cell(row, item.fixed || "—");
+      cell(row, item.installed + " (" + item.version_basis + ")");
+      cell(row, item.fixed || "No fixed version reported");
       cell(row, item.result === "unknown" ? "Unknown" : "Affected");
+      if (item.result === "affected" && item.fixed && currentFreshness === "fresh") {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "secondary";
+        button.textContent = "Check APT fix";
+        button.disabled = busy;
+        button.addEventListener("click", () => {
+          if (!selected || busy) return;
+          openMaintenance(false);
+          maintenance.checkFinding(item);
+        });
+        cell(row, "").append(button);
+      } else {
+        cell(row, item.fixed && currentFreshness !== "fresh" ? "Refresh vendor data" : "Review advisory");
+      }
       rows.append(row);
     }
     byID("findings").replaceChildren(rows);
@@ -581,6 +599,7 @@ import { initializeMaintenance } from "/maintenance.js";
     }
 
     current = packages?.findings || [];
+    currentFreshness = packages?.freshness;
     byID("finding-filter").value = "";
     drawFindings();
     show("findings-view", current.length > 0);

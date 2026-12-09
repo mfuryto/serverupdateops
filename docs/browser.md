@@ -127,6 +127,11 @@ reporting success. A helper installation does not authorize a package update.
 
 ## Plan and execute updates
 
+Under **Updates → APT updates**, select a server and choose **Check available
+updates**. This lists newer versions from that server's local APT indexes,
+including packages without a matching advisory. **Plan update** opens the plan
+form for a package. The list reads existing indexes without refreshing them.
+
 For [APT updates](update-plans.md), select a host and a package. An executable
 plan needs the independently verified Ed25519 host public key, staged
 artifact SHA-256 and service name. These fields bind the existing root-owned

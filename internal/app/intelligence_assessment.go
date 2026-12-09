@@ -52,6 +52,10 @@ func (a App) AssessIntelligence(ctx context.Context, hostID, feed string, observ
 	if err != nil {
 		return IntelligenceAssessment{}, err
 	}
+	return a.assessIntelligenceForHost(ctx, host, feed, observer)
+}
+
+func (a App) assessIntelligenceForHost(ctx context.Context, host Host, feed string, observer PackageObserver) (IntelligenceAssessment, error) {
 	inventory, err := observer.InstalledPackages(ctx, host.Destination, host.Bastion)
 	if err != nil {
 		return IntelligenceAssessment{}, err

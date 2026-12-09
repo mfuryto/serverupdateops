@@ -46,6 +46,7 @@ type UpdatePlan struct {
 	CreatedAt     time.Time      `json:"created_at"`
 	ExpiresAt     time.Time      `json:"expires_at"`
 	Execution     *ExecutionSpec `json:"execution,omitempty"`
+	Fix           *APTFix        `json:"fix,omitempty"`
 }
 
 type ExecutionSpec struct {
@@ -122,10 +123,14 @@ func (a App) CreatePlanWithExecution(ctx context.Context, id, selector string, s
 	if err != nil {
 		return PlanRecord{}, err
 	}
+	return a.saveAPTPlan(ctx, target, pkg, securityOnly, execution, nil)
+}
+
+func (a App) saveAPTPlan(ctx context.Context, target PlanTarget, pkg PlanPackage, securityOnly bool, execution *ExecutionSpec, fix *APTFix) (PlanRecord, error) {
 	now := time.Now().UTC()
 	plan := UpdatePlan{
 		SchemaVersion: planSchema, Action: "apt_upgrade", Target: target, Package: pkg, SecurityOnly: securityOnly,
-		CreatedAt: now, ExpiresAt: now.Add(planLifetime), Execution: execution,
+		CreatedAt: now, ExpiresAt: now.Add(planLifetime), Execution: execution, Fix: fix,
 	}
 	if execution != nil && !executionRequest(PlanRecord{Plan: plan}, "apply").Change.Valid() {
 		return PlanRecord{}, ErrPlanPackage
@@ -196,6 +201,9 @@ func (a App) ApprovePlan(ctx context.Context, digest string, transport APTPlanne
 	if !reflect.DeepEqual(current, plan.Package) {
 		return PlanRecord{}, ErrPlanDrift
 	}
+	if err := verifyPlanFix(ctx, plan, transport); err != nil {
+		return PlanRecord{}, err
+	}
 
 	err = a.StateDir.WithLock(false, func(tx local.Tx) error {
 		if err := ctx.Err(); err != nil {
@@ -228,6 +236,20 @@ func inspectUpgrade(ctx context.Context, target PlanTarget, selector string, sec
 	if err != nil {
 		return PlanPackage{}, err
 	}
+	return planUpgrade(ctx, target, evidence, securityOnly, transport)
+}
+
+func eligibleAPTSource(sources []discovery.APTSource, securityOnly bool) bool {
+	for _, source := range sources {
+		if source.APTTrusted != nil && *source.APTTrusted && source.MetadataStatus == "fresh" &&
+			(!securityOnly || source.SecurityPocket == "vendor_security") {
+			return true
+		}
+	}
+	return false
+}
+
+func planUpgrade(ctx context.Context, target PlanTarget, evidence discovery.APTAssessment, securityOnly bool, transport APTPlanner) (PlanPackage, error) {
 	dpkg := evidence.DPKG
 	if dpkg == nil || len(dpkg.Status) != 3 || dpkg.Status[1:] != "i " || dpkg.Held || evidence.Installed == "" ||
 		evidence.Candidate == "" || evidence.Relation != "newer" || !evidence.CandidateInCachedIndex ||
@@ -243,17 +265,12 @@ func inspectUpgrade(ctx context.Context, target PlanTarget, selector string, sec
 		Selector: evidence.Package + ":" + evidence.LookupArchitecture, Architecture: dpkg.Architecture,
 		Installed: evidence.Installed, Candidate: evidence.Candidate, CandidatePriority: *evidence.CandidatePriority,
 	}
-	var eligible bool
 	for _, source := range evidence.CandidateSources {
-		if source.APTTrusted != nil && *source.APTTrusted && source.MetadataStatus == "fresh" &&
-			(!securityOnly || source.SecurityPocket == "vendor_security") {
-			eligible = true
-		}
 		// Age advances continuously. The dated release evidence remains bound.
 		source.AgeSeconds = nil
 		pkg.Sources = append(pkg.Sources, source)
 	}
-	if !eligible {
+	if !eligibleAPTSource(evidence.CandidateSources, securityOnly) {
 		return PlanPackage{}, ErrPlanSource
 	}
 	if err := transport.SimulateAPTUpgrade(ctx, target.Destination, target.Bastion, discovery.APTRemoteUpgrade{

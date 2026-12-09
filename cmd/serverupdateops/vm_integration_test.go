@@ -152,6 +152,24 @@ func TestCloudVMProbe(t *testing.T) {
 			if err != nil {
 				t.Fatalf("create executable plan: %v", err)
 			}
+			updates, err := ssh.ListAPTUpdates(passwordContext, "fixture-vm", "")
+			if err != nil {
+				t.Fatalf("read cached APT update list: %v", err)
+			}
+			var found bool
+			for _, update := range updates {
+				if update.Package == "serverupdateops-rollout-fixture" && update.Installed == "1.0" && update.Candidate == "2.0" {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatal("available APT updates omitted the synthetic package")
+			}
+			archive, err := ssh.APTCandidate(passwordContext, "fixture-vm", "", "serverupdateops-rollout-fixture:amd64", "2.0", "amd64")
+			if err != nil || archive.SHA256 != execution.Artifact || archive.SourceVersion != "2.0" {
+				t.Fatalf("verify cached candidate source and archive: %+v (%v)", archive, err)
+			}
+			t.Log("verified cached APT updates and candidate archive metadata")
 			t.Log("created pinned canary execution plan")
 			if _, err := a.ApprovePlan(ctx, executable.Digest, ssh); err != nil {
 				t.Fatalf("approve executable plan: %v", err)

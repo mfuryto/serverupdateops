@@ -3,7 +3,7 @@
 Research snapshot recorded December 9, 2026. The repository name is available in
 the owner's namespace and the repository is private. The public name collides
 with [PatchLens](https://github.com/PatchLens), a Go dependency-update risk
-product using patchlens.com. Use Patchlens internally pending a naming decision.
+product using patchlens.com. The owner selected ServerUpdateOps after documenting the collision.
 
 Upstream links lead to documentation or source. Versions are release activity
 observed during the review. License labels are upstream repository metadata

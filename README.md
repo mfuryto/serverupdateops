@@ -1,13 +1,28 @@
-# Patchlens
+# ServerUpdateOps
 
-Patchlens is a proposed standalone Linux fleet security and patch management
-tool for explicitly registered Debian and Ubuntu hosts.
+ServerUpdateOps is a standalone Linux fleet security and patch management
+project for explicitly registered Debian and Ubuntu hosts.
 
 Discover → Assess → Prioritize → Plan → Patch → Verify
 
-The first deliverable is the Phase 0 design review. The repository contains no
-runnable application or released artifacts. Patchlens is the internal project
-name pending a decision on the documented public name collision.
+Phase 1 provides a local configuration and state foundation, a scriptable CLI
+and an interactive status view. Inventory, SSH discovery, package maintenance,
+and Docker and Compose operations are planned for later phases.
+
+## Run locally
+
+Build on Linux with the Go version declared in [go.mod](go.mod).
+
+```sh
+go build -o /tmp/serverupdateops ./cmd/serverupdateops
+/tmp/serverupdateops config init
+/tmp/serverupdateops state init
+/tmp/serverupdateops state status
+/tmp/serverupdateops tui
+```
+
+See the [local foundation guide](docs/foundation.md) for storage locations,
+schemas, backup and restore, and validation commands.
 
 - [Competitive assessment and technology decision](docs/assessment.md)
 - [System architecture and operating model](docs/architecture.md)

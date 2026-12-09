@@ -22,7 +22,7 @@ Exercise the public CLI/TUI routes as well as underlying adapters.
 | 12. Qualification | Test native install, upgrade, remove and offline use on every claimed release/architecture. Verify reproducibility target, signed checksums, SBOM and an isolated end-to-end rollout with failure injection. Owner authorizes release. |
 
 For any optional integration, test a supported local format, an unsupported
-schema version and absent upstream software. Verify that Patchlens and the
+schema version and absent upstream software. Verify that ServerUpdateOps and the
 upstream product remain independently usable and that imported evidence
 retains its source, timestamp and coverage.
 
@@ -63,10 +63,10 @@ checksums and approval before signing and publishing immutable artifacts.
 Review feature eligibility for private repositories. Use local checks where
 GitHub plan limits prevent equivalent enforcement.
 
-## Decisions for owner approval
+## Owner decisions
 
-1. Approve the Phase 0 design and Go/OpenSSH recommendation before Phase 1.
-2. Resolve the public name collision before any public branding or distribution.
+1. The owner approved Phase 0 and the Go and system OpenSSH direction.
+2. The owner selected ServerUpdateOps. The CLI is named `serverupdateops`.
 3. Confirm initial Linux release and architecture matrix. Start qualification
    with Ubuntu 24.04 LTS and Debian 12 on amd64, evaluate newer supported
    releases and arm64 against the same gates.

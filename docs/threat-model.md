@@ -25,3 +25,17 @@ Residual risks include compromised operator credentials, lost transports with
 incomplete remote evidence, local root tampering, compromised trusted signers,
 unreliable package simulations and application-specific data migrations.
 Qualify operation under those failure modes before offering write capability.
+
+## Phase 1 local storage
+
+The Linux adapter traverses directories using file descriptors without
+following symlinks. It checks store and file ownership and permissions before
+using them, rejects hard links and nonregular files, and bounds document reads.
+A stable per-store lock serializes cooperating processes. Same-directory rename
+keeps readers from seeing partial replacements. Explicit schema validation and
+generic parser diagnostics prevent silent reset and avoid echoing raw input.
+
+Recovery uses a validated local backup under the same lock. The local user,
+root, the configured directory hierarchy and filesystem semantics remain
+trusted. The current design offers file-level durability and makes no
+multi-store transaction or tamper-evidence guarantee.

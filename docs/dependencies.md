@@ -1,7 +1,14 @@
 # Third-party inventory and review
 
-Phase 0 ships documentation only. No third-party source, package, workflow
-action, vulnerability dataset or redistributable binary is included.
+Phase 1 uses the toolchain declared in [go.mod](../go.mod) and the Go standard
+library. The CLI and terminal view have no external Go modules. The Linux
+persistence adapter uses kernel file locking and atomic rename. The pinned CI
+actions run on GitHub-hosted Linux runners and are build-time dependencies.
+
+| CI dependency | Version and terms | Purpose |
+| --- | --- | --- |
+| [actions/checkout](https://github.com/actions/checkout/tree/de0fac2e4500dabe0009e67214ff5f5447ce83dd) | v6.0.2, MIT | Fetch the source with a read-only token and disable credential persistence. |
+| [actions/setup-go](https://github.com/actions/setup-go/tree/4dc6199c7b1a012772edbd06daecab0f50c9053c) | v6.1.0, MIT | Provision the declared toolchain without workflow caching. |
 
 | Candidate | License or terms to review | Intended use |
 | --- | --- | --- |
@@ -11,7 +18,7 @@ action, vulnerability dataset or redistributable binary is included.
 | [Docker CLI](https://github.com/docker/cli) and [Compose](https://github.com/docker/compose) | Apache-2.0 repository metadata | Optional external executables. Audit version compatibility and daemon privileges. |
 | [Trivy](https://github.com/aquasecurity/trivy), [Grype](https://github.com/anchore/grype), [Syft](https://github.com/anchore/syft) | Apache-2.0 source metadata. Dataset terms and attribution need separate review. | Candidate optional scanners. |
 | [Debian security tracker](https://security-tracker.debian.org/tracker/) and [Ubuntu security data](https://ubuntu.com/security/oval) | Verify terms, format, redistribution and attribution of each selected feed | Candidate vendor intelligence. |
-| TUI framework and embedded persistence | Candidates deferred to Phase 1 | Compare footprint, platform support, migration and maintenance cost before adoption. |
+| TUI framework and embedded persistence | Optional future dependencies | Compare footprint, platform support, migration and maintenance cost before adoption. |
 
 Record resolved versions, origin, license, distribution model, reason,
 transitive notices and data terms whenever a dependency is adopted. Generate

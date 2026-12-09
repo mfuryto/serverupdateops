@@ -313,7 +313,7 @@ func apply(request rolloutwire.Request) error {
 	cmd := command("/usr/bin/apt-get", "--yes", "--no-remove", "--only-upgrade",
 		"-o", "Dir::Bin::Methods="+methods, "-o", "APT::Get::AutomaticRemove=false",
 		"-o", "Debug::NoLocking=false", "-o", "APT::Get::Simulate=false",
-		"-o", "DPkg::ConfigurePending=false", "-o", "DPkg::Lock::Timeout=0",
+		"-o", "PackageManager::Configure=all", "-o", "DPkg::ConfigurePending=false", "-o", "DPkg::Lock::Timeout=0",
 		"-o", "DPkg::Pre-Install-Pkgs::="+guard, "-o", "DPkg::Tools::options::"+rolloutwire.HelperPath+"::Version=3",
 		"-o", "Dir::Cache::pkgcache=", "-o", "Dir::Cache::srcpkgcache=",
 		"install", "--", artifactPath(request.Change))

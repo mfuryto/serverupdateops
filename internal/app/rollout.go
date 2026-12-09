@@ -209,6 +209,9 @@ func (a App) advanceRollout(ctx context.Context, job *Rollout, transport HostKey
 		if !reflect.DeepEqual(pkg, plan.Package) {
 			return ErrPlanDrift
 		}
+		if err := verifyPlanFix(ctx, plan, pinned); err != nil {
+			return err
+		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}

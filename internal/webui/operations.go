@@ -114,7 +114,7 @@ func (d *dashboard) maintenance(w http.ResponseWriter, r *http.Request, action s
 			d.maintenanceStatus(w, action)
 		}
 		return
-	case "vendor-detect", "vendor-refresh", "apt-helper-install", "apt-plan", "apt-show", "apt-approve", "apt-preview", "apt-start",
+	case "vendor-detect", "vendor-refresh", "apt-helper-install", "apt-list-updates", "apt-fix-check", "apt-fix-plan", "apt-plan", "apt-show", "apt-approve", "apt-preview", "apt-start",
 		"apt-status", "apt-reconcile", "apt-continue", "compose-register", "compose-plan", "compose-show",
 		"compose-approve", "compose-start", "compose-status", "compose-reconcile", "compose-rollback":
 	default:
@@ -190,8 +190,13 @@ func (d *dashboard) maintenanceStatus(w http.ResponseWriter, action string) {
 }
 
 func (d *dashboard) prepareAction(w http.ResponseWriter, r *http.Request, action string, passwords *operationPasswords) (updateAction, bool) {
-	if action == "apt-helper-install" {
+	switch action {
+	case "apt-helper-install":
 		return d.prepareHelperInstall(w, r, passwords)
+	case "apt-list-updates":
+		return d.prepareAPTUpdates(w, r, passwords)
+	case "apt-fix-check", "apt-fix-plan":
+		return d.prepareAPTFix(w, r, action, passwords)
 	}
 
 	if action == "vendor-refresh" {
@@ -429,6 +434,10 @@ var updateErrors = []error{
 	app.ErrPlanPackage,
 	app.ErrPlanSource,
 	app.ErrPlanNotReady,
+	app.ErrFindingChanged,
+	app.ErrFindingStale,
+	app.ErrFixUnavailable,
+	discovery.ErrAPTUpdates,
 	app.ErrRolloutApproval,
 	app.ErrRolloutFailed,
 	app.ErrRolloutExists,

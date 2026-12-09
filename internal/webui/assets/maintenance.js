@@ -23,6 +23,106 @@ export function initializeMaintenance(request, showAssessment) {
   let detectionAttempted = false;
   let detecting = false;
   let vendorAssessment;
+  let updates;
+  let finding;
+  let reviewedFix;
+
+  const targetOf = (entry) => ({host_id: entry.id, destination: entry.destination, bastion: entry.bastion || ""});
+  const selector = (pkg, arch) => arch === "all" ? pkg : pkg + ":" + arch;
+  const planFields = () => form("apt-plan-form");
+  const securityOnly = () => planFields().namedItem("security-only").checked;
+
+  function drawFix() {
+    show("apt-fix-view", Boolean(finding));
+    planFields().namedItem("package").readOnly = Boolean(finding);
+    $("recheck-apt-fix").disabled = busy || !finding;
+    $("create-apt-plan").disabled = busy || (finding && reviewedFix?.status !== "candidate_fixes");
+  }
+
+  function clearFix() {
+    if (finding) planFields().reset();
+    finding = undefined;
+    reviewedFix = undefined;
+    drawFix();
+  }
+
+  function checkFix() {
+    if (!finding || busy) return;
+    reviewedFix = undefined;
+    planFields().namedItem("artifact").value = "";
+    setText("apt-fix-status", finding.advisory + " · Checking the cached APT candidate…");
+    run("apt-fix-check", {finding, security_only: securityOnly()}, undefined, [finding.target.host_id]);
+  }
+
+  function showFix(result) {
+    if (!sameRoute(result.finding.target, host)) return;
+    finding = result.finding;
+    reviewedFix = result.security_only === securityOnly() ? result.check : undefined;
+    planFields().namedItem("package").value = selector(finding.package, finding.architecture);
+    const check = result.check;
+    const detail = check.candidate ? " · APT candidate " + check.candidate : "";
+    const descriptions = {
+      no_fixed_version: "The vendor has not reported a fixed version.",
+      no_newer_candidate: "The cached APT indexes contain no newer candidate. Check the server's APT sources and metadata.",
+      no_eligible_source: "No fresh, trusted APT source qualifies in the selected update scope.",
+      candidate_unverified: "The exact candidate archive or source could not be verified.",
+      candidate_below_fix: "The candidate's " + check.fix.version_basis + " version " + check.compared_candidate_version +
+        " is below the vendor fix " + check.fix.fixed_version + ".",
+      candidate_fixes: "The candidate's " + check.fix.version_basis + " version " + check.compared_candidate_version +
+        " reaches the vendor fix " + check.fix.fixed_version + ". Simulate a plan to check whether it can be applied.",
+    };
+    setText("apt-fix-status", finding.advisory + detail + " · " + descriptions[check.status]);
+    if (check.status === "candidate_fixes") planFields().namedItem("artifact").value = check.fix.archive.sha256;
+    drawFix();
+  }
+
+  function drawAPTUpdates() {
+    const active = sameRoute(updates?.target, host);
+    show("apt-updates-view", Boolean(active && updates.updates.length));
+    show("apt-updates-status", Boolean(active));
+    $("list-apt-updates").disabled = busy || !host;
+    const list = $("apt-updates-list");
+    list.replaceChildren();
+    if (!active) return;
+    const filter = $("apt-updates-filter").value.trim().toLowerCase();
+    const rows = updates.updates.filter((row) => (row.package + ":" + row.architecture).includes(filter));
+    const observation = " · Checked " + new Date(updates.observed_at).toLocaleString();
+    setText("apt-updates-status", rows.length
+      ? rows.length + " of " + updates.updates.length + " cached package updates" + observation
+      : (updates.updates.length ? "No packages match this filter." : "No newer packages in the cached indexes.") + observation);
+    for (const update of rows) {
+      const row = element("tr", "");
+      row.append(element("td", update.package + ":" + update.architecture),
+        element("td", update.installed), element("td", update.candidate));
+      const action = element("td", "");
+      const button = element("button", "Plan update");
+      button.type = "button";
+      button.className = "secondary";
+      button.disabled = busy;
+      button.addEventListener("click", () => {
+        clearFix();
+        planFields().reset();
+        planFields().namedItem("package").value = selector(update.package, update.architecture);
+        planFields().namedItem("security-only").checked = false;
+        planFields().namedItem("package").focus();
+      });
+      action.append(button);
+      row.append(action);
+      list.append(row);
+    }
+  }
+
+  $("apt-updates-filter").addEventListener("input", drawAPTUpdates);
+  $("list-apt-updates").addEventListener("click", () => {
+    if (!host || busy) return;
+    updates = undefined;
+    $("apt-updates-filter").value = "";
+    run("apt-list-updates", {target: targetOf(host)}, undefined, [host.id]);
+  });
+  $("recheck-apt-fix").addEventListener("click", checkFix);
+  $("clear-apt-fix").addEventListener("click", clearFix);
+  planFields().namedItem("security-only").addEventListener("change", checkFix);
+
 
   function message(text) {
     setText("maintenance-status", text);
@@ -35,6 +135,8 @@ export function initializeMaintenance(request, showAssessment) {
       control.disabled = value && control.id !== "reload-rollouts";
     }
     drawVendor();
+    drawFix();
+    drawAPTUpdates();
   }
 
   function sameRoute(observation, entry) {
@@ -126,6 +228,7 @@ export function initializeMaintenance(request, showAssessment) {
       ["Package / service", packageUpdate?.selector || compose?.registered_project.project + "/" + compose?.service],
       ["Installed / previous", installed],
       ["Candidate", candidate],
+      ["Advisory fix", plan.fix && plan.fix.advisory + " · " + plan.fix.fixed_version + " (" + plan.fix.version_basis + ")"],
       ["Approval", record.approval ? "Approved by UID " + record.approval.operator_uid : "Awaiting approval"],
       ["Expires", expires.toLocaleString()],
       ["Execution", executable ? "Execution evidence recorded" : "Assessment plan"],
@@ -227,6 +330,7 @@ export function initializeMaintenance(request, showAssessment) {
     $("open-rollout-form").reset();
     show("vendor-workflow", value === "vendor");
     show("apt-workflow", value === "apt");
+    show("apt-plan-workflow", value === "apt");
     show("apt-rollout-workflow", value === "apt");
     show("apt-helper-workflow", value === "apt");
     show("compose-workflow", value === "compose");
@@ -245,7 +349,17 @@ export function initializeMaintenance(request, showAssessment) {
       if ((result.id && result.hosts) || (result.plan_digest && result.state)) renderRollout(result);
       if (job.action === "compose-register" && !job.error) await loadProjects();
     }
-    if (job.action === "apt-helper-install" && result) {
+    if (job.action === "apt-list-updates" && result) {
+      updates = result;
+      drawAPTUpdates();
+      message("");
+    } else if (job.action === "apt-fix-check" && result) {
+      showFix(result);
+      message("");
+    } else if (job.action === "apt-fix-check" && job.error) {
+      setText("apt-fix-status", job.error);
+      message(job.error);
+    } else if (job.action === "apt-helper-install" && result) {
       message("APT helper installed and verified at sequence " + result.sequence + " · " + result.sha256);
     } else if (job.action === "vendor-refresh" && result) {
       if (sameRoute(result.release, host)) {
@@ -391,8 +505,15 @@ export function initializeMaintenance(request, showAssessment) {
     if (!id) return;
     const execution = {host_key: value(fields, "host-key"), artifact_sha256: value(fields, "artifact"), service: value(fields, "service")};
     const input = {host_id: id, package: value(fields, "package"), security_only: fields.namedItem("security-only").checked};
-    if (Object.values(execution).some(Boolean)) input.execution = execution;
-    run("apt-plan", input);
+    if (finding) {
+      if (reviewedFix?.status !== "candidate_fixes") return;
+      const fixInput = {finding, reviewed: reviewedFix, security_only: input.security_only};
+      if (execution.host_key || execution.service) fixInput.execution = execution;
+      run("apt-fix-plan", fixInput, undefined, [id]);
+    } else {
+      if (Object.values(execution).some(Boolean)) input.execution = execution;
+      run("apt-plan", input);
+    }
   });
   submit("apt-helper-form", async (fields) => {
     if (!selectedHost()) return;
@@ -488,14 +609,28 @@ export function initializeMaintenance(request, showAssessment) {
 
   return {
     resume,
+    checkFinding(item) {
+      if (!host || busy) return;
+      selectWorkflow("apt");
+      clearFix();
+      planFields().reset();
+      const [pkg, architecture] = item.package.split(":");
+      finding = {target: targetOf(host), advisory: item.advisory, package: pkg, architecture};
+      planFields().namedItem("package").value = selector(pkg, architecture);
+      checkFix();
+      $("apt-fix-status").focus();
+    },
     setHost(selected) {
       if (selected?.id !== host?.id || selected?.destination !== host?.destination || selected?.bastion !== host?.bastion) {
         detected = undefined;
         detectionError = "";
         detectionAttempted = false;
         vendorAssessment = undefined;
+        updates = undefined;
+        clearFix();
       }
       host = selected;
+      drawAPTUpdates();
       setText("maintenance-host", host ? "Selected host: " + host.id : "Select a host in Inventory.");
       drawProjects();
       drawVendor();

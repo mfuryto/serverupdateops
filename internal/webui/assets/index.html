@@ -88,7 +88,7 @@
             </div>
             <div class="table-scroll" tabindex="0" aria-label="Package findings table">
               <table>
-                <thead><tr><th scope="col">Priority</th><th scope="col">Advisory / package</th><th scope="col">Compared version</th><th scope="col">Fixed version</th><th scope="col">Evidence</th></tr></thead>
+                <thead><tr><th scope="col">Priority</th><th scope="col">Advisory / package</th><th scope="col">Compared version</th><th scope="col">Fixed version</th><th scope="col">Evidence</th><th scope="col">Next step</th></tr></thead>
                 <tbody id="findings"></tbody>
               </table>
             </div>
@@ -143,7 +143,31 @@
           </section>
 
           <section id="apt-workflow" class="panel" hidden>
+            <h2>Available package updates</h2>
+            <p class="muted">Newer versions in the selected server's cached APT indexes.</p>
+            <button id="list-apt-updates" class="secondary" type="button">Check available updates</button>
+            <p id="apt-updates-status" class="muted" role="status" hidden></p>
+            <div id="apt-updates-view" hidden>
+              <label for="apt-updates-filter">Filter packages</label>
+              <input id="apt-updates-filter" type="search" autocomplete="off">
+              <div class="table-scroll" tabindex="0" aria-label="Available APT updates">
+                <table>
+                  <thead><tr><th scope="col">Package</th><th scope="col">Installed</th><th scope="col">Candidate</th><th scope="col">Next step</th></tr></thead>
+                  <tbody id="apt-updates-list"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <section id="apt-plan-workflow" class="panel" hidden>
             <h2>Create an APT plan</h2>
+            <div id="apt-fix-view" hidden>
+              <p id="apt-fix-status" class="notice" role="status" tabindex="-1"></p>
+              <div class="action-row">
+                <button id="recheck-apt-fix" class="secondary" type="button">Check fix again</button>
+                <button id="clear-apt-fix" class="secondary" type="button">Choose another package</button>
+              </div>
+            </div>
             <form id="apt-plan-form" class="operation-form">
               <label>Package <input name="package" maxlength="160" placeholder="openssl:amd64" required></label>
               <label class="choice"><input name="security-only" type="checkbox" checked>Require a fresh security source</label>
@@ -156,7 +180,7 @@
                   <label>Systemd service <input name="service" maxlength="128" placeholder="example.service"></label>
                 </div>
               </details>
-              <button class="primary" type="submit">Simulate and create plan</button>
+              <button id="create-apt-plan" class="primary" type="submit">Simulate and create plan</button>
             </form>
           </section>
 

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -33,15 +34,28 @@ type SSH struct {
 	ConfigFile string
 }
 
-func (s SSH) Discover(ctx context.Context, destination string) (Facts, error) {
+func (s SSH) Discover(ctx context.Context, destination, bastion string) (Facts, error) {
 	if err := target.ValidateDestination(destination); err != nil {
 		return Facts{}, err
 	}
+	if bastion != "" {
+		if err := target.ValidateDestination(bastion); err != nil {
+			return Facts{}, err
+		}
+	}
+	binary, err := exec.LookPath("ssh")
+	if err != nil {
+		return Facts{}, ErrUnavailable
+	}
+	binary, err = filepath.Abs(binary)
+	if err != nil {
+		return Facts{}, ErrUnavailable
+	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ssh", s.arguments(destination)...)
+	cmd := exec.CommandContext(ctx, binary, s.arguments(binary, destination, bastion)...)
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	cmd.Cancel = func() error {
 		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		if errors.Is(err, syscall.ESRCH) {
@@ -54,7 +68,7 @@ func (s SSH) Discover(ctx context.Context, destination string) (Facts, error) {
 	stderr := limitedBuffer{overflow: cancel}
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 
-	err := cmd.Run()
+	err = cmd.Run()
 	switch {
 	case stdout.exceeded || stderr.exceeded:
 		return Facts{}, ErrOutput
@@ -70,9 +84,9 @@ func (s SSH) Discover(ctx context.Context, destination string) (Facts, error) {
 	return parseFacts(stdout.buffer.String())
 }
 
-func (s SSH) arguments(destination string) []string {
+func (s SSH) baseArguments() []string {
 	args := []string{
-		"-n", "-T",
+		"-T",
 		"-o", "BatchMode=yes",
 		"-o", "StrictHostKeyChecking=yes",
 		"-o", "UpdateHostKeys=no",
@@ -87,12 +101,30 @@ func (s SSH) arguments(destination string) []string {
 		"-o", "PermitLocalCommand=no",
 		"-o", "ForkAfterAuthentication=no",
 		"-o", "RemoteCommand=none",
-		"-o", "SessionType=default",
 	}
 	if s.ConfigFile != "" {
 		args = append(args, "-F", s.ConfigFile)
 	}
-	return append(args, "--", destination, factsCommand)
+	return args
+}
+
+func (s SSH) arguments(binary, destination, bastion string) []string {
+	args := append(s.baseArguments(), "-n", "-o", "SessionType=default")
+	proxy := "none"
+	if bastion != "" {
+		jump := append([]string{binary}, s.baseArguments()...)
+		jump = append(jump, "-o", "ProxyCommand=none", "-o", "SessionType=none")
+		for i, arg := range jump {
+			jump[i] = quoteProxyArgument(arg)
+		}
+		proxy = strings.Join(jump, " ") + " -W '[%h]:%p' -- " + quoteProxyArgument(bastion)
+	}
+	return append(args, "-o", "ProxyCommand="+proxy, "--", destination, factsCommand)
+}
+
+func quoteProxyArgument(value string) string {
+	value = strings.ReplaceAll(value, "%", "%%")
+	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }
 
 type limitedBuffer struct {

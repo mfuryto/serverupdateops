@@ -3,17 +3,20 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"io"
+	"os"
 	"strings"
-	"time"
+	"syscall"
 
 	"github.com/mfuryto/serverupdateops/internal/app"
-	"github.com/mfuryto/serverupdateops/internal/discovery"
 )
 
-func runInventory(ctx context.Context, args []string, output, diagnostics io.Writer, ssh discovery.SSH) int {
+func runInventory(ctx context.Context, args []string, input io.Reader, output, diagnostics io.Writer, ssh app.Discoverer) int {
 	var host app.Host
+	var importPath string
+	var apply bool
 	var action string
 	if len(args) != 0 {
 		action = args[0]
@@ -22,13 +25,14 @@ func runInventory(ctx context.Context, args []string, output, diagnostics io.Wri
 	case "add":
 		flags := flag.NewFlagSet("inventory add", flag.ContinueOnError)
 		flags.SetOutput(io.Discard)
+		bastion := flags.String("bastion", "", "OpenSSH bastion alias or IP address")
 		env := flags.String("environment", "", "environment label")
 		groups := flags.String("groups", "", "comma-separated group labels")
 		tags := flags.String("tags", "", "comma-separated tag labels")
 		if flags.Parse(args[1:]) != nil || flags.NArg() != 2 {
 			return invalidCommand(diagnostics)
 		}
-		host = app.Host{ID: flags.Arg(0), Destination: flags.Arg(1), Environment: *env}
+		host = app.Host{ID: flags.Arg(0), Destination: flags.Arg(1), Bastion: *bastion, Environment: *env}
 		if *groups != "" {
 			host.Groups = strings.Split(*groups, ",")
 		}
@@ -39,6 +43,14 @@ func runInventory(ctx context.Context, args []string, output, diagnostics io.Wri
 		if len(args) != 1 {
 			return invalidCommand(diagnostics)
 		}
+	case "import":
+		flags := flag.NewFlagSet("inventory import", flag.ContinueOnError)
+		flags.SetOutput(io.Discard)
+		flags.BoolVar(&apply, "apply", false, "apply the validated import")
+		if flags.Parse(args[1:]) != nil || flags.NArg() != 1 {
+			return invalidCommand(diagnostics)
+		}
+		importPath = flags.Arg(0)
 	case "discover":
 		if len(args) != 2 {
 			return invalidCommand(diagnostics)
@@ -59,7 +71,13 @@ func runInventory(ctx context.Context, args []string, output, diagnostics io.Wri
 				err = json.NewEncoder(output).Encode(inventory)
 			}
 		case "discover":
-			err = discoverHost(ctx, a, args[1], output, ssh)
+			var result app.HostDiscovery
+			result, err = a.DiscoverHost(ctx, args[1], ssh)
+			if err == nil {
+				err = json.NewEncoder(output).Encode(result)
+			}
+		case "import":
+			err = importInventory(a, importPath, apply, input, output)
 		}
 	}
 	if err != nil {
@@ -68,20 +86,23 @@ func runInventory(ctx context.Context, args []string, output, diagnostics io.Wri
 	return 0
 }
 
-func discoverHost(ctx context.Context, a app.App, id string, output io.Writer, ssh discovery.SSH) error {
-	host, err := a.Host(id)
+func importInventory(a app.App, path string, apply bool, input io.Reader, output io.Writer) error {
+	if path != "-" {
+		fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+		if err != nil {
+			return errors.New("could not open inventory input")
+		}
+		file := os.NewFile(uintptr(fd), "inventory input")
+		defer file.Close()
+		info, err := file.Stat()
+		if err != nil || !info.Mode().IsRegular() {
+			return errors.New("inventory input must be a regular file")
+		}
+		input = file
+	}
+	result, err := a.ImportInventory(input, apply)
 	if err != nil {
 		return err
 	}
-	facts, err := ssh.Discover(ctx, host.Destination)
-	if err != nil {
-		return err
-	}
-	return json.NewEncoder(output).Encode(struct {
-		SchemaVersion int             `json:"schema_version"`
-		HostID        string          `json:"host_id"`
-		Source        string          `json:"source"`
-		ObservedAt    time.Time       `json:"observed_at"`
-		Facts         discovery.Facts `json:"facts"`
-	}{SchemaVersion: 1, HostID: host.ID, Source: "ssh", ObservedAt: time.Now().UTC(), Facts: facts})
+	return json.NewEncoder(output).Encode(result)
 }

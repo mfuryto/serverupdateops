@@ -55,7 +55,7 @@ func TestSSHProcessBoundaries(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), deadline)
 			defer cancel()
 			start := time.Now()
-			_, err := (SSH{}).Discover(ctx, tc.destination)
+			_, err := (SSH{}).Discover(ctx, tc.destination, "")
 			if err == nil || strings.Contains(err.Error(), "SECRET-CANARY") ||
 				(tc.want != nil && !errors.Is(err, tc.want)) ||
 				(tc.want == nil && !strings.Contains(err.Error(), "destination must be")) {

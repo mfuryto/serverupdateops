@@ -1,0 +1,53 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/mfuryto/serverupdateops/internal/app"
+	"github.com/mfuryto/serverupdateops/internal/discovery"
+)
+
+func TestCloudVMProbe(t *testing.T) {
+	config := os.Getenv("SERVERUPDATEOPS_VM_CONFIG")
+	if config == "" {
+		t.Skip("run tests/probe-vm.sh to provision an isolated cloud image")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
+	defer cancel()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	a, err := app.FromEnvironment()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.AddHost(app.Host{ID: "vm", Destination: "fixture-vm"}); err != nil {
+		t.Fatal(err)
+	}
+	ssh := discovery.SSH{ConfigFile: config}
+	for {
+		result, err := a.DiscoverHost(ctx, "vm", ssh)
+		if err == nil {
+			facts := result.Facts
+			if facts.OSID != os.Getenv("SERVERUPDATEOPS_VM_OS") ||
+				facts.OSVersion != os.Getenv("SERVERUPDATEOPS_VM_VERSION") ||
+				facts.Architecture != "x86_64" || facts.Kernel == "" || facts.UptimeSeconds <= 0 ||
+				!facts.APTGetOnPath || !facts.DPKGOnPath {
+				t.Fatalf("unexpected VM facts: %+v", facts)
+			}
+			t.Logf("verified unprivileged probe in %s %s on %s, kernel %s", facts.OSID, facts.OSVersion, facts.Architecture, facts.Kernel)
+			return
+		}
+		if errors.Is(err, discovery.ErrKeyChanged) || errors.Is(err, discovery.ErrFacts) {
+			t.Fatal(err)
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("VM did not return facts before deadline: %v", err)
+		case <-time.After(2 * time.Second):
+		}
+	}
+}

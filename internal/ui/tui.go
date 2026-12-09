@@ -3,51 +3,93 @@ package ui
 
 import (
 	"bufio"
+	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/mfuryto/serverupdateops/internal/app"
 )
 
-func Run(a app.App, input io.Reader, output io.Writer) error {
+func Run(ctx context.Context, a app.App, transport app.Discoverer, input io.Reader, output io.Writer) error {
 	scanner := bufio.NewScanner(input)
 	scanner.Buffer(make([]byte, 256), 256)
+	if err := render(ctx, a, output); err != nil {
+		return err
+	}
 	for {
-		config, err := a.Config()
-		if err != nil {
-			return fmt.Errorf("read configuration: %w", err)
-		}
-		state, err := a.State()
-		if err != nil {
-			return fmt.Errorf("read state: %w", err)
-		}
-		if _, err := fmt.Fprintf(output, "ServerUpdateOps\nLocal state initialized: %s\n", state.CreatedAt.UTC().Format("2006-01-02T15:04:05Z")); err != nil {
+		if _, err := fmt.Fprint(output, "[r] Refresh  [d ID] Discover host  [q] Quit\n> "); err != nil {
 			return err
 		}
-		if !config.CompactView {
-			if _, err := fmt.Fprintf(output, "Configuration schema: %d\nState schema: %d\n", config.SchemaVersion, state.SchemaVersion); err != nil {
-				return err
-			}
+		if !scanner.Scan() {
+			return scanner.Err()
 		}
-		for {
-			if _, err := fmt.Fprint(output, "[r] Refresh  [q] Quit\n> "); err != nil {
+		args := strings.Fields(scanner.Text())
+		switch {
+		case len(args) == 1 && strings.EqualFold(args[0], "q"):
+			return nil
+		case len(args) == 1 && strings.EqualFold(args[0], "r"):
+			if err := render(ctx, a, output); err != nil {
 				return err
 			}
-			if !scanner.Scan() {
-				return scanner.Err()
-			}
-			switch strings.ToLower(strings.TrimSpace(scanner.Text())) {
-			case "q":
-				return nil
-			case "r":
-			default:
-				if _, err := fmt.Fprintln(output, "Choose r or q."); err != nil {
+		case len(args) == 2 && strings.EqualFold(args[0], "d"):
+			result, err := a.DiscoverHost(ctx, args[1], transport)
+			if err != nil {
+				if _, err := fmt.Fprintf(output, "Discovery failed: %v\n", err); err != nil {
 					return err
 				}
 				continue
 			}
-			break
+			encoder := json.NewEncoder(output)
+			encoder.SetIndent("", "  ")
+			if err := encoder.Encode(result); err != nil {
+				return err
+			}
+		default:
+			if _, err := fmt.Fprintln(output, "Choose r, d ID, or q."); err != nil {
+				return err
+			}
 		}
 	}
+}
+
+func render(ctx context.Context, a app.App, output io.Writer) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	config, err := a.Config()
+	if err != nil {
+		return fmt.Errorf("read configuration: %w", err)
+	}
+	state, err := a.State()
+	if err != nil {
+		return fmt.Errorf("read state: %w", err)
+	}
+	inventory, err := a.Inventory()
+	if err != nil {
+		return fmt.Errorf("read inventory: %w", err)
+	}
+	if _, err := fmt.Fprintf(output, "ServerUpdateOps\nLocal state initialized: %s\n", state.CreatedAt.UTC().Format(time.RFC3339)); err != nil {
+		return err
+	}
+	if !config.CompactView {
+		if _, err := fmt.Fprintf(output, "Configuration schema: %d\nState schema: %d\n", config.SchemaVersion, state.SchemaVersion); err != nil {
+			return err
+		}
+	}
+	if _, err := fmt.Fprintf(output, "Registered hosts: %d\n", len(inventory.Hosts)); err != nil {
+		return err
+	}
+	for _, host := range inventory.Hosts {
+		route := host.Destination
+		if host.Bastion != "" {
+			route += " via " + host.Bastion
+		}
+		if _, err := fmt.Fprintf(output, "  %s  %s\n", host.ID, route); err != nil {
+			return err
+		}
+	}
+	return nil
 }

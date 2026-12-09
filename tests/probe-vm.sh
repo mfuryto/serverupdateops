@@ -76,25 +76,23 @@ CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$fixture/apt-helper" ./cmd
 # for the private guest lifecycle fixture. No release artifact is uploaded.
 baseline=32c495185498e0490849d2c1e0b26a00afac513a
 qualification="$fixture/qualification"
-mkdir -p "$fixture/previous-source" "$qualification/previous" "$qualification/current"
+mkdir -p "$fixture/previous-source" "$qualification/previous"
 git archive "$baseline" | tar -xf - -C "$fixture/previous-source"
 (
   cd "$fixture/previous-source"
   CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "$qualification/previous/" \
     ./cmd/serverupdateops ./cmd/serverupdateops-apt-helper
 )
-CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "$qualification/current/" \
-  ./cmd/serverupdateops ./cmd/serverupdateops-apt-helper
-go run ./tests/qualification-sbom.go "$qualification/current/serverupdateops" \
-  "$qualification/current/serverupdateops-apt-helper" > "$qualification/qualification.cdx.json"
+candidate=$(tests/build-candidate.sh HEAD "$qualification")
+candidate_name=${candidate##*/}
 cp tests/qualify-guest.sh "$qualification/qualify-guest.sh"
 gpg --homedir "$keyring" --batch --export > "$qualification/qualification.gpg"
 (
   cd "$qualification"
   sha256sum previous/serverupdateops previous/serverupdateops-apt-helper \
-    current/serverupdateops current/serverupdateops-apt-helper qualification.cdx.json > SHA256SUMS
+    "$candidate_name" > SHA256SUMS
   gpg --homedir "$keyring" --batch --yes --detach-sign --output SHA256SUMS.sig SHA256SUMS
-  tar -czf "$fixture/qualification.tar.gz" -- previous current qualification.cdx.json \
+  tar -czf "$fixture/qualification.tar.gz" -- previous "$candidate_name" \
     qualification.gpg qualify-guest.sh SHA256SUMS SHA256SUMS.sig
 )
 rollout_package=serverupdateops-rollout-fixture

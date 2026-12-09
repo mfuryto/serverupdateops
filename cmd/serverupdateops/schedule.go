@@ -1,15 +1,30 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"io"
 	"time"
 
 	"github.com/mfuryto/serverupdateops/internal/app"
+	"github.com/mfuryto/serverupdateops/internal/discovery"
+	"github.com/mfuryto/serverupdateops/internal/ui"
 )
 
-func runSchedule(args []string, input io.Reader, output, diagnostics io.Writer) int {
+func runSchedule(ctx context.Context, args []string, input io.Reader, output, diagnostics io.Writer) int {
+	if len(args) > 0 {
+		switch args[0] {
+		case "run":
+			return runScheduledAssessment(ctx, args[1:], input, output, diagnostics, discovery.SSH{})
+		case "history":
+			return runScheduleHistory(args[1:], output, diagnostics)
+		}
+	}
+	return runScheduleCheck(args, input, output, diagnostics)
+}
+
+func runScheduleCheck(args []string, input io.Reader, output, diagnostics io.Writer) int {
 	const command = "schedule check"
 	if len(args) == 0 || args[0] != "check" {
 		return invalidCommand(diagnostics)
@@ -28,15 +43,7 @@ func runSchedule(args []string, input io.Reader, output, diagnostics io.Writer) 
 			return report(diagnostics, command, err)
 		}
 	}
-	if path := flags.Arg(0); path != "-" {
-		file, err := openRegularInput(path, "schedule input")
-		if err != nil {
-			return report(diagnostics, command, err)
-		}
-		defer file.Close()
-		input = file
-	}
-	policy, err := app.ReadMaintenanceSchedule(input)
+	policy, err := readScheduleInput(flags.Arg(0), input)
 	if err != nil {
 		return report(diagnostics, command, err)
 	}
@@ -49,6 +56,76 @@ func runSchedule(args []string, input io.Reader, output, diagnostics io.Writer) 
 	}
 	if !decision.Allowed {
 		return 1
+	}
+	return 0
+}
+
+func readScheduleInput(path string, input io.Reader) (app.MaintenanceSchedule, error) {
+	if path != "-" {
+		file, err := openRegularInput(path, "schedule input")
+		if err != nil {
+			return app.MaintenanceSchedule{}, err
+		}
+		defer file.Close()
+		input = file
+	}
+	return app.ReadMaintenanceSchedule(input)
+}
+
+func runScheduledAssessment(ctx context.Context, args []string, input io.Reader, output, diagnostics io.Writer, observer app.ConfigurationInspector) int {
+	const command = "schedule run"
+	flags := flag.NewFlagSet(command, flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	profile := flags.String("profile", "", "explicit versioned configuration profile")
+	if flags.Parse(args) != nil || flags.NArg() != 2 || *profile == "" {
+		return invalidCommand(diagnostics)
+	}
+	policy, err := readScheduleInput(flags.Arg(0), input)
+	if err != nil {
+		return report(diagnostics, command, err)
+	}
+	a, err := app.FromEnvironment()
+	if err != nil {
+		return report(diagnostics, command, err)
+	}
+	result, runErr := a.RunScheduledAssessment(ctx, policy, flags.Arg(1), *profile, observer)
+	if runErr == nil || result.Job != nil {
+		if err := json.NewEncoder(output).Encode(result); err != nil {
+			return report(diagnostics, command, err)
+		}
+	}
+	if runErr != nil {
+		return report(diagnostics, command, runErr)
+	}
+	if !result.Schedule.Allowed {
+		return 1
+	}
+	return 0
+}
+
+func runScheduleHistory(args []string, output, diagnostics io.Writer) int {
+	const command = "schedule history"
+	flags := flag.NewFlagSet(command, flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	format := flags.String("format", "json", "output format (json or text)")
+	if flags.Parse(args) != nil || flags.NArg() != 0 || (*format != "json" && *format != "text") {
+		return invalidCommand(diagnostics)
+	}
+	a, err := app.FromEnvironment()
+	if err != nil {
+		return report(diagnostics, command, err)
+	}
+	history, err := a.ScheduledAssessmentHistory()
+	if err != nil {
+		return report(diagnostics, command, err)
+	}
+	if *format == "text" {
+		err = ui.WriteScheduledHistory(output, history)
+	} else {
+		err = json.NewEncoder(output).Encode(history)
+	}
+	if err != nil {
+		return report(diagnostics, command, err)
 	}
 	return 0
 }

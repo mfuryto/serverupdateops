@@ -1,6 +1,6 @@
 # Maintenance schedule evaluation
 
-Phase 10 starts with a local, read-only check of a versioned JSON policy.
+Phase 10 evaluates a local, versioned JSON policy.
 Provide a regular file or pass `-` to read standard input.
 
 ```sh
@@ -33,5 +33,30 @@ precedence over weekly windows.
 The versioned JSON decision includes UTC and local timestamps, a reason code
 and whether the instant is allowed. Exit status is zero when allowed and one
 when denied. Invalid input emits a diagnostic. This check evaluates a single
-instant. Job dispatch, overlap control, event history, report retention and TUI
-integration are later phase 10 work.
+instant and can also evaluate a hypothetical time.
+
+## Run and review a scheduled assessment
+
+```sh
+serverupdateops schedule run --profile linux-baseline@1 policy.json HOST_ID
+serverupdateops schedule history
+serverupdateops schedule history --format text
+```
+
+Invoke `schedule run` directly or from an operator-managed timer. It evaluates
+the current time before admitting one read-only configuration assessment. The
+window governs admission. An admitted assessment can finish after the window
+closes. The local controller lock prevents overlap between scheduled
+assessment invocations sharing the same state directory.
+
+Job history records the host label, profile, timestamps, outcome and check
+counts. SSH destinations, raw evidence and transport error details are
+excluded from these reports. Sequence numbers preserve admission order. A
+later admitted job marks a leftover running record as interrupted before
+starting its own assessment. The TUI job history view uses the same records
+and text formatter as the CLI.
+
+Local history retains up to 256 records. Finished records older than 30 days
+are omitted when viewing history and pruned when another job is admitted.
+The schedule runner dispatches configuration assessments. APT and Compose
+rollouts use their separate approval flows.

@@ -20,7 +20,7 @@ func Run(ctx context.Context, a app.App, transport app.Discoverer, input io.Read
 		return err
 	}
 	for {
-		if _, err := fmt.Fprint(output, "[r] Refresh  [d ID] Discover host  [q] Quit\n> "); err != nil {
+		if _, err := fmt.Fprint(output, "[r] Refresh  [d ID] Discover host  [j] Job history  [q] Quit\n> "); err != nil {
 			return err
 		}
 		if !scanner.Scan() {
@@ -32,6 +32,17 @@ func Run(ctx context.Context, a app.App, transport app.Discoverer, input io.Read
 			return nil
 		case len(args) == 1 && strings.EqualFold(args[0], "r"):
 			if err := render(ctx, a, output); err != nil {
+				return err
+			}
+		case len(args) == 1 && strings.EqualFold(args[0], "j"):
+			history, err := a.ScheduledAssessmentHistory()
+			if err != nil {
+				if _, err := fmt.Fprintln(output, "Job history unavailable."); err != nil {
+					return err
+				}
+				continue
+			}
+			if err := WriteScheduledHistory(output, history); err != nil {
 				return err
 			}
 		case len(args) == 2 && strings.EqualFold(args[0], "d"):
@@ -48,7 +59,7 @@ func Run(ctx context.Context, a app.App, transport app.Discoverer, input io.Read
 				return err
 			}
 		default:
-			if _, err := fmt.Fprintln(output, "Choose r, d ID, or q."); err != nil {
+			if _, err := fmt.Fprintln(output, "Choose r, d ID, j, or q."); err != nil {
 				return err
 			}
 		}

@@ -31,7 +31,17 @@ type Tx struct {
 	dir *os.File
 }
 
+var ErrLocked = errors.New("local store lock is busy")
+
 func (s Store) WithLock(create bool, run func(Tx) error) error {
+	return s.withLock(create, syscall.LOCK_EX, run)
+}
+
+func (s Store) TryLock(create bool, run func(Tx) error) error {
+	return s.withLock(create, syscall.LOCK_EX|syscall.LOCK_NB, run)
+}
+
+func (s Store) withLock(create bool, operation int, run func(Tx) error) error {
 	dir, err := openDirectory(string(s), create)
 	if !create && errors.Is(err, os.ErrNotExist) {
 		return ErrStoreAbsent
@@ -50,10 +60,13 @@ func (s Store) WithLock(create bool, run func(Tx) error) error {
 	}
 	defer lock.Close()
 	for {
-		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX)
+		err = syscall.Flock(int(lock.Fd()), operation)
 		if !errors.Is(err, syscall.EINTR) {
 			break
 		}
+	}
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return ErrLocked
 	}
 	if err != nil {
 		return err

@@ -35,12 +35,14 @@ export function initializeMaintenance(request, showAssessment) {
   function drawFix() {
     show("apt-fix-view", Boolean(finding));
     planFields().namedItem("package").readOnly = Boolean(finding);
+    planFields().namedItem("artifact").readOnly = Boolean(finding);
+    planFields().namedItem("security-only").disabled = busy;
     $("recheck-apt-fix").disabled = busy || !finding;
     $("create-apt-plan").disabled = busy || (finding && reviewedFix?.status !== "candidate_fixes");
   }
 
   function clearFix() {
-    if (finding) planFields().reset();
+    if (finding) $("apt-plan-form").reset();
     finding = undefined;
     reviewedFix = undefined;
     drawFix();
@@ -101,7 +103,7 @@ export function initializeMaintenance(request, showAssessment) {
       button.disabled = busy;
       button.addEventListener("click", () => {
         clearFix();
-        planFields().reset();
+        $("apt-plan-form").reset();
         planFields().namedItem("package").value = selector(update.package, update.architecture);
         planFields().namedItem("security-only").checked = false;
         planFields().namedItem("package").focus();
@@ -613,7 +615,7 @@ export function initializeMaintenance(request, showAssessment) {
       if (!host || busy) return;
       selectWorkflow("apt");
       clearFix();
-      planFields().reset();
+      $("apt-plan-form").reset();
       const [pkg, architecture] = item.package.split(":");
       finding = {target: targetOf(host), advisory: item.advisory, package: pkg, architecture};
       planFields().namedItem("package").value = selector(pkg, architecture);

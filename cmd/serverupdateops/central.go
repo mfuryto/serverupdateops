@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -19,7 +20,10 @@ import (
 	"github.com/mfuryto/serverupdateops/internal/local"
 )
 
-func runCentral(ctx context.Context, args []string, diagnostics io.Writer) int {
+func runCentral(ctx context.Context, args []string, output, diagnostics io.Writer) int {
+	if len(args) > 0 && (args[0] == "backup" || args[0] == "restore") {
+		return runCentralBackup(ctx, args, output, diagnostics)
+	}
 	if len(args) > 0 && args[0] == "work" {
 		return runCentralWorker(ctx, args[1:], diagnostics)
 	}
@@ -70,25 +74,52 @@ func runCentral(ctx context.Context, args []string, diagnostics io.Writer) int {
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second,
 		MaxHeaderBytes: 8192, ErrorLog: log.New(io.Discard, "", 0),
 	}
-	listener, err := net.Listen("tcp", *listen)
+	err = a.WithCentralController(func() error {
+		listener, err := net.Listen("tcp", *listen)
+		if err != nil {
+			return err
+		}
+		defer listener.Close()
+		done := make(chan error, 1)
+		go func() { done <- server.ServeTLS(listener, "", "") }()
+		fmt.Fprintln(diagnostics, "Central lab listening on", listener.Addr())
+		select {
+		case err = <-done:
+		case <-ctx.Done():
+			shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			err = server.Shutdown(shutdown)
+			if err != nil {
+				_ = server.Close()
+			}
+		}
+		return err
+	})
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return report(diagnostics, command, err)
+	}
+	return 0
+}
+
+func runCentralBackup(ctx context.Context, args []string, output, diagnostics io.Writer) int {
+	if len(args) != 3 {
+		return invalidCommand(diagnostics)
+	}
+	command := "central " + args[0]
+	a, err := app.FromEnvironment()
 	if err != nil {
 		return report(diagnostics, command, err)
 	}
-	defer listener.Close()
-	done := make(chan error, 1)
-	go func() { done <- server.ServeTLS(listener, "", "") }()
-	fmt.Fprintln(diagnostics, "Central lab listening on", listener.Addr())
-	select {
-	case err = <-done:
-	case <-ctx.Done():
-		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		err = server.Shutdown(shutdown)
-		if err != nil {
-			_ = server.Close()
-		}
+	var summary app.CentralBackupSummary
+	if args[0] == "backup" {
+		summary, err = a.BackupCentral(ctx, args[1], args[2])
+	} else {
+		summary, err = a.RestoreCentral(ctx, args[1], args[2])
 	}
-	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err == nil {
+		err = json.NewEncoder(output).Encode(summary)
+	}
+	if err != nil {
 		return report(diagnostics, command, err)
 	}
 	return 0

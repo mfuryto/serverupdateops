@@ -3,6 +3,8 @@ package app
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -25,6 +27,7 @@ type centralLease struct {
 	Worker     string    `json:"worker"`
 	Generation int       `json:"generation"`
 	Deadline   time.Time `json:"deadline"`
+	Token      string    `json:"lease_token,omitempty"`
 }
 
 type centralAssignment struct {
@@ -33,9 +36,11 @@ type centralAssignment struct {
 	TargetBinding string            `json:"target_binding"`
 	Generation    int               `json:"generation"`
 	Deadline      time.Time         `json:"deadline"`
+	Token         string            `json:"lease_token"`
 }
 
 type centralOutcome struct {
+	Token      string               `json:"lease_token"`
 	Generation int                  `json:"generation"`
 	State      string               `json:"state"`
 	Counts     *ConfigurationCounts `json:"counts,omitempty"`
@@ -103,12 +108,16 @@ func (c centralController) claim(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			now = time.Now().UTC()
-			entry.Lease = &centralLease{worker.ID, attempt + 1, now.Add(centralLeaseDuration)}
+			var nonce [32]byte
+			if _, err := rand.Read(nonce[:]); err != nil {
+				return err
+			}
+			entry.Lease = &centralLease{worker.ID, attempt + 1, now.Add(centralLeaseDuration), hex.EncodeToString(nonce[:])}
 			entry.Job.State = "running"
 			if err := journal.recordEvent(worker.ID, entry.Job, "claimed", entry.Lease.Generation, now); err != nil {
 				return err
 			}
-			assignment = centralAssignment{entry.Job.ID, entry.Job.Assessment, entry.TargetBinding, entry.Lease.Generation, entry.Lease.Deadline}
+			assignment = centralAssignment{entry.Job.ID, entry.Job.Assessment, entry.TargetBinding, entry.Lease.Generation, entry.Lease.Deadline, entry.Lease.Token}
 			changed = true
 			break
 		}
@@ -145,6 +154,7 @@ func (c centralController) workerResult(w http.ResponseWriter, r *http.Request) 
 	fields, parseErr := objectFields(raw)
 	var outcome centralOutcome
 	if err != nil || parseErr != nil || !field(fields, "generation", &outcome.Generation) || outcome.Generation < 1 ||
+		!field(fields, "lease_token", &outcome.Token) || !planDigestPattern.MatchString(outcome.Token) ||
 		!field(fields, "state", &outcome.State) || !readCentralCounts(fields, &outcome) {
 		http.Error(w, "Invalid worker result", 400)
 		return
@@ -162,7 +172,7 @@ func (c centralController) workerResult(w http.ResponseWriter, r *http.Request) 
 			if _, ok := slices.BinarySearch(worker.Hosts, entry.Job.Assessment.HostID); !ok {
 				return errCentralLease
 			}
-			if entry.Lease == nil || entry.Lease.Worker != worker.ID || entry.Lease.Generation != outcome.Generation {
+			if entry.Lease == nil || entry.Lease.Worker != worker.ID || entry.Lease.Generation != outcome.Generation || entry.Lease.Token != outcome.Token {
 				return errCentralLease
 			}
 			if entry.Job.State != "running" {
@@ -196,9 +206,9 @@ func (c centralController) workerResult(w http.ResponseWriter, r *http.Request) 
 func readCentralCounts(fields map[string]json.RawMessage, outcome *centralOutcome) bool {
 	switch outcome.State {
 	case "failed":
-		return len(fields) == 2
+		return len(fields) == 3
 	case "completed":
-		if len(fields) != 3 {
+		if len(fields) != 4 {
 			return false
 		}
 		countFields, err := objectFields(fields["counts"])
@@ -237,7 +247,7 @@ func validCentralState(entry centralRecord) bool {
 	}
 	if lease := entry.Lease; lease != nil {
 		if !target.ValidLabel(lease.Worker) || lease.Generation < 1 || lease.Generation > maxCentralAttempts ||
-			lease.Deadline.IsZero() || entry.TargetBinding == "" {
+			lease.Deadline.IsZero() || entry.TargetBinding == "" || (lease.Token != "" && !planDigestPattern.MatchString(lease.Token)) {
 			return false
 		}
 	}
@@ -248,6 +258,8 @@ func validCentralState(entry centralRecord) bool {
 		return entry.Lease != nil && entry.Job.Counts == nil
 	case "failed":
 		return entry.Job.Counts == nil
+	case "interrupted":
+		return entry.Lease == nil && entry.Job.Counts == nil
 	case "completed":
 		return entry.Lease != nil && validCentralCounts(entry.Job.Counts)
 	default:
@@ -280,12 +292,12 @@ func (a App) RunCentralWorker(ctx context.Context, client *http.Client, baseURL 
 	raw, err := io.ReadAll(io.LimitReader(response.Body, 4097))
 	var assignment centralAssignment
 	if err != nil || len(raw) > 4096 || json.Unmarshal(raw, &assignment) != nil ||
-		!planDigestPattern.MatchString(assignment.ID) || !planDigestPattern.MatchString(assignment.TargetBinding) ||
+		!planDigestPattern.MatchString(assignment.Token) || !planDigestPattern.MatchString(assignment.ID) || !planDigestPattern.MatchString(assignment.TargetBinding) ||
 		!target.ValidLabel(assignment.Assessment.HostID) || assignment.Assessment.Profile != LinuxBaselineProfile ||
 		assignment.Generation < 1 || assignment.Generation > maxCentralAttempts || !assignment.Deadline.After(time.Now()) {
 		return false, ErrCentralWorker
 	}
-	outcome := centralOutcome{Generation: assignment.Generation, State: "failed"}
+	outcome := centralOutcome{Token: assignment.Token, Generation: assignment.Generation, State: "failed"}
 	host, err := a.Host(assignment.Assessment.HostID)
 	if err == nil && centralTargetBinding(host) == assignment.TargetBinding {
 		probe, cancel := context.WithDeadline(ctx, minTime(time.Now().Add(centralWorkerBudget), assignment.Deadline))

@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"slices"
 	"time"
 
@@ -86,13 +85,13 @@ func (a App) CentralHandler(input io.Reader) (http.Handler, error) {
 		return nil, ErrCorrupt
 	}
 	controller := centralController{app: a, identities: make(map[string]centralIdentity, len(entries)),
-		store: local.Store(filepath.Join(string(a.StateDir), "central"))}
+		store: a.centralStore()}
 	seen := make(map[string]bool, len(entries))
 	for _, entry := range entries {
 		fields, err := objectFields(entry)
 		var id centralIdentity
 		var fingerprint string
-		if err != nil || len(fields) != 4 || !field(fields, "id", &id.ID) || !target.ValidLabel(id.ID) || seen[id.ID] ||
+		if err != nil || len(fields) != 4 || !field(fields, "id", &id.ID) || !target.ValidLabel(id.ID) || id.ID == centralRecoveryActor || seen[id.ID] ||
 			!field(fields, "role", &id.Role) || (id.Role != "planner" && id.Role != "observer" && id.Role != "worker" && id.Role != "auditor") ||
 			!field(fields, "certificate_sha256", &fingerprint) || !planDigestPattern.MatchString(fingerprint) ||
 			!field(fields, "hosts", &id.Hosts) || len(id.Hosts) == 0 || len(id.Hosts) > 256 {
@@ -255,6 +254,13 @@ func readCentralJournal(tx local.Tx) (centralJournal, error) {
 	}
 	if err != nil {
 		return centralJournal{}, err
+	}
+	return decodeCentralJournal(data)
+}
+
+func decodeCentralJournal(data []byte) (centralJournal, error) {
+	if len(data) > local.MaxSnapshotSize {
+		return centralJournal{}, ErrCorrupt
 	}
 	var journal centralJournal
 	if json.Unmarshal(data, &journal) != nil || journal.SchemaVersion != 1 || journal.Records == nil || len(journal.Records) > maxCentralJobs {

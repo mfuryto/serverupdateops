@@ -9,6 +9,11 @@ case "${1:-}" in
     manifest=SHA512SUMS
     checksum=sha512sum
     version=12
+    origin=Debian
+    label=Debian-Security
+    suite=oldstable-security
+    codename=bookworm-security
+    distribution=bookworm-security
     ;;
   ubuntu)
     base=https://cloud-images.ubuntu.com/releases/noble/release
@@ -16,6 +21,11 @@ case "${1:-}" in
     manifest=SHA256SUMS
     checksum=sha256sum
     version=24.04
+    origin=Ubuntu
+    label=Ubuntu
+    suite=noble-security
+    codename=noble
+    distribution=noble-security
     ;;
   *) printf 'Usage: %s debian|ubuntu\n' "$0" >&2; exit 2 ;;
 esac
@@ -49,6 +59,55 @@ ssh-keygen -q -t ed25519 -N '' -f "$fixture/client"
 ssh-keygen -q -t ed25519 -N '' -f "$fixture/host"
 client_public=$(cat "$fixture/client.pub")
 host_public=$(cat "$fixture/host.pub")
+# Seed two signed file repositories. This refresh runs inside the disposable
+# guest with only fixture sources enabled. The application only reads them.
+keyring="$fixture/gnupg"
+mkdir -m 700 "$keyring"
+gpg --homedir "$keyring" --batch --pinentry-mode loopback --passphrase '' \
+  --quick-generate-key 'ServerUpdateOps VM fixture' ed25519 sign 0
+gpg --homedir "$keyring" --batch --armor --export > "$fixture/fixture.asc"
+fixture_root=/opt/serverupdateops-fixture
+sources=/etc/apt/sources.list.d/serverupdateops-fixture.list
+: > "$fixture/sources.list"
+for repo in fresh stale; do
+  published=$(date -uR)
+  package=dpkg
+  if [[ "$repo" == stale ]]; then
+    published=$(date -uR -d '10 days ago')
+    package=serverupdateops-stale-fixture
+  fi
+  entry=main/binary-amd64/Packages
+  directory="$fixture/$repo/dists/$distribution"
+  mkdir -p "$directory/main/binary-amd64"
+  cat > "$directory/$entry" <<DATA
+Package: $package
+Version: 99:1.0+fixture
+Architecture: amd64
+Maintainer: Fixture <fixture@example.invalid>
+Description: Synthetic version for read-only policy tests
+Filename: pool/fixture.deb
+Size: 1
+
+DATA
+  expiry=$(date -uR -d '6 days')
+  cat > "$directory/Release" <<DATA
+Origin: $origin
+Label: $label
+Suite: $suite
+Codename: $codename
+Date: $published
+Valid-Until: $expiry
+Architectures: amd64
+Components: main
+SHA256:
+ $(sha256sum "$directory/$entry" | cut -d' ' -f1) $(wc -c < "$directory/$entry") $entry
+DATA
+  gpg --homedir "$keyring" --batch --yes --digest-algo SHA256 \
+    --output "$directory/InRelease" --clearsign "$directory/Release"
+  printf 'deb [arch=amd64 signed-by=%s/fixture.asc] file:%s/%s %s main\n' \
+    "$fixture_root" "$fixture_root" "$repo" "$distribution" >> "$fixture/sources.list"
+done
+
 cat > "$fixture/user-data" <<DATA
 #cloud-config
 users:
@@ -66,6 +125,21 @@ $(sed 's/^/    /' "$fixture/host")
 package_update: false
 package_upgrade: false
 DATA
+seed_file() {
+  printf '  - path: %s\n    permissions: "0644"\n    encoding: b64\n    content: %s\n' "$2" "$(base64 -w0 "$1")"
+}
+{
+  printf 'write_files:\n'
+  seed_file "$fixture/fixture.asc" "$fixture_root/fixture.asc"
+  seed_file "$fixture/sources.list" "$sources"
+  for repo in fresh stale; do
+    for entry in InRelease main/binary-amd64/Packages; do
+      seed_file "$fixture/$repo/dists/$distribution/$entry" "$fixture_root/$repo/dists/$distribution/$entry"
+    done
+  done
+  printf 'runcmd:\n  - [apt-get, -o, "Dir::Etc::sourcelist=%s", -o, "Dir::Etc::sourceparts=-", -o, "APT::Get::List-Cleanup=0", update]\n' "$sources"
+} >> "$fixture/user-data"
+
 printf 'instance-id: serverupdateops-fixture\nlocal-hostname: serverupdateops-fixture\n' > "$fixture/meta-data"
 cat > "$fixture/network-config" <<'DATA'
 version: 2

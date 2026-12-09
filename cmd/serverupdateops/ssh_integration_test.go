@@ -69,13 +69,17 @@ func TestOpenSSHDiscovery(t *testing.T) {
 	authorized := write("authorized_keys", "restrict "+clientPublic+"\n")
 	script := write("facts.sh", `#!/bin/sh
 case "$SSH_ORIGINAL_COMMAND" in
-  *'apt-cache'*'serverupdateops-apt-v1'*)
+  *'apt-cache'*'serverupdateops-apt-v2'*)
     IFS= read -r selector
     [ "$selector" = "synthetic:amd64" ] || exit 78
-    printf 'serverupdateops-apt-v1\namd64\nsynthetic\tamd64\t1.0-1\thi \nnewer\n'
+    printf 'serverupdateops-apt-v2\namd64\nsynthetic\tamd64\t1.0-1\thi \nnewer\n'
     printf 'synthetic:\n  Installed: 1.0-1\n  Candidate: 1.1-1\n  Version table:\n'
     printf '     1.1-1 500\n        500 https://fixture:SECRET-CANARY@example.invalid stable/main amd64 Packages\n'
     printf ' *** 1.0-1 100\n        100 /var/lib/dpkg/status\n'
+    printf 'serverupdateops-release\nID=ubuntu\nVERSION_ID=24.04\nVERSION_CODENAME=noble\n'
+    printf 'serverupdateops-indexes\nhttps://fixture:SECRET-CANARY@example.invalid stable/main amd64 Packages|Ubuntu|Ubuntu|noble-security|noble|main|amd64|yes|%s|\n' "$(date -uR)"
+    printf 'serverupdateops-readiness\nno_issues_reported|12345|12345|not_observed|not_observed|not_observed\nserverupdateops-end\n'
+
     exit 0
     ;;
   *'serverupdateops-facts-v1'*'uname -m'*'/proc/uptime'*) ;;
@@ -187,7 +191,7 @@ MaxSessions 0
 					t.Fatalf("routed APT assessment failed: %s", &aptErrors)
 				}
 				if output := aptOutput.String(); !strings.Contains(output, `"candidate":"1.1-1"`) ||
-					!strings.Contains(output, `"held":true`) || strings.Contains(output, "SECRET-CANARY") {
+					!strings.Contains(output, `"held":true`) || !strings.Contains(output, `"security_update_candidate":true`) || strings.Contains(output, "SECRET-CANARY") {
 					t.Fatalf("unexpected APT output: %s", output)
 				}
 				a, err := app.FromEnvironment()

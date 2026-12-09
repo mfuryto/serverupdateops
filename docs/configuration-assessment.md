@@ -26,6 +26,29 @@ unrecognized setting has no observed value. An SSH or protocol error stops
 the assessment. A successful command produces a schema-versioned JSON report
 with host, profile and observation time.
 
-The observation covers live kernel state as visible through the SSH session.
-Persistence across reboot, saved baselines, drift comparisons and
-remediation verification remain later phase 9 work.
+## Capture and recheck
+
+```sh
+serverupdateops config baseline capture --profile linux-baseline@1 before HOST_ID
+serverupdateops config baseline show before
+serverupdateops config compare before
+serverupdateops config verify before
+```
+
+Capture stores a named, immutable baseline in private local state. Choose a
+new name for a later snapshot. The baseline binds its profile version, host,
+SSH destination and bastion. A route change requires a new baseline.
+Compare and verify collect fresh observations through the stored profile.
+They preserve the original baseline, including missing evidence, and report
+a change only when both values were observed.
+
+Verify reports `verified_remediated`, `still_failing` or
+`insufficient_evidence` per previously failed check. The command exits zero
+only when at least one prior failure was recorded and every such failure is
+now passing. If checks still fail, evidence is incomplete, or no prior
+failures were recorded, it exits one and prints the report. New failures on
+other checks remain visible in the comparison and current assessment.
+
+Both commands observe live kernel settings through an unprivileged SSH
+session. Remediation and verification of persistence across reboot are
+separate operations.

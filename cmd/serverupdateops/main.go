@@ -23,6 +23,14 @@ const help = `Usage: serverupdateops <command>
   config migrate    Upgrade the supported legacy configuration
   config assess --profile linux-baseline@1 ID
                     Assess active kernel settings on a registered host
+  config baseline capture --profile linux-baseline@1 NAME ID
+                    Save a named local configuration baseline
+  config baseline show NAME
+                    Print a saved baseline
+  config compare NAME
+                    Compare current evidence with a saved baseline
+  config verify NAME
+                    Recheck failures recorded in a saved baseline
   state init        Initialize local state
   state status      Print validated state JSON
   state backup      Save a validated local snapshot
@@ -96,7 +104,7 @@ func main() {
 	ctx := context.Background()
 	stop := func() {}
 	if len(args) >= 2 && ((args[0] == "inventory" && args[1] == "discover") ||
-		(args[0] == "config" && args[1] == "assess") || (args[0] == "apt" && args[1] == "assess") ||
+		(args[0] == "config" && (args[1] == "assess" || args[1] == "baseline" || args[1] == "compare" || args[1] == "verify")) || (args[0] == "apt" && args[1] == "assess") ||
 		(args[0] == "plan" && (args[1] == "create" || args[1] == "approve")) || args[0] == "rollout" || args[0] == "docker" || args[0] == "compose" || args[0] == "intelligence" || args[0] == "image") {
 		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	}
@@ -130,8 +138,13 @@ func run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 	if len(args) != 0 && (args[0] == "image" || args[0] == "sbom") {
 		return runImageAssessment(ctx, args, input, output, diagnostics)
 	}
-	if len(args) >= 2 && args[0] == "config" && args[1] == "assess" {
-		return runConfigurationAssessment(ctx, args[2:], output, diagnostics, discovery.SSH{})
+	if len(args) >= 2 && args[0] == "config" {
+		switch args[1] {
+		case "assess":
+			return runConfigurationAssessment(ctx, args[2:], output, diagnostics, discovery.SSH{})
+		case "baseline", "compare", "verify":
+			return runConfigurationBaseline(ctx, args[1:], output, diagnostics, discovery.SSH{})
+		}
 	}
 	command := strings.Join(args, " ")
 	switch command {

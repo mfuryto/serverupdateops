@@ -13,7 +13,16 @@ helper="$prefix/bin/serverupdateops-apt-helper"
 
 cd "$fixture"
 gpgv --keyring "$fixture/qualification.gpg" SHA256SUMS.sig SHA256SUMS
-sha256sum --check SHA256SUMS
+sha256sum --check --strict SHA256SUMS
+set -- ./serverupdateops-*-linux-amd64.tar.gz
+test "$#" -eq 1
+test -f "$1"
+mkdir current
+tar -xzf "$1" -C current
+(
+  cd current
+  sha256sum --check --strict SHA256SUMS
+)
 
 # A modified manifest must fail signature verification.
 cp SHA256SUMS altered-manifest
@@ -45,7 +54,7 @@ case "$("$cli" config assess-local)" in *'"source": "local-proc-sys"'*) ;; *) ex
 "$cli" config compare guest-before > comparison.json
 case "$(cat comparison.json)" in *'"source":"local-proc-sys"'*) ;; *) exit 1;; esac
 
-"$cli" sbom inspect qualification.cdx.json > inspected-sbom.json
+"$cli" sbom inspect current/serverupdateops.cdx.json > inspected-sbom.json
 case "$(cat inspected-sbom.json)" in *'"name":"serverupdateops"'*'"name":"serverupdateops-apt-helper"'*) ;; *) exit 1;; esac
 
 rm -- "$cli" "$helper"

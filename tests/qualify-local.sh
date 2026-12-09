@@ -5,17 +5,22 @@ set -eu
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
 export XDG_CONFIG_HOME="$fixture/config" XDG_STATE_HOME="$fixture/state"
-export CGO_ENABLED=0
-mkdir -p "$fixture/prefix/bin" "$fixture/rebuild"
+mkdir -p "$fixture/prefix/bin" "$fixture/rebuild" "$fixture/unpacked"
 cli="$fixture/prefix/bin/serverupdateops"
 helper="$fixture/prefix/bin/serverupdateops-apt-helper"
 
-go build -trimpath -buildvcs=false -o "$cli" ./cmd/serverupdateops
-go build -trimpath -buildvcs=false -o "$helper" ./cmd/serverupdateops-apt-helper
-go build -trimpath -buildvcs=false -o "$fixture/rebuild/serverupdateops" ./cmd/serverupdateops
-go build -trimpath -buildvcs=false -o "$fixture/rebuild/serverupdateops-apt-helper" ./cmd/serverupdateops-apt-helper
-cmp "$cli" "$fixture/rebuild/serverupdateops"
-cmp "$helper" "$fixture/rebuild/serverupdateops-apt-helper"
+candidate=$(tests/build-candidate.sh HEAD "$fixture")
+rebuild=$(tests/build-candidate.sh HEAD "$fixture/rebuild")
+cmp "$candidate" "$rebuild"
+tar -xzf "$candidate" -C "$fixture/unpacked"
+(
+  cd "$fixture/unpacked"
+  sha256sum --check --strict SHA256SUMS
+  git_sha=${candidate##*/serverupdateops-}
+  grep -Fx "source_commit=${git_sha%-linux-amd64.tar.gz}" BUILD-INFO
+)
+install -m 0755 "$fixture/unpacked/serverupdateops" "$cli"
+install -m 0755 "$fixture/unpacked/serverupdateops-apt-helper" "$helper"
 
 # The local profile needs neither initialized state nor an SSH connection.
 case "$("$cli" config assess-local)" in *'"source": "local-proc-sys"'*) ;; *) exit 1;; esac

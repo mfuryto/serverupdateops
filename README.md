@@ -5,9 +5,10 @@ project for explicitly registered Debian and Ubuntu hosts.
 
 Discover → Assess → Prioritize → Plan → Patch → Verify
 
-Phase 1 provides a local configuration and state foundation, a scriptable CLI
-and an interactive status view. Inventory, SSH discovery, package maintenance,
-and Docker and Compose operations are planned for later phases.
+The local configuration and state foundation includes a scriptable CLI and an
+interactive status view. Initial Phase 2 work adds explicit inventory
+registration and read-only SSH discovery. Package maintenance and Docker and
+Compose operations are planned for later phases.
 
 ## Run locally
 
@@ -22,7 +23,8 @@ go build -o /tmp/serverupdateops ./cmd/serverupdateops
 ```
 
 See the [local foundation guide](docs/foundation.md) for storage locations,
-schemas, backup and restore, and validation commands.
+schemas, backup and restore, and validation commands. See [inventory and SSH
+discovery](docs/inventory-and-ssh.md) for registration and isolated SSH tests.
 
 - [Competitive assessment and technology decision](docs/assessment.md)
 - [System architecture and operating model](docs/architecture.md)

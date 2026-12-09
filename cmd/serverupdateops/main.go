@@ -1,14 +1,18 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 
 	"github.com/mfuryto/serverupdateops/internal/app"
+	"github.com/mfuryto/serverupdateops/internal/discovery"
 	"github.com/mfuryto/serverupdateops/internal/ui"
 )
 
@@ -21,15 +25,31 @@ const help = `Usage: serverupdateops <command>
   state status      Print validated state JSON
   state backup      Save a validated local snapshot
   state restore     Replace local state with the validated snapshot
+  inventory add [--environment LABEL] [--groups LABELS] [--tags LABELS] ID DESTINATION
+                    Register an SSH destination
+  inventory list    Print validated inventory JSON
+  inventory discover ID
+                    Collect read-only facts from a registered host
   tui               Open the interactive local status view
   help              Show this help
 `
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	args := os.Args[1:]
+	ctx := context.Background()
+	stop := func() {}
+	if len(args) >= 2 && args[0] == "inventory" && args[1] == "discover" {
+		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	}
+	status := run(ctx, args, os.Stdin, os.Stdout, os.Stderr)
+	stop()
+	os.Exit(status)
 }
 
-func run(args []string, input io.Reader, output, diagnostics io.Writer) int {
+func run(ctx context.Context, args []string, input io.Reader, output, diagnostics io.Writer) int {
+	if len(args) != 0 && args[0] == "inventory" {
+		return runInventory(ctx, args[1:], output, diagnostics, discovery.SSH{})
+	}
 	command := strings.Join(args, " ")
 	switch command {
 	case "", "help", "--help", "-h":
@@ -45,8 +65,7 @@ func run(args []string, input io.Reader, output, diagnostics io.Writer) int {
 		}
 		fallthrough
 	default:
-		fmt.Fprintln(diagnostics, "Invalid command. Run serverupdateops help.")
-		return 2
+		return invalidCommand(diagnostics)
 	}
 	a, err := app.FromEnvironment()
 	if err == nil {
@@ -86,6 +105,11 @@ func execute(a app.App, command string, input io.Reader, output io.Writer) error
 		return ui.Run(a, input, output)
 	}
 	return errors.New("invalid command")
+}
+
+func invalidCommand(diagnostics io.Writer) int {
+	fmt.Fprintln(diagnostics, "Invalid command. Run serverupdateops help.")
+	return 2
 }
 
 func report(out io.Writer, command string, err error) int {

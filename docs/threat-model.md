@@ -1,0 +1,27 @@
+# Threat model
+
+Assets include SSH identities, target inventory, admin authority, approval
+records, package/image integrity, service availability and audit evidence.
+Trust boundaries are operator to local client, client to SSH host, host to
+package repositories and registries, data importer to intelligence sources, and
+contributor to CI. A managed host can fabricate evidence about itself. Neither
+a successful SSH connection nor an intact local log proves host integrity.
+
+| Threat or failure | Proposed control and verification |
+| --- | --- |
+| SSH interception or changed host key | Strict known_hosts validation and out-of-band enrollment. Test unknown and changed keys against disposable sshd fixtures. |
+| Compromised host, malicious output or parser injection | Closed command catalog, typed validation, bounded output and deadlines, schema validation and terminal sanitization. Fuzz payloads and reject truncation as incomplete evidence. |
+| Theft of keys, tokens or registry credentials | External credential providers, private permissions, no forwarding by default, secret-free logs, rejection of credential-bearing URLs in exported records. Verify redaction with synthetic canaries. |
+| Local unauthorized execution or privilege escalation | Per-operation approval, host-side privilege checks, root-owned delegation and explicit locks. Reject interactive or remote shells outside the approved command catalog. |
+| Plan substitution, drift or expiry | Canonical plan digest, bound target identity and actions, expiry, and fresh preflight. Compare resolved versions, changed Compose configuration and new removals before any mutation. |
+| Malicious update source or poisoned intelligence | Native signature verification, signed bundle manifests, pinned trusted signers, bounded parser and last-known-good activation. Test invalid signatures, corrupt snapshots and replay. |
+| Partial rollout, service outage or SSH loss | Availability groups, canaries, verified batch progression, durable write-ahead intent and explicit unknown state. Never replay mutation based only on transport failure. |
+| Audit tampering and inventory exposure | Private state, append-oriented events, bounded retention, redacted exports, verified backup and restore. Local administrators retain the ability to modify local storage. Evaluate independently retained audit copies for central mode. |
+| Scheduler abuse and clock drift | Scoped schedules and approval expiry, blackout windows, timezone/DST tests and overlap prevention. Record actor, requested window and effective timestamps. |
+| Build supply chain or CI credential misuse | Isolated CI, least-privilege tokens, immutable action references, no production secrets and reviewed release promotion. Verify dependency and artifact provenance independently. |
+| Unsafe rollback or irreversible migration | Reviewed recovery steps, backup prerequisites, separate authorization to modify persistent data, and explicit irreversible-change warnings. |
+
+Residual risks include compromised operator credentials, lost transports with
+incomplete remote evidence, local root tampering, compromised trusted signers,
+unreliable package simulations and application-specific data migrations.
+Qualify operation under those failure modes before offering write capability.

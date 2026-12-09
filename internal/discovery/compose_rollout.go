@@ -46,8 +46,8 @@ compose_local() { docker_local compose --project-name "$project" --project-direc
 lockdir=/tmp/serverupdateops-compose-$uid
 mkdir -m 700 -- "$lockdir" 2>/dev/null || :
 [ ! -L "$lockdir" ] && [ "$(stat -c '%u:%a:%F' -- "$lockdir")" = "$uid:700:directory" ] || exit 1
-# Use the registered working directory and project as the shared daemon lock.
-lock=$(printf '%s\n%s\n' "$directory" "$project" | sha256sum)
+# Compose project names share the same namespace on the local daemon.
+lock=$(printf '%s\n' "$project" | sha256sum)
 lockfile="$lockdir/${lock%% *}.lock"
 [ ! -L "$lockfile" ] || exit 1
 exec 9>>"$lockfile"
@@ -93,7 +93,7 @@ observe() {
         select(.Config.Labels["com.docker.compose.project"] == $p and
                .Config.Labels["com.docker.compose.service"] == $s and
                .Config.Labels["com.docker.compose.project.working_dir"] == $d and
-               .Config.Labels["com.docker.compose.oneoff"] != "True") |
+               ((.Config.Labels["com.docker.compose.oneoff"] // "") | ascii_downcase) != "true") |
         {id:.Id, config:.Image, image:.Config.Image, state:.State.Status,
          health:(.State.Health.Status // ""), registration:(.Config.Labels["io.serverupdateops.compose.registration"] // "")}'
 }

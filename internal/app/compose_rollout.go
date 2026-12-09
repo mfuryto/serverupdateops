@@ -219,9 +219,14 @@ func (a App) checkComposeJob(digest string) (ComposePlanRecord, ComposeRollout, 
 		if err != nil {
 			return err
 		}
-		for _, entry := range records.Entries {
-			if sameComposeProject(entry, job) && entry.CreatedAt.After(job.CreatedAt) &&
-				(entry.Service == job.Service || unresolvedComposeState(entry.State)) {
+		index := slices.IndexFunc(records.Entries, func(entry ComposeRollout) bool {
+			return entry.PlanDigest == job.PlanDigest
+		})
+		if index < 0 {
+			return ErrComposeRolloutMissing
+		}
+		for _, entry := range records.Entries[index+1:] {
+			if sameComposeProject(entry, job) && (entry.Service == job.Service || unresolvedComposeState(entry.State)) {
 				return ErrComposeRolloutExists
 			}
 		}
@@ -287,7 +292,11 @@ func (a App) withComposeController(run func() error) error {
 }
 
 func (a App) saveComposeJob(job *ComposeRollout) error {
-	job.UpdatedAt = time.Now().UTC()
+	now := time.Now().UTC()
+	if now.Before(job.UpdatedAt) {
+		return ErrPlanExpired
+	}
+	job.UpdatedAt = now
 	return a.updateComposeRollouts(func(jobs *[]ComposeRollout) error {
 		for i, existing := range *jobs {
 			if existing.PlanDigest == job.PlanDigest {

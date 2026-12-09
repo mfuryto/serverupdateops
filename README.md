@@ -9,8 +9,9 @@ The local configuration and state foundation includes a scriptable CLI and an
 interactive status view. Initial Phase 2 work adds explicit inventory
 registration and read-only SSH discovery. The first Phase 3 slice adds
 [read-only APT assessment](docs/apt-assessment.md) for explicitly selected
-packages. Phase 4 starts with [local update plans and approval](docs/update-plans.md).
-Package execution and Docker and Compose operations are planned for later work.
+packages. Phase 4 adds [approved APT rollouts](docs/update-plans.md), with canary
+verification and interruption reconciliation. Docker and Compose operations
+are planned for later work.
 
 ## Run locally
 

@@ -12,6 +12,7 @@ import (
 
 	"github.com/mfuryto/serverupdateops/internal/app"
 	"github.com/mfuryto/serverupdateops/internal/discovery"
+	"github.com/mfuryto/serverupdateops/internal/rolloutwire"
 )
 
 func TestCloudVMProbe(t *testing.T) {
@@ -128,10 +129,14 @@ func TestCloudVMProbe(t *testing.T) {
 			if _, err := a.ApprovePlan(ctx, executable.Digest, ssh); err != nil {
 				t.Fatalf("approve executable plan: %v", err)
 			}
-			job, err := a.StartRollout(ctx, []string{executable.Digest}, ssh)
-			if err != nil || len(job.Hosts) != 1 || job.Hosts[0].State != "verified" ||
+			job, err := a.StartRollout(ctx, []string{executable.Digest}, lostVMReply{ssh})
+			if !errors.Is(err, app.ErrRolloutPaused) || len(job.Hosts) != 1 || job.Hosts[0].State != "unknown" {
+				t.Fatalf("simulated lost canary reply: %+v (%v)", job, err)
+			}
+			job, err = a.ReconcileRollout(ctx, job.ID, ssh)
+			if err != nil || job.Hosts[0].State != "verified" ||
 				job.Hosts[0].Result == nil || !job.Hosts[0].Result.NewInvocation {
-				t.Fatalf("isolated canary upgrade: %+v (%v)", job, err)
+				t.Fatalf("isolated canary upgrade reconciliation: %+v (%v)", job, err)
 			}
 			upgraded, err := a.AssessAPT(ctx, "vm", "serverupdateops-rollout-fixture:amd64", ssh)
 			if err != nil || upgraded.Assessment.Installed != "2.0" {
@@ -149,4 +154,24 @@ func TestCloudVMProbe(t *testing.T) {
 		case <-time.After(2 * time.Second):
 		}
 	}
+}
+
+type lostVMReply struct{ discovery.SSH }
+
+func (l lostVMReply) PinHostKey(key string) (discovery.PinnedAPT, error) {
+	pinned, err := l.SSH.PinHostKey(key)
+	if err != nil {
+		return nil, err
+	}
+	return lostVMTransaction{pinned}, nil
+}
+
+type lostVMTransaction struct{ discovery.PinnedAPT }
+
+func (l lostVMTransaction) RunAPTTransaction(ctx context.Context, destination, bastion string, req rolloutwire.Request) (rolloutwire.Result, error) {
+	result, err := l.PinnedAPT.RunAPTTransaction(ctx, destination, bastion, req)
+	if err == nil && req.Operation == "apply" && result.Status == "verified" {
+		return rolloutwire.Result{}, context.DeadlineExceeded
+	}
+	return result, err
 }

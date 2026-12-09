@@ -42,6 +42,8 @@ func runCompose(ctx context.Context, args []string, output, diagnostics io.Write
 		return invalidCommand(diagnostics)
 	}
 	switch args[0] {
+	case "plan":
+		return runComposePlan(ctx, args[1:], output, diagnostics, transport)
 	case "compare":
 		return runImageComparison(ctx, "compose", args[1:], output, diagnostics,
 			func(ctx context.Context, a app.App, fields []string, resolver registry.Resolver) (app.ImageComparison, error) {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"testing"
 	"time"
 
@@ -41,21 +42,31 @@ func TestCloudVMProbe(t *testing.T) {
 				t.Fatalf("unexpected VM facts: %+v", facts)
 			}
 			t.Logf("verified unprivileged probe in %s %s on %s, kernel %s", facts.OSID, facts.OSVersion, facts.Architecture, facts.Kernel)
-			var pkg discovery.APTAssessment
+			// Cloud-init can still be seeding the local APT lists after SSH
+			// is ready. Avoid racing its APT process on a slow emulated guest.
 			for {
-				result, err := a.AssessAPT(ctx, "vm", "dpkg:amd64", ssh)
-				if err != nil {
-					t.Fatalf("native APT assessment: %v", err)
-				}
-				pkg = result.Assessment
-				if pkg.Candidate == "99:1.0+fixture" {
+				attempt, stop := context.WithTimeout(ctx, 10*time.Second)
+				err := exec.CommandContext(attempt, "ssh", "-n", "-F", config,
+					"-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+					"-o", "ConnectTimeout=5", "--", "fixture-vm",
+					"test -f /run/serverupdateops-fixture-ready").Run()
+				stop()
+				if err == nil {
 					break
 				}
 				select {
 				case <-ctx.Done():
-					t.Fatalf("cloud-init did not seed signed local APT metadata: %+v", pkg)
+					t.Fatal("cloud-init did not finish seeding local signed APT metadata")
 				case <-time.After(2 * time.Second):
 				}
+			}
+			assessment, err := a.AssessAPT(ctx, "vm", "dpkg:amd64", ssh)
+			if err != nil {
+				t.Fatalf("native APT assessment: %v", err)
+			}
+			pkg := assessment.Assessment
+			if pkg.Candidate != "99:1.0+fixture" {
+				t.Fatalf("unexpected seeded candidate: %+v", pkg)
 			}
 			if pkg.DPKG == nil || pkg.DPKG.Architecture != "amd64" || pkg.Installed == "" ||
 				pkg.CandidatePriority == nil || pkg.Support.Distribution != os.Getenv("SERVERUPDATEOPS_VM_OS") ||

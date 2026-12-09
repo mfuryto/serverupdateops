@@ -137,7 +137,7 @@ seed_file() {
       seed_file "$fixture/$repo/dists/$distribution/$entry" "$fixture_root/$repo/dists/$distribution/$entry"
     done
   done
-  printf 'runcmd:\n  - [apt-get, -o, "Dir::Etc::sourcelist=%s", -o, "Dir::Etc::sourceparts=-", -o, "APT::Get::List-Cleanup=0", update]\n' "$sources"
+  printf 'runcmd:\n  - >-\n    apt-get -o Dir::Etc::sourcelist=%s -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 update && touch /run/serverupdateops-fixture-ready\n' "$sources"
 } >> "$fixture/user-data"
 
 printf 'instance-id: serverupdateops-fixture\nlocal-hostname: serverupdateops-fixture\n' > "$fixture/meta-data"

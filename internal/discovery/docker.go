@@ -11,9 +11,9 @@ import (
 	"strings"
 )
 
-const dockerContainerFormat = `{{.Image}} {"id":{{json .Id}},"name":{{json .Name}},"image_reference":{{json .Config.Image}},"image_id":{{json .Image}},"state":{{json .State.Status}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}""{{end}},"restart_policy":{{json .HostConfig.RestartPolicy.Name}},"compose_project":{{json (index .Config.Labels "com.docker.compose.project")}},"compose_service":{{json (index .Config.Labels "com.docker.compose.service")}}}`
+const dockerContainerFormat = `{{.Image}} "name":{{json .Name}},"image_reference":{{json .Config.Image}},"image_id":{{json .Image}},"state":{{json .State.Status}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}""{{end}},"restart_policy":{{json .HostConfig.RestartPolicy.Name}},"compose_project":{{json (index .Config.Labels "com.docker.compose.project")}},"compose_service":{{json (index .Config.Labels "com.docker.compose.service")}}}`
 const dockerRuntimeFormat = `{"client_version":{{json .Client.Version}},"engine_version":{{json .Server.Version}},"api_version":{{json .Server.APIVersion}},"os":{{json .Server.Os}},"architecture":{{json .Server.Arch}}}`
-const dockerImageFormat = `{"id":{{json .Id}},"os":{{json .Os}},"architecture":{{json .Architecture}},"variant":{{json .Variant}},"repo_digests":{{json .RepoDigests}}}`
+const dockerImageFormat = `"os":{{json .Os}},"architecture":{{json .Architecture}},"variant":{{json .Variant}},"repo_digests":{{json .RepoDigests}}}`
 
 // These commands address the daemon on the SSH host only. The templates
 // select fields without transmitting entire inspect documents.
@@ -45,13 +45,13 @@ for id do
   digest=${image#sha256:}
   [ "$image" != "$digest" ] && [ "${#digest}" -eq 64 ] || exit 1
   case "$digest" in *[!a-f0-9]*) exit 1;; esac
-  printf 'container\t%s\n' "${row#* }"
+  printf 'container\t{"id":"%s",%s\n' "$id" "${row#* }"
   case " $images " in
     *" $image "*) ;;
     *)
       images="$images $image"
       if info=$(docker_local image inspect --format '` + dockerImageFormat + `' -- "$image"); then
-        printf 'image\t%s\n' "$info"
+        printf 'image\t{"id":"%s",%s\n' "$image" "$info"
       else
         printf 'missing_image\t%s\n' "$image"
       fi

@@ -39,6 +39,21 @@ func TestCloudVMProbe(t *testing.T) {
 				t.Fatalf("unexpected VM facts: %+v", facts)
 			}
 			t.Logf("verified unprivileged probe in %s %s on %s, kernel %s", facts.OSID, facts.OSVersion, facts.Architecture, facts.Kernel)
+			result, err := a.AssessAPT(ctx, "vm", "dpkg:amd64", ssh)
+			if err != nil {
+				t.Fatalf("native APT assessment: %v", err)
+			}
+			pkg := result.Assessment
+			if pkg.DPKG == nil || pkg.DPKG.Architecture != "amd64" || pkg.Installed == "" ||
+				pkg.Candidate == "" || pkg.CandidatePriority == nil {
+				t.Fatalf("incomplete native APT evidence: %+v", pkg)
+			}
+			t.Logf("verified native APT policy for dpkg:amd64, installed %s, candidate %s", pkg.Installed, pkg.Candidate)
+			missing, err := a.AssessAPT(ctx, "vm", "serverupdateops-nonexistent-fixture", ssh)
+			if err != nil || missing.Assessment.DPKG != nil || missing.Assessment.Candidate != "" {
+				t.Fatalf("unexpected missing package evidence: %+v (%v)", missing.Assessment, err)
+			}
+
 			return
 		}
 		if errors.Is(err, discovery.ErrKeyChanged) || errors.Is(err, discovery.ErrFacts) {

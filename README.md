@@ -7,8 +7,10 @@ Discover → Assess → Prioritize → Plan → Patch → Verify
 
 The local configuration and state foundation includes a scriptable CLI and an
 interactive status view. Initial Phase 2 work adds explicit inventory
-registration and read-only SSH discovery. Package maintenance and Docker and
-Compose operations are planned for later phases.
+registration and read-only SSH discovery. The first Phase 3 slice adds
+[read-only APT assessment](docs/apt-assessment.md) for explicitly selected
+packages. Package maintenance and Docker and Compose operations are planned
+for later phases.
 
 ## Run locally
 

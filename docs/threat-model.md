@@ -47,7 +47,11 @@ multi-store transaction or tamper-evidence guarantee.
 Treat the browser origin and operator workstation as separate boundaries.
 The [dashboard security model](browser.md#security-boundary) restricts the
 listener and Host header to loopback, requires an in-memory bearer code,
-and checks request origins. Scope browser-triggered work to inventory IDs
-and typed, read-only probes. Test cross-origin requests, rejected host
-headers, malformed input, unauthorized inventory reads and overlapping
-assessments. The OS account and configured SSH identities remain trusted.
+and checks request origins. Authenticated registration can add a validated
+local inventory entry. Connecting to the resulting route requires a
+separate user action and SSH host-key verification. Scope browser-triggered
+host operations to inventory IDs and typed, read-only probes. Test
+cross-origin requests, rejected host headers, malformed input, unauthorized
+inventory reads and writes, and overlapping assessments. The user service
+holds its access code in a private runtime file. The OS account and
+configured SSH identities remain trusted.

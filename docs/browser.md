@@ -1,19 +1,49 @@
 # Local browser dashboard
 
 Run the dashboard on the Linux workstation that has OpenSSH access to the
-servers. Open the printed loopback URL in a browser on the same workstation
-and enter the access code printed in the terminal. Stop the dashboard with
-Ctrl+C.
+servers. Open `http://127.0.0.1:8765/` in a browser on the same workstation
+and enter the access code printed in the terminal. Stop a foreground
+dashboard with Ctrl+C.
 
 ```sh
 serverupdateops web
 ```
 
-The dashboard reads the existing inventory. Register SSH aliases explicitly
-with [the inventory CLI](inventory-and-ssh.md). Select a host and run an
-assessment to read installed Debian or Ubuntu package versions and the
-three active Linux kernel settings in the
-[configuration profile](configuration-assessment.md).
+If port 8765 is in use, choose a different loopback port with
+`serverupdateops web --port PORT`.
+
+## Run at login
+
+On a workstation with a running systemd user session, install the program
+as `~/.local/bin/serverupdateops` and run:
+
+```sh
+~/.local/bin/serverupdateops web install-service
+~/.local/bin/serverupdateops web code
+```
+
+Open `http://127.0.0.1:8765/`. A systemd user unit starts the dashboard on
+login under your account and keeps its access code in a private runtime
+file. Use `web code` to retrieve it. Restarting the service rotates the
+code. After replacing the binary, restart the service with
+`systemctl --user restart serverupdateops-web.service`. To stop it and
+disable startup, run `systemctl --user disable --now serverupdateops-web.service`.
+
+The user service uses the systemd user manager's environment. If your
+OpenSSH agent is available only in the terminal, run
+`systemctl --user import-environment SSH_AUTH_SOCK` from the session where
+the agent works, then restart the service.
+
+## Register and assess a server
+
+In **Inventory**, select **Add server**. Give the server a unique host ID
+and an OpenSSH alias or IP address. Optional fields include a bastion,
+environment, groups and tags. Registration saves the route to the local
+inventory. Select **Run assessment** to connect and read installed Debian
+or Ubuntu package versions and the active Linux kernel settings in the
+[configuration profile](configuration-assessment.md). Prepare authentication
+and enroll each SSH host key through a trusted channel as described in the
+[inventory and SSH guide](inventory-and-ssh.md).
 
 Package matching uses the cached official vendor snapshot. Prepare it with
 `serverupdateops intelligence fetch DISTRIBUTION CODENAME` as a separate
@@ -28,7 +58,7 @@ describes a vendor fix, and available APT candidates require a separate
 
 ## Security boundary
 
-The dashboard binds to `127.0.0.1` on a system-selected port. It requires
+The dashboard binds to `127.0.0.1` on port 8765 by default. It requires
 an unprivileged local account and a random 256-bit access code for every
 inventory or assessment request. The browser holds the code in page memory
 and sends it as a bearer credential. URLs, cookies and browser storage
@@ -36,15 +66,17 @@ carry no access code. HTTP responses use `Cache-Control: no-store`.
 Keep the terminal access code private.
 
 The HTTP listener accepts only its literal loopback host and port.
-Assessment requests require the matching browser origin, a valid code and
-a bounded JSON body containing a registered host ID. The browser interface
+Registration and assessment requests require the matching browser origin,
+a valid code and a bounded JSON body. Registration uses the same local
+validation and atomic storage as the CLI and rejects duplicate IDs.
+Assessments only accept registered host IDs. The browser interface
 uses bundled assets with a restrictive content security policy and does
 not permit framing or cross-origin reads. It starts one assessment at a
 time and uses the existing bounded read-only SSH probes with strict
 host-key checking, noninteractive authentication and no agent forwarding.
 
-The browser cannot enroll destinations, supply SSH commands, change
-configuration, refresh feeds, approve plans or run a rollout. OpenSSH
+The browser can register local inventory entries and run read-only
+assessments. SSH commands are fixed by the Go application. OpenSSH
 uses credentials available to the local operating-system account. A
 compromised workstation, browser extension, operator account or local
 SSH configuration can compromise that boundary. Keep the dashboard on

@@ -37,6 +37,9 @@ input { min-width: 0; padding: .6rem .75rem; color: var(--ink); background: #fff
 .workspace { display: grid; grid-template-columns: minmax(15rem, 19rem) minmax(0, 1fr); min-height: calc(100vh - 60px); }
 .inventory { padding: 1.6rem 1.15rem; background: #eaf0f4; border-right: 1px solid var(--line); }
 .section-heading, .detail-header { display: flex; justify-content: space-between; align-items: center; gap: .8rem; }
+.inventory .section-heading { flex-wrap: wrap; }
+.inventory-actions, .dialog-actions { display: flex; flex-wrap: wrap; gap: .45rem; }
+.dialog-actions { justify-content: flex-end; }
 .muted { color: var(--muted); }
 .inventory > .muted { margin: .55rem 0 .9rem; font-size: .88rem; }
 .hosts { list-style: none; padding: 0; margin: 0; display: grid; gap: .35rem; }
@@ -71,6 +74,13 @@ td small { display: block; color: var(--muted); }
 .pill[data-priority="medium"], .pill[data-priority="review"] { background: #fff0d1; color: #674708; }
 .pill[data-priority="pass"] { background: #def1e9; color: #075642; }
 #configuration-view, #findings-empty { margin-top: .65rem; }
+dialog { width: min(30rem, calc(100% - 2rem)); max-height: calc(100% - 2rem); border: 1px solid var(--line); border-radius: .8rem; padding: 1.4rem; color: var(--ink); }
+dialog::backdrop { background: #14263980; }
+dialog > p { margin: .45rem 0 1rem; }
+dialog form, .host-options { display: grid; gap: .5rem; }
+dialog details { margin: .4rem 0; }
+dialog summary { cursor: pointer; font-weight: 650; }
+.host-options { margin-top: .6rem; }
 @media (max-width: 760px) {
   .workspace { grid-template-columns: 1fr; }
   .inventory { border-right: 0; border-bottom: 1px solid var(--line); }

@@ -96,6 +96,11 @@ func TestBrowserRequestBoundaries(t *testing.T) {
 		{"no CORS preflight", http.MethodOptions, "/api/assessment", "", nil, http.StatusMethodNotAllowed},
 		{"no rollout endpoint", http.MethodPost, "/api/rollout", "", nil, http.StatusNotFound},
 		{"no inventory writes", http.MethodPost, "/api/inventory", "", nil, http.StatusMethodNotAllowed},
+		{"unauthenticated registration", http.MethodPost, "/api/inventory/hosts", `{"id":"new","destination":"new-target"}`, func(r *http.Request) { r.Header.Del("Authorization") }, http.StatusUnauthorized},
+		{"registration from another origin", http.MethodPost, "/api/inventory/hosts", `{"id":"new","destination":"new-target"}`, func(r *http.Request) { r.Header.Set("Origin", "http://127.0.0.1:9001") }, http.StatusForbidden},
+		{"registration without origin", http.MethodPost, "/api/inventory/hosts", `{"id":"new","destination":"new-target"}`, func(r *http.Request) { r.Header.Del("Origin") }, http.StatusForbidden},
+		{"registration rejects extra fields", http.MethodPost, "/api/inventory/hosts", `{"id":"new","destination":"new-target","command":"id"}`, nil, http.StatusBadRequest},
+		{"registration rejects option-like destination", http.MethodPost, "/api/inventory/hosts", `{"id":"new","destination":"-oProxyCommand"}`, nil, http.StatusBadRequest},
 		{"code cannot travel in query", http.MethodGet, "/api/inventory?code=synthetic-code", "", nil, http.StatusBadRequest},
 		{"unregistered host", http.MethodPost, "/api/assessment", `{"host_id":"example.invalid"}`, nil, http.StatusBadRequest},
 		{"no command or destination input", http.MethodPost, "/api/assessment", `{"host_id":"fixture","destination":"example.invalid","command":"id"}`, nil, http.StatusBadRequest},
@@ -127,6 +132,36 @@ func TestBrowserRequestBoundaries(t *testing.T) {
 	}
 	if probe.calls != 0 {
 		t.Fatalf("rejected requests started %d probes", probe.calls)
+	}
+	inventory, err := d.app.Inventory()
+	if err != nil || len(inventory.Hosts) != 1 || inventory.Hosts[0].ID != "fixture" {
+		t.Fatalf("rejected requests changed the local inventory: %+v (%v)", inventory, err)
+	}
+}
+
+func TestRegisterHostWithoutConnecting(t *testing.T) {
+	d, probe := newFixture(t)
+	w := httptest.NewRecorder()
+	d.ServeHTTP(w, authenticatedRequest(http.MethodPost, "/api/inventory/hosts",
+		`{"id":"new-host","destination":"new-target","bastion":"new-jump","environment":"lab","groups":["web"],"tags":["synthetic"]}`))
+	if w.Code != http.StatusCreated {
+		t.Fatalf("registration response: %d %s", w.Code, w.Body)
+	}
+	var result app.Host
+	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || result.ID != "new-host" {
+		t.Fatalf("registration response: %+v (%v)", result, err)
+	}
+
+	duplicate := httptest.NewRecorder()
+	d.ServeHTTP(duplicate, authenticatedRequest(http.MethodPost, "/api/inventory/hosts", `{"id":"new-host","destination":"different-target"}`))
+	host, err := d.app.Host("new-host")
+	if duplicate.Code != http.StatusConflict || err != nil || host.Destination != "new-target" ||
+		host.Bastion != "new-jump" || host.Environment != "lab" || len(host.Groups) != 1 || host.Groups[0] != "web" ||
+		len(host.Tags) != 1 || host.Tags[0] != "synthetic" {
+		t.Fatalf("duplicate response %d, persisted host %+v (%v)", duplicate.Code, host, err)
+	}
+	if probe.calls != 0 {
+		t.Fatalf("registration started %d probes", probe.calls)
 	}
 }
 

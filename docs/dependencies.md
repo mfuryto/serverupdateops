@@ -36,3 +36,8 @@ The supported wire formats follow the [OCI Distribution Specification](https://g
 [Distribution token authentication](https://distribution.github.io/distribution/spec/auth/token/),
 and the [Docker credential helper protocol](https://docs.docker.com/reference/cli/docker/login/).
 Credential helpers are supplied by the operator and are never bundled.
+
+Phase 7 uses an optional, preinstalled Trivy executable for local OCI scans.
+The controller supplies a pre-fetched schema 2 database on demand. See
+[container image and SBOM evidence](image-assessment.md) for staging and
+freshness policy. Syft and Grype are optional comparison tools for tests.

@@ -37,3 +37,12 @@ func TestImageAssessmentCLI(t *testing.T) {
 		t.Fatalf("unsafe path returned %d, stdout %s, stderr %s", code, &output, &diagnostics)
 	}
 }
+
+func TestScanCLIRejectsMutableImageReference(t *testing.T) {
+	var output, diagnostics bytes.Buffer
+	code := run(t.Context(), []string{"image", "scan", "--db-dir", t.TempDir(), "fixture:latest", t.TempDir()},
+		strings.NewReader(""), &output, &diagnostics)
+	if code != 1 || output.Len() != 0 || !strings.Contains(diagnostics.String(), imageassessment.ErrDigest.Error()) {
+		t.Fatalf("mutable image scan returned %d, stdout %s, stderr %s", code, &output, &diagnostics)
+	}
+}

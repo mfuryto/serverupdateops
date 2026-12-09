@@ -13,7 +13,7 @@ packages. Phase 4 adds [approved APT rollouts](docs/update-plans.md), with canar
 verification and interruption reconciliation.
 Phase 5 adds [Docker inventory, Compose registration and registry comparison](docs/docker-inventory.md).
 Phase 6 adds [vendor vulnerability feeds, signed offline import, and installed package matching](docs/intelligence.md).
-Phase 7 starts with [local CycloneDX image and SBOM evidence](docs/image-assessment.md).
+Phase 7 adds [verified offline OCI image scans and CycloneDX evidence](docs/image-assessment.md).
 
 ## Run locally
 

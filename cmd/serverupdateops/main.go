@@ -65,6 +65,8 @@ const help = `Usage: serverupdateops <command>
                     Show the active vendor snapshot and freshness
   intelligence assess [--feed FEED] ID
                     Match installed packages locally against active intelligence
+  image scan --db-dir DIR SHA256_DIGEST OCI_LAYOUT
+                    Verify a platform manifest and scan it with a fresh offline Trivy database
   image assess SHA256_DIGEST FILE|-
                     Read local CycloneDX image and vulnerability evidence
   sbom inspect FILE|-
@@ -79,7 +81,7 @@ func main() {
 	stop := func() {}
 	if len(args) >= 2 && ((args[0] == "inventory" && args[1] == "discover") ||
 		(args[0] == "apt" && args[1] == "assess") ||
-		(args[0] == "plan" && (args[1] == "create" || args[1] == "approve")) || args[0] == "rollout" || args[0] == "docker" || args[0] == "compose" || args[0] == "intelligence") {
+		(args[0] == "plan" && (args[1] == "create" || args[1] == "approve")) || args[0] == "rollout" || args[0] == "docker" || args[0] == "compose" || args[0] == "intelligence" || args[0] == "image") {
 		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	}
 	status := run(ctx, args, os.Stdin, os.Stdout, os.Stderr)
@@ -110,7 +112,7 @@ func run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 		return runIntelligence(ctx, args[1:], input, output, diagnostics)
 	}
 	if len(args) != 0 && (args[0] == "image" || args[0] == "sbom") {
-		return runImageAssessment(args, input, output, diagnostics)
+		return runImageAssessment(ctx, args, input, output, diagnostics)
 	}
 	command := strings.Join(args, " ")
 	switch command {

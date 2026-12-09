@@ -138,5 +138,5 @@ evidence. Runtime state, service health and package build provenance require
 separate evidence. Third-party builds can share vendor names and versions.
 Unmatched packages, missing feeds and skipped rules do not establish that
 a system is free of vulnerabilities. `coverage` and `freshness` describe
-how to interpret each assessment. Automatic refresh, container/SBOM
-assessment and runtime verification are outside this workflow.
+how to interpret each assessment. See [container image and SBOM evidence](image-assessment.md)
+for the separate image workflow.

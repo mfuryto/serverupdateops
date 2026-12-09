@@ -53,13 +53,19 @@ func run(args []string, input io.Reader, output io.Writer) error {
 			!time.Now().Before(request.ExpiresAt) {
 			return errors.New("invalid or expired guard")
 		}
-		return validateActions(input, request.Change)
+		if err := validateActions(input, request.Change); err != nil {
+			return err
+		}
+		if !artifactMatches(request.Change) {
+			return errors.New("artifact changed before dpkg")
+		}
+		return nil
 	}
 	var request rolloutwire.Request
 	if len(args) != 0 || readJSON(input, &request) != nil || !request.Valid() {
 		return errors.New("invalid request")
 	}
-	result := rolloutwire.Result{Version: 1, Plan: request.Plan, Status: "denied"}
+	result := rolloutwire.Result{Version: 1, Plan: request.Plan, Status: "denied", Reason: "policy"}
 	if !authorized(request.Change) || !protectedDirectory(baseDir) {
 		return json.NewEncoder(output).Encode(result)
 	}
@@ -92,18 +98,24 @@ func run(args []string, input io.Reader, output io.Writer) error {
 			blocked = blocked || previous.Result.Status != "verified"
 		}
 		if request.Operation == "status" {
-			result.Status = "unknown"
+			result.Status, result.Reason = "unknown", "missing_receipt"
 			return nil
 		}
 		if blocked || !time.Now().Before(request.ExpiresAt) || request.ExpiresAt.After(time.Now().Add(31*time.Minute)) {
+			result.Reason = "expired_or_blocked"
 			return nil
 		}
 		invocation := serviceInvocation(request.Change.Service)
-		if invocation == "" || !healthyPackage(request.Change, request.Change.Installed) ||
-			!artifactMatches(request.Change) || !nativeUpgrade(request.Change) {
+		if invocation == "" || !installedPackage(request.Change, request.Change.Installed) ||
+			!auditClean() || !nativeUpgrade(request.Change) {
+			result.Reason = "baseline"
 			return nil
 		}
-		result.Status = "unknown"
+		if !artifactMatches(request.Change) {
+			result.Reason = "artifact"
+			return nil
+		}
+		result.Status, result.Reason = "unknown", "apt_incomplete"
 		current := entry{Request: request, Invocation: invocation, Result: result}
 		entries = append(entries, current)
 		if err := save(tx, entries); err != nil {
@@ -224,12 +236,13 @@ func nativeUpgrade(change rolloutwire.Change) bool {
 		command("/usr/bin/dpkg", "--compare-versions", change.Candidate, "gt", change.Installed).Run() == nil
 }
 
-func healthyPackage(change rolloutwire.Change, version string) bool {
+func installedPackage(change rolloutwire.Change, version string) bool {
 	selector := change.Package + ":" + change.Architecture
 	out, err := command("/usr/bin/dpkg-query", "-W", "-f=${Version}\\n${db:Status-Abbrev}", "--", selector).Output()
-	if err != nil || string(out) != version+"\nii " {
-		return false
-	}
+	return err == nil && string(out) == version+"\nii "
+}
+
+func auditClean() bool {
 	audit, err := command("/usr/bin/dpkg", "--audit").Output()
 	return err == nil && strings.TrimSpace(string(audit)) == ""
 }
@@ -259,12 +272,19 @@ func verify(current entry) rolloutwire.Result {
 	change := current.Request.Change
 	invocation := serviceInvocation(change.Service)
 	result := rolloutwire.Result{
-		Version: 1, Plan: current.Request.Plan, Status: "failed",
-		PackageInstalled: healthyPackage(change, change.Candidate),
-		ServiceActive:    invocation != "", NewInvocation: invocation != "" && invocation != current.Invocation,
+		Version: 1, Plan: current.Request.Plan, Status: "failed", Reason: "verification",
+		PackageInstalled: installedPackage(change, change.Candidate), DPKGAuditClean: auditClean(),
+		ServiceActive: invocation != "", NewInvocation: invocation != "" && invocation != current.Invocation,
 	}
-	if result.PackageInstalled && result.ServiceActive && result.NewInvocation {
-		result.Status = "verified"
+	_, rebootErr := os.Stat("/run/reboot-required")
+	result.RebootRequired = rebootErr == nil
+	if result.PackageInstalled && result.ServiceActive && result.NewInvocation && result.DPKGAuditClean {
+		switch {
+		case result.RebootRequired:
+			result.Status, result.Reason = "needs_reboot", ""
+		case errors.Is(rebootErr, os.ErrNotExist):
+			result.Status, result.Reason = "verified", ""
+		}
 	}
 	return result
 }
@@ -303,7 +323,8 @@ func apply(request rolloutwire.Request) error {
 }
 
 func validateActions(reader io.Reader, change rolloutwire.Change) error {
-	scanner := bufio.NewScanner(io.LimitReader(reader, 1<<20))
+	limited := &io.LimitedReader{R: reader, N: 1<<20 + 1}
+	scanner := bufio.NewScanner(limited)
 	if !scanner.Scan() || scanner.Text() != "VERSION 3" {
 		return errors.New("APT hook did not provide version 3 actions")
 	}
@@ -326,7 +347,7 @@ func validateActions(reader io.Reader, change rolloutwire.Change) error {
 			return errors.New("APT action outside the approved transaction")
 		}
 	}
-	if scanner.Err() != nil || !unpacked || !configured {
+	if scanner.Err() != nil || limited.N == 0 || !unpacked || !configured {
 		return errors.New("incomplete APT transaction")
 	}
 	return nil

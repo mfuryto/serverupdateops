@@ -88,7 +88,7 @@ func (a App) StartRollout(ctx context.Context, digests []string, transport HostK
 				for _, previous := range existing.Hosts {
 					for _, next := range job.Hosts {
 						if previous.Plan == next.Plan || (previous.Host == next.Host &&
-							(previous.State == "dispatching" || previous.State == "unknown" || previous.State == "failed")) {
+							(previous.State == "dispatching" || previous.State == "unknown" || previous.State == "failed" || previous.State == "needs_reboot")) {
 							return errors.New("a plan is already reserved or the host has an unresolved transaction")
 						}
 					}
@@ -142,7 +142,7 @@ func (a App) advanceRollout(ctx context.Context, job *Rollout, transport HostKey
 			continue
 		case "unknown", "dispatching":
 			return ErrRolloutPaused
-		case "failed", "denied":
+		case "failed", "denied", "needs_reboot":
 			return ErrRolloutFailed
 		}
 		if err := ctx.Err(); err != nil {
@@ -308,7 +308,7 @@ func loadRollouts(tx local.Tx) ([]Rollout, error) {
 				if step.Result != nil {
 					return nil, ErrCorrupt
 				}
-			case "verified", "failed", "denied":
+			case "verified", "failed", "denied", "needs_reboot":
 				if step.Result == nil || step.Result.Status != step.State || !step.Result.Valid(step.Plan) {
 					return nil, ErrCorrupt
 				}

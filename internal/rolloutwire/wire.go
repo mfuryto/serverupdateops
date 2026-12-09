@@ -55,15 +55,25 @@ type Result struct {
 	PackageInstalled bool   `json:"package_version_verified"`
 	ServiceActive    bool   `json:"service_active"`
 	NewInvocation    bool   `json:"new_service_invocation"`
+	DPKGAuditClean   bool   `json:"dpkg_audit_clean"`
+	RebootRequired   bool   `json:"reboot_required"`
+	Reason           string `json:"reason,omitempty"`
 }
 
 func (r Result) Valid(plan string) bool {
 	if r.Version != 1 || r.Plan != plan {
 		return false
 	}
+	switch r.Reason {
+	case "", "policy", "expired_or_blocked", "baseline", "artifact", "apt_incomplete", "verification", "missing_receipt":
+	default:
+		return false
+	}
 	switch r.Status {
 	case "verified":
-		return r.PackageInstalled && r.ServiceActive && r.NewInvocation
+		return r.PackageInstalled && r.ServiceActive && r.NewInvocation && r.DPKGAuditClean && !r.RebootRequired
+	case "needs_reboot":
+		return r.RebootRequired
 	case "unknown", "failed", "denied":
 		return true
 	default:

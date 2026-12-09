@@ -101,7 +101,7 @@ outside the execution scope. Root owns package scripts and installed APT
 configuration as part of the remote trust boundary.
 
 The helper verifies the installed version and dpkg audit, and checks that the
-approved service is active with a new systemd invocation. The service must
+approved service is active with a new systemd invocation. A reboot-required marker stops the rollout for review. The service must
 already be active and the package must start a new invocation during its own
 upgrade. These observations do not establish the running binary's version, a
 CVE fix, or application-level health.

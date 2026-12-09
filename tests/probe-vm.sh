@@ -69,6 +69,43 @@ gpg --homedir "$keyring" --batch --armor --export > "$fixture/fixture.asc"
 fixture_root=/opt/serverupdateops-fixture
 sources=/etc/apt/sources.list.d/serverupdateops-fixture.list
 : > "$fixture/sources.list"
+# Build two versions of an inert package and the scoped Go helper on
+# the runner. Only disposable guests install these synthetic artifacts.
+CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$fixture/apt-helper" ./cmd/serverupdateops-apt-helper
+rollout_package=serverupdateops-rollout-fixture
+rollout_service=serverupdateops-fixture.service
+for revision in 1.0 2.0; do
+  root="$fixture/package-$revision"
+  mkdir -p "$root/DEBIAN" "$root/lib/systemd/system"
+  cat > "$root/DEBIAN/control" <<DATA
+Package: $rollout_package
+Version: $revision
+Architecture: amd64
+Maintainer: Synthetic fixture <fixture@example.invalid>
+Description: ServerUpdateOps rollout fixture
+DATA
+  cat > "$root/DEBIAN/postinst" <<'DATA'
+#!/bin/sh
+set -e
+systemctl daemon-reload
+systemctl restart serverupdateops-fixture.service
+DATA
+  chmod 0755 "$root/DEBIAN/postinst"
+  cat > "$root/lib/systemd/system/$rollout_service" <<'DATA'
+[Unit]
+Description=ServerUpdateOps synthetic service
+[Service]
+ExecStart=/bin/sleep infinity
+NoNewPrivileges=yes
+DATA
+  dpkg-deb --root-owner-group --build "$root" "$fixture/rollout-$revision.deb"
+done
+artifact=$(sha256sum "$fixture/rollout-2.0.deb" | cut -d' ' -f1)
+cat > "$fixture/rollout-policy.json" <<DATA
+{"schema_version":1,"allowed":[{"package":"$rollout_package","architecture":"amd64","installed":"1.0","candidate":"2.0","artifact_sha256":"$artifact","service":"$rollout_service"}]}
+DATA
+printf 'probe ALL=(root) NOPASSWD: /usr/libexec/serverupdateops-apt-helper ""\n' > "$fixture/sudoers"
+
 for repo in fresh stale; do
   published=$(date -uR)
   package=dpkg
@@ -89,6 +126,19 @@ Filename: pool/fixture.deb
 Size: 1
 
 DATA
+  if [[ "$repo" == fresh ]]; then
+    cat >> "$directory/$entry" <<DATA
+Package: $rollout_package
+Version: 2.0
+Architecture: amd64
+Maintainer: Synthetic fixture <fixture@example.invalid>
+Description: ServerUpdateOps rollout fixture
+Filename: pool/rollout-2.0.deb
+Size: $(wc -c < "$fixture/rollout-2.0.deb")
+SHA256: $artifact
+
+DATA
+  fi
   expiry=$(date -uR -d '6 days')
   cat > "$directory/Release" <<DATA
 Origin: $origin
@@ -126,18 +176,24 @@ package_update: false
 package_upgrade: false
 DATA
 seed_file() {
-  printf '  - path: %s\n    permissions: "0644"\n    encoding: b64\n    content: %s\n' "$2" "$(base64 -w0 "$1")"
+  printf '  - path: %s\n    permissions: "%s"\n    encoding: gzip+b64\n    content: %s\n' "$2" "${3:-0644}" "$(gzip -c "$1" | base64 -w0)"
 }
 {
   printf 'write_files:\n'
   seed_file "$fixture/fixture.asc" "$fixture_root/fixture.asc"
   seed_file "$fixture/sources.list" "$sources"
+  seed_file "$fixture/apt-helper" /usr/libexec/serverupdateops-apt-helper 0755
+  seed_file "$fixture/rollout-policy.json" /etc/serverupdateops/apt-rollout.json
+  seed_file "$fixture/sudoers" /etc/sudoers.d/serverupdateops-fixture 0440
+  seed_file "$fixture/rollout-1.0.deb" "$fixture_root/rollout-1.0.deb"
+  seed_file "$fixture/rollout-2.0.deb" "/var/lib/serverupdateops/apt-artifacts/$artifact.deb"
   for repo in fresh stale; do
     for entry in InRelease main/binary-amd64/Packages; do
       seed_file "$fixture/$repo/dists/$distribution/$entry" "$fixture_root/$repo/dists/$distribution/$entry"
     done
   done
-  printf 'runcmd:\n  - >-\n    apt-get -o Dir::Etc::sourcelist=%s -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 update && touch /run/serverupdateops-fixture-ready\n' "$sources"
+  printf 'runcmd:\n  - [dpkg, -i, %s/rollout-1.0.deb]\n' "$fixture_root"
+  printf '  - >-\n    apt-get -o Dir::Etc::sourcelist=%s -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 update && touch /run/serverupdateops-fixture-ready\n' "$sources"
 } >> "$fixture/user-data"
 
 printf 'instance-id: serverupdateops-fixture\nlocal-hostname: serverupdateops-fixture\n' > "$fixture/meta-data"
@@ -182,7 +238,8 @@ qemu-system-x86_64 -accel "$accel" -m 2048 -smp 2 -nodefaults \
   > "$fixture/qemu.log" 2>&1 &
 qemu_pid=$!
 if ! SERVERUPDATEOPS_VM_CONFIG="$fixture/ssh_config" SERVERUPDATEOPS_VM_OS="$1" \
-  SERVERUPDATEOPS_VM_VERSION="$version" go test ./cmd/serverupdateops -run '^TestCloudVMProbe$' -v -count=1; then
+  SERVERUPDATEOPS_VM_VERSION="$version" SERVERUPDATEOPS_VM_HOST_KEY="$host_public" \
+  SERVERUPDATEOPS_VM_ARTIFACT="$artifact" go test ./cmd/serverupdateops -run '^TestCloudVMProbe$' -v -count=1; then
   cat "$fixture/qemu.log" >&2
   if [[ -f "$fixture/serial.log" ]]; then tail -80 "$fixture/serial.log" >&2; fi
   exit 1

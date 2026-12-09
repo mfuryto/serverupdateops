@@ -14,6 +14,7 @@ import (
 
 	"github.com/mfuryto/serverupdateops/internal/discovery"
 	"github.com/mfuryto/serverupdateops/internal/local"
+	"github.com/mfuryto/serverupdateops/internal/rolloutwire"
 )
 
 const (
@@ -37,13 +38,35 @@ type APTPlanner interface {
 }
 
 type UpdatePlan struct {
-	SchemaVersion int         `json:"schema_version"`
-	Action        string      `json:"action"`
-	Target        PlanTarget  `json:"target"`
-	Package       PlanPackage `json:"package"`
-	SecurityOnly  bool        `json:"security_only"`
-	CreatedAt     time.Time   `json:"created_at"`
-	ExpiresAt     time.Time   `json:"expires_at"`
+	SchemaVersion int            `json:"schema_version"`
+	Action        string         `json:"action"`
+	Target        PlanTarget     `json:"target"`
+	Package       PlanPackage    `json:"package"`
+	SecurityOnly  bool           `json:"security_only"`
+	CreatedAt     time.Time      `json:"created_at"`
+	ExpiresAt     time.Time      `json:"expires_at"`
+	Execution     *ExecutionSpec `json:"execution,omitempty"`
+}
+
+type ExecutionSpec struct {
+	HostKey  string `json:"host_key"`
+	Artifact string `json:"artifact_sha256"`
+	Service  string `json:"service"`
+}
+
+type HostKeyPinner interface {
+	PinHostKey(string) (discovery.PinnedAPT, error)
+}
+
+func pinPlanTransport(spec *ExecutionSpec, transport APTPlanner) (APTPlanner, error) {
+	if spec == nil {
+		return transport, nil
+	}
+	pinner, ok := transport.(HostKeyPinner)
+	if !ok {
+		return nil, errors.New("transport cannot pin the approved SSH host key")
+	}
+	return pinner.PinHostKey(spec.HostKey)
 }
 
 type PlanTarget struct {
@@ -75,6 +98,18 @@ type PlanRecord struct {
 }
 
 func (a App) CreatePlan(ctx context.Context, id, selector string, securityOnly bool, transport APTPlanner) (PlanRecord, error) {
+	return a.CreatePlanWithExecution(ctx, id, selector, securityOnly, nil, transport)
+}
+
+func (a App) CreatePlanWithExecution(ctx context.Context, id, selector string, securityOnly bool, execution *ExecutionSpec, transport APTPlanner) (PlanRecord, error) {
+	if execution != nil && (!rolloutwire.ValidDigest(execution.Artifact) ||
+		!rolloutwire.ValidService(execution.Service) || rolloutwire.ValidateHostKey(execution.HostKey) != nil) {
+		return PlanRecord{}, errors.New("execution requires a valid Ed25519 host key, artifact SHA-256 and systemd service")
+	}
+	transport, err := pinPlanTransport(execution, transport)
+	if err != nil {
+		return PlanRecord{}, err
+	}
 	if err := discovery.ValidatePackage(selector); err != nil {
 		return PlanRecord{}, err
 	}
@@ -90,7 +125,10 @@ func (a App) CreatePlan(ctx context.Context, id, selector string, securityOnly b
 	now := time.Now().UTC()
 	plan := UpdatePlan{
 		SchemaVersion: planSchema, Action: "apt_upgrade", Target: target, Package: pkg, SecurityOnly: securityOnly,
-		CreatedAt: now, ExpiresAt: now.Add(planLifetime),
+		CreatedAt: now, ExpiresAt: now.Add(planLifetime), Execution: execution,
+	}
+	if execution != nil && !executionRequest(PlanRecord{Plan: plan}, "apply").Change.Valid() {
+		return PlanRecord{}, ErrPlanPackage
 	}
 	digest, err := digestPlan(plan)
 	if err != nil {
@@ -146,6 +184,10 @@ func (a App) ApprovePlan(ctx context.Context, digest string, transport APTPlanne
 	}
 	if host.Destination != plan.Target.Destination || host.Bastion != plan.Target.Bastion {
 		return PlanRecord{}, ErrPlanDrift
+	}
+	transport, err = pinPlanTransport(plan.Execution, transport)
+	if err != nil {
+		return PlanRecord{}, err
 	}
 	current, err := inspectUpgrade(ctx, plan.Target, plan.Package.Selector, plan.SecurityOnly, transport)
 	if err != nil {

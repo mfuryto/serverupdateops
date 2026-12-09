@@ -69,6 +69,15 @@ func TestOpenSSHDiscovery(t *testing.T) {
 	authorized := write("authorized_keys", "restrict "+clientPublic+"\n")
 	script := write("facts.sh", `#!/bin/sh
 case "$SSH_ORIGINAL_COMMAND" in
+  *'apt-cache'*'serverupdateops-apt-v1'*)
+    IFS= read -r selector
+    [ "$selector" = "synthetic:amd64" ] || exit 78
+    printf 'serverupdateops-apt-v1\namd64\nsynthetic\tamd64\t1.0-1\thi \nnewer\n'
+    printf 'synthetic:\n  Installed: 1.0-1\n  Candidate: 1.1-1\n  Version table:\n'
+    printf '     1.1-1 500\n        500 https://fixture:SECRET-CANARY@example.invalid stable/main amd64 Packages\n'
+    printf ' *** 1.0-1 100\n        100 /var/lib/dpkg/status\n'
+    exit 0
+    ;;
   *'serverupdateops-facts-v1'*'uname -m'*'/proc/uptime'*) ;;
   *) exit 77 ;;
 esac
@@ -171,6 +180,15 @@ MaxSessions 0
 				}
 				if result := call(clientConfig(clientKey, trusted, extra), 1, "discover", "via-jump"); !strings.Contains(result, "SSH host key could not be verified") {
 					t.Fatalf("unexpected untrusted bastion result: %s", result)
+				}
+				var aptOutput, aptErrors bytes.Buffer
+				if code := runAPT(context.Background(), []string{"assess", "via-jump", "synthetic:amd64"},
+					&aptOutput, &aptErrors, clientConfig(clientKey, both, extra)); code != 0 {
+					t.Fatalf("routed APT assessment failed: %s", &aptErrors)
+				}
+				if output := aptOutput.String(); !strings.Contains(output, `"candidate":"1.1-1"`) ||
+					!strings.Contains(output, `"held":true`) || strings.Contains(output, "SECRET-CANARY") {
+					t.Fatalf("unexpected APT output: %s", output)
 				}
 				a, err := app.FromEnvironment()
 				if err != nil {

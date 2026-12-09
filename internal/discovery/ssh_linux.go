@@ -35,25 +35,36 @@ type SSH struct {
 }
 
 func (s SSH) Discover(ctx context.Context, destination, bastion string) (Facts, error) {
-	if err := target.ValidateDestination(destination); err != nil {
+	output, err := s.run(ctx, destination, bastion, factsCommand, "")
+	if err != nil {
 		return Facts{}, err
+	}
+	return parseFacts(output)
+}
+
+func (s SSH) run(ctx context.Context, destination, bastion, command, input string) (string, error) {
+	if err := target.ValidateDestination(destination); err != nil {
+		return "", err
 	}
 	if bastion != "" {
 		if err := target.ValidateDestination(bastion); err != nil {
-			return Facts{}, err
+			return "", err
 		}
 	}
 	binary, err := exec.LookPath("ssh")
 	if err != nil {
-		return Facts{}, ErrUnavailable
+		return "", ErrUnavailable
 	}
 	binary, err = filepath.Abs(binary)
 	if err != nil {
-		return Facts{}, ErrUnavailable
+		return "", ErrUnavailable
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, binary, s.arguments(binary, destination, bastion)...)
+	cmd := exec.CommandContext(ctx, binary, s.arguments(binary, destination, bastion, command, input != "")...)
+	if input != "" {
+		cmd.Stdin = strings.NewReader(input)
+	}
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	cmd.Cancel = func() error {
@@ -71,17 +82,17 @@ func (s SSH) Discover(ctx context.Context, destination, bastion string) (Facts, 
 	err = cmd.Run()
 	switch {
 	case stdout.exceeded || stderr.exceeded:
-		return Facts{}, ErrOutput
+		return "", ErrOutput
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
-		return Facts{}, ErrTimeout
+		return "", ErrTimeout
 	case ctx.Err() != nil:
-		return Facts{}, ctx.Err()
+		return "", ctx.Err()
 	case errors.Is(err, exec.ErrNotFound):
-		return Facts{}, ErrUnavailable
+		return "", ErrUnavailable
 	case err != nil:
-		return Facts{}, classify(stderr.buffer.String(), err)
+		return "", classify(stderr.buffer.String(), err)
 	}
-	return parseFacts(stdout.buffer.String())
+	return stdout.buffer.String(), nil
 }
 
 func (s SSH) baseArguments() []string {
@@ -108,8 +119,12 @@ func (s SSH) baseArguments() []string {
 	return args
 }
 
-func (s SSH) arguments(binary, destination, bastion string) []string {
-	args := append(s.baseArguments(), "-n", "-o", "SessionType=default")
+func (s SSH) arguments(binary, destination, bastion, command string, hasInput bool) []string {
+	stdinNull := "yes"
+	if hasInput {
+		stdinNull = "no"
+	}
+	args := append(s.baseArguments(), "-o", "StdinNull="+stdinNull, "-o", "SessionType=default")
 	proxy := "none"
 	if bastion != "" {
 		jump := append([]string{binary}, s.baseArguments()...)
@@ -119,7 +134,7 @@ func (s SSH) arguments(binary, destination, bastion string) []string {
 		}
 		proxy = strings.Join(jump, " ") + " -W '[%h]:%p' -- " + quoteProxyArgument(bastion)
 	}
-	return append(args, "-o", "ProxyCommand="+proxy, "--", destination, factsCommand)
+	return append(args, "-o", "ProxyCommand="+proxy, "--", destination, command)
 }
 
 func quoteProxyArgument(value string) string {

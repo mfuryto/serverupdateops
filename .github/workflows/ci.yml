@@ -46,6 +46,9 @@ jobs:
       - name: Fuzz discovery evidence parsing
         run: go test ./internal/discovery -run '^$' -fuzz '^FuzzFacts$' -fuzztime 10s -parallel 2
 
+      - name: Fuzz APT evidence parsing
+        run: go test ./internal/discovery -run '^$' -fuzz '^FuzzAPT$' -fuzztime 10s -parallel 2
+
   vm-probe:
     name: Probe ${{ matrix.distro }} VM
     runs-on: ubuntu-24.04

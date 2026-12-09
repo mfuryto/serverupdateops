@@ -32,6 +32,8 @@ const help = `Usage: serverupdateops <command>
   inventory list    Print validated inventory JSON
   inventory discover ID
                     Collect read-only facts from a registered host
+  apt assess ID PACKAGE[:ARCH]
+                    Read installed package status and cached APT policy
   tui               Open the interactive local status view
   help              Show this help
 `
@@ -40,7 +42,8 @@ func main() {
 	args := os.Args[1:]
 	ctx := context.Background()
 	stop := func() {}
-	if len(args) >= 2 && args[0] == "inventory" && args[1] == "discover" {
+	if len(args) >= 2 && ((args[0] == "inventory" && args[1] == "discover") ||
+		(args[0] == "apt" && args[1] == "assess")) {
 		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	}
 	status := run(ctx, args, os.Stdin, os.Stdout, os.Stderr)
@@ -51,6 +54,9 @@ func main() {
 func run(ctx context.Context, args []string, input io.Reader, output, diagnostics io.Writer) int {
 	if len(args) != 0 && args[0] == "inventory" {
 		return runInventory(ctx, args[1:], input, output, diagnostics, discovery.SSH{})
+	}
+	if len(args) != 0 && args[0] == "apt" {
+		return runAPT(ctx, args[1:], output, diagnostics, discovery.SSH{})
 	}
 	command := strings.Join(args, " ")
 	switch command {

@@ -74,7 +74,7 @@ GitHub plan limits prevent equivalent enforcement.
    endpoints. Decide whether to support delegated root helpers alongside
    interactive elevation before enabling write operations.
 5. Approve selected datasets, distribution terms, and any scanner or dependency
-   bundled in packages. Keep a permanent project license pending approval.
+   bundled in packages. The owner selected GPL-3.0 for ServerUpdateOps.
 6. Set the review policy for promotion with the current GitHub plan. Approve
    central mode and official releases separately.
 

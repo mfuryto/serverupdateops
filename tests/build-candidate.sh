@@ -18,6 +18,8 @@ mkdir "$work/source" "$work/bundle"
 
 git -C "$repository" archive --format=tar --output="$work/source.tar" "$revision"
 tar -xf "$work/source.tar" -C "$work/source"
+cp -- "$work/source/LICENSE" "$work/bundle/LICENSE"
+gzip -n -c "$work/source.tar" > "$work/bundle/source.tar.gz"
 (
   cd "$work/source"
   export GOENV=off GOTOOLCHAIN=local GOWORK=off GOFLAGS='' GOEXPERIMENT=''
@@ -42,12 +44,12 @@ tar -xf "$work/source.tar" -C "$work/source"
 (
   cd "$work/bundle"
   chmod 0755 serverupdateops serverupdateops-apt-helper
-  sha256sum BUILD-INFO GO-LICENSE GO-PATENTS serverupdateops \
-    serverupdateops-apt-helper serverupdateops.cdx.json > SHA256SUMS
-  chmod 0644 BUILD-INFO GO-LICENSE GO-PATENTS serverupdateops.cdx.json SHA256SUMS
+  sha256sum BUILD-INFO GO-LICENSE GO-PATENTS LICENSE serverupdateops \
+    serverupdateops-apt-helper serverupdateops.cdx.json source.tar.gz > SHA256SUMS
+  chmod 0644 BUILD-INFO GO-LICENSE GO-PATENTS LICENSE serverupdateops.cdx.json source.tar.gz SHA256SUMS
   tar --format=ustar --mtime=@0 --owner=0 --group=0 --numeric-owner \
-    -cf "$work/bundle.tar" -- BUILD-INFO GO-LICENSE GO-PATENTS SHA256SUMS serverupdateops \
-    serverupdateops-apt-helper serverupdateops.cdx.json
+    -cf "$work/bundle.tar" -- BUILD-INFO GO-LICENSE GO-PATENTS LICENSE SHA256SUMS serverupdateops \
+    serverupdateops-apt-helper serverupdateops.cdx.json source.tar.gz
 )
 gzip -n -c "$work/bundle.tar" > "$work/$name"
 ln -T -- "$work/$name" "$output/$name"

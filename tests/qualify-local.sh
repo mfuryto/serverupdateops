@@ -14,6 +14,10 @@ rebuild=$(tests/build-candidate.sh HEAD "$fixture/rebuild")
 cmp "$candidate" "$rebuild"
 sha256sum "$candidate"
 tar -xzf "$candidate" -C "$fixture/unpacked"
+git archive --format=tar --output="$fixture/source.tar" HEAD
+gzip -n -c "$fixture/source.tar" > "$fixture/source.tar.gz"
+cmp "$fixture/source.tar.gz" "$fixture/unpacked/source.tar.gz"
+cmp LICENSE "$fixture/unpacked/LICENSE"
 (
   cd "$fixture/unpacked"
   sha256sum --check --strict SHA256SUMS

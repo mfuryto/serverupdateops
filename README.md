@@ -1,43 +1,68 @@
 # ServerUpdateOps
 
-ServerUpdateOps is a standalone Linux fleet security and patch management
-project for explicitly registered Debian and Ubuntu hosts.
+**Agentless Linux patch management and security assessment for Debian and Ubuntu fleets.**
 
-Discover → Assess → Prioritize → Plan → Patch → Verify
+ServerUpdateOps uses your system OpenSSH client and keeps inventory, approvals,
+and operational evidence on the controller. Use the CLI to discover hosts,
+assess security updates and vulnerabilities, review an exact update plan, and
+verify what happened after rollout. A terminal interface provides an
+interactive inventory and discovery view.
 
-The local configuration and state foundation includes a scriptable CLI and an
-interactive status view. Initial Phase 2 work adds explicit inventory
-registration and read-only SSH discovery. The first Phase 3 slice adds
-[read-only APT assessment](docs/apt-assessment.md) for explicitly selected
-packages. Phase 4 adds [approved APT rollouts](docs/update-plans.md), with canary
-verification and interruption reconciliation.
-Phase 5 adds [Docker inventory, Compose registration and registry comparison](docs/docker-inventory.md).
-Phase 6 adds [vendor vulnerability feeds, signed offline import, and installed package matching](docs/intelligence.md).
-Phase 7 adds [verified offline OCI image scans and CycloneDX evidence](docs/image-assessment.md).
-Phase 8 adds [controlled Compose rollout, health verification and rollback](docs/compose-rollout.md).
-Phase 9 adds [read-only configuration baselines, drift comparison and remediation verification](docs/configuration-assessment.md).
-Phase 10 adds [maintenance schedules and read-only assessment history](docs/scheduling.md).
-The [private qualification checklist](docs/qualification.md) covers the review builds and isolated runtime tests.
+## What it can do
 
-## Run locally
+| Workflow | Capabilities |
+| --- | --- |
+| [Inventory and SSH](docs/inventory-and-ssh.md) | Register hosts explicitly, import inventory, and discover Debian and Ubuntu systems through direct connections or a bastion. |
+| [APT assessment and patching](docs/apt-assessment.md) | Compare installed and candidate package versions, identify security sources, and inspect cached metadata freshness. [Approved plans](docs/update-plans.md) support canary execution and reconciliation after interruption. |
+| [Vulnerability management](docs/intelligence.md) | Match Debian and Ubuntu vendor advisories to installed packages. Import signed offline feeds when needed. |
+| [Docker and Compose](docs/docker-inventory.md) | Inventory containers and Compose projects, compare platform-specific image digests, and [deploy approved digests](docs/compose-rollout.md) with health checks and controlled rollback. |
+| [Image scanning and SBOM](docs/image-assessment.md) | Scan verified OCI image content with offline Trivy and inspect CycloneDX inventory and findings. |
+| [Configuration drift and scheduling](docs/configuration-assessment.md) | Capture baselines, compare live settings, verify remediation, and [schedule read-only assessments](docs/scheduling.md). |
 
-Build on Linux with the Go version declared in [go.mod](go.mod).
+Verification records installation, the observed running version or image,
+vulnerability reassessment, and service health as separate evidence where
+available. Package and container write operations have separate prerequisites
+and explicit approval steps.
+
+## Quick start from source
+
+Build on Linux with the Go version in [go.mod](go.mod). Run the controller as
+a regular user with system OpenSSH. For the SSH example, configure
+`debian-lab` as an OpenSSH alias for a disposable host, verify its host key
+and enroll it in `known_hosts` through a trusted channel, and make sure the
+login works with noninteractive authentication.
 
 ```sh
-go build -o /tmp/serverupdateops ./cmd/serverupdateops
-/tmp/serverupdateops config init
-/tmp/serverupdateops state init
-/tmp/serverupdateops state status
-/tmp/serverupdateops tui
+go build -trimpath -o ./serverupdateops ./cmd/serverupdateops
+./serverupdateops config init
+./serverupdateops state init
+./serverupdateops inventory add debian-test debian-lab
+./serverupdateops inventory discover debian-test
+./serverupdateops apt assess debian-test openssl
 ```
 
-See the [local foundation guide](docs/foundation.md) for storage locations,
-schemas, backup and restore, and validation commands. See [inventory and SSH
-discovery](docs/inventory-and-ssh.md) for registration and isolated SSH tests.
+These assessment commands use existing APT metadata and do not apply updates.
+Open the inventory view with `./serverupdateops tui`. See the
+[foundation guide](docs/foundation.md) for storage, backup, and restore.
 
-- [Competitive assessment and technology decision](docs/assessment.md)
-- [System architecture and operating model](docs/architecture.md)
-- [Threat model](docs/threat-model.md)
-- [Roadmap, acceptance gates, and owner decisions](docs/roadmap.md)
-- [Dependency inventory](docs/dependencies.md)
-- [Security policy](SECURITY.md) and [contribution guidelines](CONTRIBUTING.md)
+## Compatibility and release status
+
+The first standalone release targets **Debian 12** and **Ubuntu 24.04 LTS**
+on **Linux amd64**. [Qualification](docs/qualification.md) covers repeatable
+builds and disposable VM tests, including offline installation, upgrades,
+and removal. Docker, Compose, and Trivy are optional tools for their respective
+workflows. The central API and worker are experimental.
+
+See [GitHub Releases](https://github.com/mfuryto/serverupdateops/releases) for
+published versions and verification instructions when available.
+
+## Project resources
+
+- [Architecture](docs/architecture.md) and [threat model](docs/threat-model.md)
+- [Roadmap](docs/roadmap.md) and [dependencies](docs/dependencies.md)
+- [Contributing](CONTRIBUTING.md) and [security reporting](SECURITY.md)
+
+## License
+
+ServerUpdateOps is licensed under the [GNU General Public License, version 3](LICENSE)
+(GPL-3.0-only).

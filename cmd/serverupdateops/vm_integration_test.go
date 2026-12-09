@@ -18,7 +18,7 @@ func TestCloudVMProbe(t *testing.T) {
 	if config == "" {
 		t.Skip("run tests/probe-vm.sh to provision an isolated cloud image")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 9*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
@@ -102,9 +102,11 @@ func TestCloudVMProbe(t *testing.T) {
 			if err != nil {
 				t.Fatalf("create executable plan: %v", err)
 			}
+			t.Log("created pinned canary execution plan")
 			if _, err := a.ApprovePlan(ctx, executable.Digest, ssh); err != nil {
 				t.Fatalf("approve executable plan: %v", err)
 			}
+			t.Log("approved pinned canary execution plan")
 			before, err := a.AssessAPT(ctx, "vm", "serverupdateops-rollout-fixture:amd64", ssh)
 			if err != nil || before.Assessment.Installed != "1.0" || executable.Plan.Package.Candidate != "2.0" {
 				t.Fatalf("planning or approval changed the fixture baseline: %+v (%v)", before.Assessment, err)

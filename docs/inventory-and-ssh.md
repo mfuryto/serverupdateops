@@ -26,8 +26,11 @@ entries may be in any order. Pass `-` to read from standard input or name a
 regular file. The default preview reports validated additions and unchanged
 entries without writing. `--apply` recalculates the result under the store
 lock and atomically writes the complete merge. Matching entries are
-idempotent. Duplicate input IDs, conflicting stored entries, unsafe metadata
-and unsupported versions reject the whole import.
+idempotent. Duplicate input IDs, conflicting stored entries, retired IDs,
+unsafe metadata and unsupported versions reject the whole import. The private
+inventory document can also contain a sorted list of `retired_ids` maintained
+by browser edits and deletions. This list is omitted from `inventory list`
+and is outside the import format.
 
 After initializing configuration and state, run `serverupdateops tui` to
 see the registered routes. Use `d ID` for an explicit read-only probe,

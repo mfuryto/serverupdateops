@@ -136,7 +136,7 @@ func (d *dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			writeJSON(w, inventory)
 		}
-	case "/api/assessment", "/api/inventory/hosts", "/api/inventory/hosts/edit", "/api/inventory/ssh-check":
+	case "/api/assessment", "/api/inventory/hosts", "/api/inventory/hosts/edit", "/api/inventory/hosts/delete", "/api/inventory/ssh-check":
 		if !acceptMethod(w, r, http.MethodPost) {
 			return
 		}
@@ -152,6 +152,8 @@ func (d *dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			d.addHost(w, r)
 		case "/api/inventory/hosts/edit":
 			d.editHost(w, r)
+		case "/api/inventory/hosts/delete":
+			d.deleteHost(w, r)
 		default:
 			d.assess(w, r, r.URL.Path == "/api/inventory/ssh-check")
 		}
@@ -229,8 +231,8 @@ func (d *dashboard) addHost(w http.ResponseWriter, r *http.Request) {
 	switch err := d.app.AddHost(host); {
 	case errors.Is(err, app.ErrInvalidHost):
 		http.Error(w, err.Error(), http.StatusBadRequest)
-	case errors.Is(err, app.ErrHostExists):
-		http.Error(w, "That host ID is already registered.", http.StatusConflict)
+	case errors.Is(err, app.ErrHostExists), errors.Is(err, app.ErrHostRetired):
+		http.Error(w, err.Error(), http.StatusConflict)
 	case err != nil:
 		http.Error(w, "The local inventory could not be updated.", http.StatusInternalServerError)
 	default:
@@ -246,6 +248,25 @@ func (d *dashboard) editHost(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, 2*local.MaxSize+128, &input) {
 		return
 	}
+	d.changeInventory(w, func() error { return d.app.UpdateHost(input.Before, input.After) }, input.After)
+}
+
+func (d *dashboard) deleteHost(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Before  app.Host `json:"before"`
+		Confirm string   `json:"confirm"`
+	}
+	if !readJSON(w, r, local.MaxSize+128, &input) {
+		return
+	}
+	if input.Confirm == "" || input.Confirm != input.Before.ID {
+		http.Error(w, "Type the exact host ID to remove this server.", http.StatusBadRequest)
+		return
+	}
+	d.changeInventory(w, func() error { return d.app.DeleteHost(input.Before) }, nil)
+}
+
+func (d *dashboard) changeInventory(w http.ResponseWriter, change func() error, result any) {
 	select {
 	case d.running <- struct{}{}:
 		defer func() { <-d.running }()
@@ -253,19 +274,20 @@ func (d *dashboard) editHost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "An assessment or maintenance operation is active. Try again when it finishes.", http.StatusTooManyRequests)
 		return
 	}
-	switch err := d.app.UpdateHost(input.Before, input.After); {
+	switch err := change(); {
 	case errors.Is(err, app.ErrInvalidHost):
 		http.Error(w, err.Error(), http.StatusBadRequest)
 	case errors.Is(err, app.ErrNoHost):
 		http.Error(w, "That server is no longer in the inventory. Refresh and try again.", http.StatusNotFound)
-	case errors.Is(err, app.ErrHostEdited), errors.Is(err, app.ErrHostRollout), errors.Is(err, app.ErrHostProject):
+	case errors.Is(err, app.ErrHostEdited), errors.Is(err, app.ErrHostRollout), errors.Is(err, app.ErrHostProject),
+		errors.Is(err, app.ErrHostExists), errors.Is(err, app.ErrHostRetired):
 		http.Error(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, local.ErrLocked):
-		http.Error(w, "A rollout is active. Try the route change again when it finishes.", http.StatusConflict)
+		http.Error(w, "A rollout is active. Try again when it finishes.", http.StatusConflict)
 	case err != nil:
 		http.Error(w, "The local inventory could not be updated.", http.StatusInternalServerError)
 	default:
-		writeJSON(w, input.After)
+		writeJSON(w, result)
 	}
 }
 

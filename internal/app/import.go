@@ -27,7 +27,7 @@ func (a App) ImportInventory(source io.Reader, apply bool) (ImportResult, error)
 		return ImportResult{}, err
 	}
 	if !apply {
-		current, err := a.Inventory()
+		current, err := a.inventorySnapshot()
 		if err != nil {
 			return ImportResult{}, err
 		}
@@ -56,16 +56,19 @@ func (a App) ImportInventory(source io.Reader, apply bool) (ImportResult, error)
 	return result, err
 }
 
-func mergeInventory(current, incoming Inventory) (Inventory, ImportResult, error) {
+func mergeInventory(current, incoming inventoryStore) (inventoryStore, ImportResult, error) {
 	result := ImportResult{SchemaVersion: SchemaVersion, Additions: []Host{}}
 	for _, host := range incoming.Hosts {
+		if _, retired := slices.BinarySearch(current.RetiredIDs, host.ID); retired {
+			return inventoryStore{}, ImportResult{}, fmt.Errorf("%w: %s", ErrHostRetired, host.ID)
+		}
 		index, found := slices.BinarySearchFunc(current.Hosts, host.ID, compareHostID)
 		if found {
 			existing := current.Hosts[index]
 			if existing.Destination != host.Destination || existing.Bastion != host.Bastion ||
 				existing.Environment != host.Environment || !slices.Equal(existing.Groups, host.Groups) ||
 				!slices.Equal(existing.Tags, host.Tags) {
-				return Inventory{}, ImportResult{}, fmt.Errorf("conflicting inventory host ID %s", host.ID)
+				return inventoryStore{}, ImportResult{}, fmt.Errorf("conflicting inventory host ID %s", host.ID)
 			}
 			result.Unchanged++
 		} else {
@@ -76,7 +79,7 @@ func mergeInventory(current, incoming Inventory) (Inventory, ImportResult, error
 	slices.SortFunc(current.Hosts, func(a, b Host) int { return compareHostID(a, b.ID) })
 	data, err := json.MarshalIndent(current, "", "  ")
 	if err != nil || len(data)+1 > local.MaxSize {
-		return Inventory{}, ImportResult{}, errors.New("merged inventory exceeds its size limit")
+		return inventoryStore{}, ImportResult{}, errors.New("merged inventory exceeds its size limit")
 	}
 	return current, result, nil
 }

@@ -16,10 +16,11 @@ const inventoryFile = "inventory.json"
 
 var (
 	ErrHostExists  = errors.New("host ID is already registered")
+	ErrHostRetired = errors.New("host ID was previously used; choose a new ID")
 	ErrNoHost      = errors.New("host ID is not registered")
 	ErrInvalidHost = errors.New("invalid inventory host")
-	ErrHostEdited  = errors.New("inventory entry changed; refresh before editing")
-	ErrHostRollout = errors.New("resolve the host's rollout before changing its SSH route")
+	ErrHostEdited  = errors.New("inventory entry changed; refresh before making changes")
+	ErrHostRollout = errors.New("resolve the host's rollout before changing its identity or SSH route, or removing it")
 	ErrHostProject = errors.New("use a new host ID to move a registered Compose project to a different SSH destination")
 )
 
@@ -35,6 +36,11 @@ type Host struct {
 type Inventory struct {
 	SchemaVersion int    `json:"schema_version"`
 	Hosts         []Host `json:"hosts"`
+}
+
+type inventoryStore struct {
+	Inventory
+	RetiredIDs []string `json:"retired_ids,omitempty"`
 }
 
 func (h Host) validate() error {
@@ -68,12 +74,19 @@ func (h Host) validate() error {
 
 // UpdateHost changes a host only if it still matches the entry the operator opened.
 func (a App) UpdateHost(before, after Host) error {
-	if before.ID != after.ID {
-		return fmt.Errorf("%w: the host ID cannot be changed", ErrInvalidHost)
-	}
 	if err := after.validate(); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidHost, err)
 	}
+	return a.changeHost(before, &after)
+}
+
+// DeleteHost removes the reviewed inventory entry and reserves its ID.
+func (a App) DeleteHost(before Host) error {
+	return a.changeHost(before, nil)
+}
+
+func (a App) changeHost(before Host, after *Host) error {
+	retire := after == nil || before.ID != after.ID
 	update := func() error {
 		err := a.ConfigDir.WithLock(false, func(tx local.Tx) error {
 			inventory, err := readInventory(tx)
@@ -87,20 +100,32 @@ func (a App) UpdateHost(before, after Host) error {
 			if !sameHost(inventory.Hosts[index], before) {
 				return ErrHostEdited
 			}
-			_, oldTarget := target.SplitDestination(before.Destination)
-			_, newTarget := target.SplitDestination(after.Destination)
-			if oldTarget != newTarget {
-				projects, err := readComposeProjects(tx)
-				if err != nil {
-					return err
-				}
-				for _, project := range projects.Projects {
-					if project.HostID == before.ID {
-						return ErrHostProject
+			if after != nil && !retire {
+				_, oldTarget := target.SplitDestination(before.Destination)
+				_, newTarget := target.SplitDestination(after.Destination)
+				if oldTarget != newTarget {
+					projects, err := readComposeProjects(tx)
+					if err != nil {
+						return err
+					}
+					for _, project := range projects.Projects {
+						if project.HostID == before.ID {
+							return ErrHostProject
+						}
 					}
 				}
+				inventory.Hosts[index] = *after
+			} else {
+				inventory.Hosts = slices.Delete(inventory.Hosts, index, index+1)
+				if after != nil {
+					if err := inventory.insertHost(*after); err != nil {
+						return err
+					}
+				}
+				// Plans and other saved records can still refer to the old ID.
+				index, _ := slices.BinarySearch(inventory.RetiredIDs, before.ID)
+				inventory.RetiredIDs = slices.Insert(inventory.RetiredIDs, index, before.ID)
 			}
-			inventory.Hosts[index] = after
 			return write(tx, inventoryFile, inventory)
 		})
 		if errors.Is(err, local.ErrStoreAbsent) {
@@ -108,7 +133,7 @@ func (a App) UpdateHost(before, after Host) error {
 		}
 		return err
 	}
-	if before.Destination == after.Destination && before.Bastion == after.Bastion {
+	if !retire && before.Destination == after.Destination && before.Bastion == after.Bastion {
 		return update()
 	}
 	// Preserve the recorded route throughout dispatch and reconciliation.
@@ -162,17 +187,32 @@ func (a App) AddHost(host Host) error {
 		if err != nil {
 			return err
 		}
-		index, found := slices.BinarySearchFunc(inventory.Hosts, host.ID, compareHostID)
-		if found {
-			return ErrHostExists
+		if err := inventory.insertHost(host); err != nil {
+			return err
 		}
-		inventory.Hosts = slices.Insert(inventory.Hosts, index, host)
 		return write(tx, inventoryFile, inventory)
 	})
 }
 
+func (inventory *inventoryStore) insertHost(host Host) error {
+	if _, retired := slices.BinarySearch(inventory.RetiredIDs, host.ID); retired {
+		return ErrHostRetired
+	}
+	index, found := slices.BinarySearchFunc(inventory.Hosts, host.ID, compareHostID)
+	if found {
+		return ErrHostExists
+	}
+	inventory.Hosts = slices.Insert(inventory.Hosts, index, host)
+	return nil
+}
+
 func (a App) Inventory() (Inventory, error) {
-	var inventory Inventory
+	inventory, err := a.inventorySnapshot()
+	return inventory.Inventory, err
+}
+
+func (a App) inventorySnapshot() (inventoryStore, error) {
+	var inventory inventoryStore
 	err := a.ConfigDir.WithLock(false, func(tx local.Tx) error {
 		var err error
 		inventory, err = readInventory(tx)
@@ -203,49 +243,61 @@ func compareHostID(host Host, id string) int {
 	return strings.Compare(host.ID, id)
 }
 
-func emptyInventory() Inventory {
-	return Inventory{SchemaVersion: SchemaVersion, Hosts: []Host{}}
+func emptyInventory() inventoryStore {
+	return inventoryStore{Inventory: Inventory{SchemaVersion: SchemaVersion, Hosts: []Host{}}}
 }
 
-func readInventory(tx local.Tx) (Inventory, error) {
+func readInventory(tx local.Tx) (inventoryStore, error) {
 	data, err := tx.Read(inventoryFile)
 	if errors.Is(err, os.ErrNotExist) {
 		return emptyInventory(), nil
 	}
 	if err != nil {
-		return Inventory{}, err
+		return inventoryStore{}, err
 	}
 	return decodeInventory(data, true)
 }
 
-func decodeInventory(data []byte, stored bool) (Inventory, error) {
+func decodeInventory(data []byte, stored bool) (inventoryStore, error) {
 	fields, version, err := decodeObject(data)
 	if err != nil {
-		return Inventory{}, err
+		return inventoryStore{}, err
 	}
 	if version != SchemaVersion {
-		return Inventory{}, ErrVersion
+		return inventoryStore{}, ErrVersion
+	}
+	inventory := emptyInventory()
+	if _, present := fields["retired_ids"]; present {
+		if !stored || !field(fields, "retired_ids", &inventory.RetiredIDs) || inventory.RetiredIDs == nil {
+			return inventoryStore{}, ErrCorrupt
+		}
+		delete(fields, "retired_ids")
 	}
 	var entries []json.RawMessage
 	if len(fields) != 2 || !field(fields, "hosts", &entries) || entries == nil {
-		return Inventory{}, ErrCorrupt
+		return inventoryStore{}, ErrCorrupt
 	}
-	inventory := emptyInventory()
 	for _, entry := range entries {
 		host, err := decodeHost(entry)
 		if err != nil {
-			return Inventory{}, err
+			return inventoryStore{}, err
 		}
 		if stored && len(inventory.Hosts) != 0 && inventory.Hosts[len(inventory.Hosts)-1].ID >= host.ID {
-			return Inventory{}, ErrCorrupt
+			return inventoryStore{}, ErrCorrupt
 		}
 		inventory.Hosts = append(inventory.Hosts, host)
+	}
+	for index, id := range inventory.RetiredIDs {
+		_, active := slices.BinarySearchFunc(inventory.Hosts, id, compareHostID)
+		if !target.ValidLabel(id) || active || (index > 0 && inventory.RetiredIDs[index-1] >= id) {
+			return inventoryStore{}, ErrCorrupt
+		}
 	}
 	if !stored {
 		slices.SortFunc(inventory.Hosts, func(a, b Host) int { return compareHostID(a, b.ID) })
 		for i := 1; i < len(inventory.Hosts); i++ {
 			if inventory.Hosts[i-1].ID == inventory.Hosts[i].ID {
-				return Inventory{}, ErrHostExists
+				return inventoryStore{}, ErrHostExists
 			}
 		}
 	}

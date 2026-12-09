@@ -103,6 +103,9 @@ func TestBrowserRequestBoundaries(t *testing.T) {
 		{"registration rejects option-like destination", http.MethodPost, "/api/inventory/hosts", `{"id":"new","destination":"-oProxyCommand"}`, nil, http.StatusBadRequest},
 		{"unauthenticated edit", http.MethodPost, "/api/inventory/hosts/edit", `{"before":{},"after":{}}`, func(r *http.Request) { r.Header.Del("Authorization") }, http.StatusUnauthorized},
 		{"edit from another origin", http.MethodPost, "/api/inventory/hosts/edit", `{"before":{},"after":{}}`, func(r *http.Request) { r.Header.Set("Origin", "http://127.0.0.1:9001") }, http.StatusForbidden},
+		{"unauthenticated delete", http.MethodPost, "/api/inventory/hosts/delete", `{"before":{},"confirm":"fixture"}`, func(r *http.Request) { r.Header.Del("Authorization") }, http.StatusUnauthorized},
+		{"delete from another origin", http.MethodPost, "/api/inventory/hosts/delete", `{"before":{},"confirm":"fixture"}`, func(r *http.Request) { r.Header.Set("Origin", "http://127.0.0.1:9001") }, http.StatusForbidden},
+		{"delete without confirmation", http.MethodPost, "/api/inventory/hosts/delete", `{"before":{"id":"fixture"}}`, nil, http.StatusBadRequest},
 		{"edit rejects password field", http.MethodPost, "/api/inventory/hosts/edit", `{"before":{},"after":{"password":"synthetic"}}`, nil, http.StatusBadRequest},
 		{"code cannot travel in query", http.MethodGet, "/api/inventory?code=synthetic-code", "", nil, http.StatusBadRequest},
 		{"unregistered host", http.MethodPost, "/api/assessment", `{"host_id":"example.invalid"}`, nil, http.StatusBadRequest},
@@ -204,6 +207,34 @@ func TestEditHostAndCheckSSH(t *testing.T) {
 	d.ServeHTTP(failed, authenticatedRequest(http.MethodPost, "/api/inventory/ssh-check", `{"host_id":"fixture"}`))
 	if failed.Code != http.StatusBadGateway || !strings.Contains(failed.Body.String(), "SSH username") || strings.Contains(failed.Body.String(), "edited-target") {
 		t.Fatalf("bad SSH diagnostic: %d %s", failed.Code, failed.Body.String())
+	}
+}
+
+func TestRenameAndDeleteInventoryEntry(t *testing.T) {
+	d, probe := newFixture(t)
+	const original = `{"id":"fixture","destination":"fixture-target","bastion":"fixture-jump"}`
+	const renamed = `{"id":"renamed","destination":"fixture-target","bastion":"fixture-jump"}`
+	cases := []struct {
+		path, body string
+		status     int
+	}{
+		{"edit", `{"before":` + original + `,"after":` + renamed + `}`, http.StatusOK},
+		{"delete", `{"before":` + original + `,"confirm":"fixture"}`, http.StatusNotFound},
+		{"delete", `{"before":` + renamed + `,"confirm":"fixture"}`, http.StatusBadRequest},
+		{"delete", `{"before":` + renamed + `,"confirm":"renamed"}`, http.StatusOK},
+	}
+	for _, tc := range cases {
+		w := httptest.NewRecorder()
+		d.ServeHTTP(w, authenticatedRequest(http.MethodPost, "/api/inventory/hosts/"+tc.path, tc.body))
+		if w.Code != tc.status {
+			t.Fatalf("%s status = %d, want %d: %s", tc.path, w.Code, tc.status, w.Body.String())
+		}
+	}
+	inventory := httptest.NewRecorder()
+	d.ServeHTTP(inventory, authenticatedRequest(http.MethodGet, "/api/inventory", ""))
+	if inventory.Code != http.StatusOK || !strings.Contains(inventory.Body.String(), `"hosts":[]`) ||
+		strings.Contains(inventory.Body.String(), "retired_ids") || probe.calls != 0 {
+		t.Fatalf("unexpected inventory or SSH calls: %d %s %d", inventory.Code, inventory.Body, probe.calls)
 	}
 }
 

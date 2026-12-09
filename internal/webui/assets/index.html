@@ -52,6 +52,7 @@
         </div>
         <div class="action-row host-actions">
           <button id="edit-host" class="secondary" type="button" disabled>Edit server</button>
+          <button id="delete-host" class="danger" type="button" disabled>Delete server</button>
           <button id="test-ssh" class="secondary" type="button" disabled>Test SSH</button>
           <button id="assess" class="primary" type="button" disabled>Run assessment</button>
         </div>
@@ -250,8 +251,9 @@
 
       <details class="ssh-help">
         <summary>How SSH authentication works</summary>
-        <p class="muted">Use a key or certificate configured in OpenSSH on the machine running ServerUpdateOps.
-          A password-only login needs SSH key or certificate setup first. The dashboard never asks for or stores a server password.</p>
+        <p class="muted">Use your normal SSH account with a key or certificate configured on the machine running ServerUpdateOps.
+          If you currently log in with a password, set up an SSH key or certificate for that account first.</p>
+        <p class="muted">Assessments run as the SSH user. APT rollouts use a separately configured sudo rule for the ServerUpdateOps helper.</p>
       </details>
 
       <details id="host-optional">
@@ -276,6 +278,20 @@
       <div class="dialog-actions">
         <button id="cancel-host" class="secondary" type="button">Cancel</button>
         <button id="save-host" class="primary" type="submit">Add server</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="delete-host-dialog" aria-labelledby="delete-host-title" aria-describedby="delete-host-effect">
+    <h2 id="delete-host-title">Delete server</h2>
+    <p id="delete-host-effect" class="muted">This removes the server from local inventory. Saved plans and rollout records keep their original Host ID.</p>
+    <p id="delete-host-target"></p>
+    <form id="delete-host-form">
+      <label for="delete-host-confirmation">Type the Host ID to confirm</label>
+      <input id="delete-host-confirmation" required maxlength="63" autocomplete="off" spellcheck="false">
+      <p id="delete-host-status" class="notice" role="status" hidden></p>
+      <div class="dialog-actions">
+        <button id="cancel-delete-host" class="secondary" type="button" autofocus>Cancel</button>
+        <button id="confirm-delete-host" class="danger" type="submit">Delete server</button>
       </div>
     </form>
   </dialog>

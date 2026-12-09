@@ -71,6 +71,14 @@ const help = `Usage: serverupdateops <command>
                     Review the exact plan and local approval
   compose plan approve [--token-origin HTTPS_ORIGIN] SHA256
                     Revalidate and record local approval
+  compose rollout run [--token-origin HTTPS_ORIGIN] SHA256
+                    Apply one approved plan and verify the replacement service
+  compose rollout status SHA256
+                    Show the durable rollout record
+  compose rollout reconcile SHA256
+                    Observe an interrupted replacement without changing the service
+  compose rollout rollback SHA256
+                    Explicitly restore the prior image and verify its health
   image scan --db-dir DIR SHA256_DIGEST OCI_LAYOUT
                     Verify a platform manifest and scan it with a fresh offline Trivy database
   image assess SHA256_DIGEST FILE|-

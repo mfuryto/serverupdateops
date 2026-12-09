@@ -21,6 +21,11 @@ Exercise the public CLI/TUI routes as well as underlying adapters.
 | 11. Central deployment | Owner approves design first. Test role and approval separation, scoped worker credentials, lease recovery, idempotent submission, audit export and backup/restore. |
 | 12. Qualification | Test native install, upgrade, remove and offline use on every claimed release/architecture. Verify reproducibility target, signed checksums, SBOM and an isolated end-to-end rollout with failure injection. Owner authorizes release. |
 
+For any optional integration, test a supported local format, an unsupported
+schema version and absent upstream software. Verify that Patchlens and the
+upstream product remain independently usable and that imported evidence
+retains its source, timestamp and coverage.
+
 ## Proposed measurable budgets
 
 Baseline on a 2-vCPU Linux VM with 2 GiB RAM, SSD-backed state and local

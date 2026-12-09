@@ -114,7 +114,7 @@ func (d *dashboard) maintenance(w http.ResponseWriter, r *http.Request, action s
 			d.maintenanceStatus(w, action)
 		}
 		return
-	case "vendor-detect", "vendor-refresh", "apt-helper-install", "apt-list-updates", "apt-fix-check", "apt-fix-plan", "apt-plan", "apt-show", "apt-approve", "apt-preview", "apt-start",
+	case "vendor-detect", "vendor-refresh", "apt-helper-install", "apt-list-updates", "apt-fix-check", "apt-fix-plan", "docker-inventory", "docker-compare", "apt-plan", "apt-show", "apt-approve", "apt-preview", "apt-start",
 		"apt-status", "apt-reconcile", "apt-continue", "compose-register", "compose-plan", "compose-show",
 		"compose-approve", "compose-start", "compose-status", "compose-reconcile", "compose-rollback":
 	default:
@@ -197,6 +197,8 @@ func (d *dashboard) prepareAction(w http.ResponseWriter, r *http.Request, action
 		return d.prepareAPTUpdates(w, r, passwords)
 	case "apt-fix-check", "apt-fix-plan":
 		return d.prepareAPTFix(w, r, action, passwords)
+	case "docker-inventory", "docker-compare":
+		return d.prepareDockerUpdates(w, r, action, passwords)
 	}
 
 	if action == "vendor-refresh" {
@@ -438,6 +440,16 @@ var updateErrors = []error{
 	app.ErrFindingStale,
 	app.ErrFixUnavailable,
 	discovery.ErrAPTUpdates,
+	discovery.ErrDockerClient,
+	discovery.ErrDockerSocket,
+	discovery.ErrDockerDaemon,
+	discovery.ErrDockerLimit,
+	discovery.ErrDockerStale,
+	app.ErrDockerPlatform,
+	app.ErrDockerContainer,
+	registry.ErrNotFound,
+	registry.ErrPlatform,
+	registry.ErrIntegrity,
 	app.ErrRolloutApproval,
 	app.ErrRolloutFailed,
 	app.ErrRolloutExists,

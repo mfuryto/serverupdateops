@@ -31,7 +31,7 @@ import { initializeMaintenance } from "/maintenance.js";
   });
 
   const passwordActions = new Set([
-    "vendor-detect", "vendor-refresh", "apt-list-updates", "apt-fix-check", "apt-fix-plan", "apt-plan", "apt-approve", "apt-start", "apt-continue",
+    "vendor-detect", "vendor-refresh", "apt-list-updates", "apt-fix-check", "apt-fix-plan", "docker-inventory", "docker-compare", "apt-plan", "apt-approve", "apt-start", "apt-continue",
     "apt-reconcile", "apt-helper-install", "compose-register", "compose-plan", "compose-approve", "compose-start",
     "compose-reconcile", "compose-rollback",
   ]);

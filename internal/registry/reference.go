@@ -115,3 +115,29 @@ func (p Platform) valid() bool {
 	return p.OS == "linux" && platformToken.MatchString(p.Architecture) &&
 		(p.Variant == "" || platformToken.MatchString(p.Variant))
 }
+
+// DockerReference expands the daemon's configured image name for an operator
+// to review. It does not contact the registry or discover a different tag.
+func DockerReference(value string) (string, error) {
+	if ValidDigest(value) {
+		return "", ErrReference
+	}
+	host, rest, qualified := strings.Cut(value, "/")
+	if !qualified || (host != "localhost" && !strings.ContainsAny(host, ".:")) {
+		host, rest = "registry-1.docker.io", value
+	}
+	if host == "docker.io" || host == "index.docker.io" || host == "registry-1.docker.io" {
+		host = "registry-1.docker.io"
+		if !strings.Contains(rest, "/") {
+			rest = "library/" + rest
+		}
+	}
+	if tail := rest[strings.LastIndex(rest, "/")+1:]; !strings.ContainsAny(tail, ":@") {
+		rest += ":latest"
+	}
+	result := host + "/" + rest
+	if _, err := ParseReference(result); err != nil {
+		return "", err
+	}
+	return result, nil
+}

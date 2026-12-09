@@ -124,6 +124,7 @@
         </div>
         <nav id="update-workflows" class="update-workflows" aria-label="Update type">
           <button id="open-apt-updates" type="button" data-workflow="apt" aria-pressed="true">APT packages</button>
+          <button id="open-docker-updates" type="button" data-workflow="docker" aria-pressed="false">Docker images</button>
           <button id="open-compose-updates" type="button" data-workflow="compose" aria-pressed="false">Compose images</button>
           <button id="open-vulnerability-data" type="button" data-workflow="vendor" aria-pressed="false">Vulnerability data</button>
         </nav>
@@ -186,6 +187,34 @@
               </details>
               <button id="create-apt-plan" class="primary" type="submit">Simulate and create plan</button>
             </form>
+          </section>
+
+          <section id="docker-workflow" class="panel" hidden>
+            <h2>Docker images used by containers</h2>
+            <button id="list-docker-images" class="primary" type="button">Load container images</button>
+            <p id="docker-images-status" class="muted" role="status" hidden></p>
+            <div id="docker-images-view" class="table-scroll" tabindex="0" aria-label="Docker container images" hidden>
+              <table>
+                <thead><tr><th scope="col">Container</th><th scope="col">Configured image</th><th scope="col">State</th><th scope="col">Next step</th></tr></thead>
+                <tbody id="docker-images-list"></tbody>
+              </table>
+            </div>
+            <form id="docker-compare-form" class="operation-form" hidden>
+              <p id="docker-compare-target" class="wide muted"></p>
+              <label class="wide">Registry image reference
+                <input name="image" maxlength="1024" required placeholder="registry-1.docker.io/library/nginx:stable">
+              </label>
+              <label class="wide">Trusted HTTPS token issuer (optional)
+                <input name="token-origin" type="url" maxlength="253" autocomplete="off">
+                <small class="muted">Only enter an issuer you trust to receive registry credentials.</small>
+              </label>
+              <button type="submit" class="primary">Compare registry image</button>
+            </form>
+            <div id="docker-comparison" hidden>
+              <p id="docker-comparison-status" class="notice" role="status"></p>
+              <p id="docker-candidate-digest"></p>
+              <button id="docker-to-compose" class="secondary" type="button" hidden>Plan Compose update</button>
+            </div>
           </section>
 
           <section id="compose-workflow" class="panel" hidden>

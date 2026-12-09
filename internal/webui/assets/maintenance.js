@@ -30,6 +30,9 @@ export function initializeMaintenance(request, showAssessment) {
   let updates;
   let finding;
   let reviewedFix;
+  let dockerInventory;
+  let dockerSelection;
+  let dockerComparison;
 
   const targetOf = (entry) => ({host_id: entry.id, destination: entry.destination, bastion: entry.bastion || ""});
   const selector = (pkg, arch) => arch === "all" ? pkg : pkg + ":" + arch;
@@ -119,6 +122,102 @@ export function initializeMaintenance(request, showAssessment) {
     }
   }
 
+  function clearDockerComparison() {
+    dockerComparison = undefined;
+    show("docker-comparison", false);
+    show("docker-to-compose", false);
+  }
+
+  function drawDockerInventory() {
+    const active = sameRoute(dockerInventory?.target, host);
+    const list = $("docker-images-list");
+    list.replaceChildren();
+    $("list-docker-images").disabled = busy || !host;
+    show("docker-images-status", Boolean(active));
+    show("docker-images-view", Boolean(active && dockerInventory.images.length));
+    show("docker-compare-form", Boolean(active && dockerSelection));
+    if (!active) return;
+    const rows = dockerInventory.images;
+    setText("docker-images-status", rows.length ? rows.length + " containers on " + host.id : "No containers found on " + host.id + ".");
+    for (const entry of rows) {
+      const container = entry.container;
+      const row = element("tr", "");
+      row.append(element("td", container.name), element("td", container.image_reference), element("td", container.state));
+      const action = element("td", "");
+      const button = element("button", "Check image");
+      button.type = "button";
+      button.className = "secondary";
+      button.disabled = busy;
+      button.addEventListener("click", () => {
+        dockerSelection = entry;
+        clearDockerComparison();
+        const fields = form("docker-compare-form");
+        fields.namedItem("image").value = entry.suggested || "";
+        fields.namedItem("token-origin").value = "";
+        setText("docker-compare-target", container.name + " · " + host.id);
+        show("docker-compare-form", true);
+        fields.namedItem("image").focus();
+      });
+      action.append(button);
+      row.append(action);
+      list.append(row);
+    }
+  }
+
+  function showDockerComparison(result) {
+    if (!sameRoute(result.target, host)) return;
+    dockerComparison = result;
+    const compared = result.comparison;
+    const platform = [compared.registry.platform.os, compared.registry.platform.architecture, compared.registry.platform.variant].filter(Boolean).join("/");
+    const notices = {
+      match: "The registry reference resolves to the same platform manifest.",
+      different: "The registry reference points to a different image for this platform.",
+      unknown: compared.config_comparison === "match"
+        ? "The image configuration matches. The current manifest digest could not be verified."
+        : "The image configuration differs. The current manifest digest could not be verified.",
+    };
+    setText("docker-comparison-status", platform + " · " + notices[compared.manifest_comparison]);
+    setText("docker-candidate-digest", result.digest_image);
+    show("docker-comparison", true);
+    show("docker-to-compose", Boolean(
+      dockerSelection?.compose_registered && dockerSelection.container.id === compared.container_id && compared.manifest_comparison === "different"
+    ));
+  }
+
+  $("list-docker-images").addEventListener("click", () => {
+    if (!host || busy) return;
+    dockerSelection = undefined;
+    dockerInventory = undefined;
+    clearDockerComparison();
+    run("docker-inventory", {target: targetOf(host)}, undefined, [host.id]);
+  });
+
+  submit("docker-compare-form", (fields) => {
+    if (!host || !dockerSelection || !sameRoute(dockerInventory.target, host)) return;
+    clearDockerComparison();
+    run("docker-compare", {
+      target: targetOf(host), container: dockerSelection.container.id,
+      image: value(fields, "image"), token_origin: value(fields, "token-origin"),
+    }, undefined, [host.id]);
+  });
+
+  $("docker-to-compose").addEventListener("click", async () => {
+    if (busy || !dockerComparison || !sameRoute(dockerComparison.target, host)) return;
+    const {comparison, digest_image} = dockerComparison;
+    selectWorkflow("compose", "plans");
+    try {
+      await loadProjects();
+      if (kind() !== "compose" || comparison.host_id !== host?.id) return;
+      const fields = form("compose-plan-form");
+      fields.namedItem("project").value = comparison.compose_project;
+      fields.namedItem("container").value = comparison.container_id;
+      fields.namedItem("image").value = digest_image;
+      fields.namedItem("image").focus();
+    } catch (error) {
+      message(error.message);
+    }
+  });
+
   $("apt-updates-filter").addEventListener("input", drawAPTUpdates);
   $("list-apt-updates").addEventListener("click", () => {
     if (!host || busy) return;
@@ -144,6 +243,7 @@ export function initializeMaintenance(request, showAssessment) {
     drawVendor();
     drawFix();
     drawAPTUpdates();
+    drawDockerInventory();
   }
 
   function sameRoute(observation, entry) {
@@ -341,7 +441,8 @@ export function initializeMaintenance(request, showAssessment) {
     updateView = view;
     const apt = kind() === "apt";
     const vendor = kind() === "vendor";
-    show("update-views", !vendor);
+    const compose = kind() === "compose";
+    show("update-views", apt || compose);
     for (const button of workflowButtons) {
       button.setAttribute("aria-pressed", String(button.dataset.workflow === kind()));
     }
@@ -354,9 +455,10 @@ export function initializeMaintenance(request, showAssessment) {
     show("apt-plan-workflow", apt && view === "plans");
     show("apt-rollout-workflow", apt && view === "rollouts");
     show("apt-helper-workflow", apt && view === "helper");
-    show("compose-workflow", kind() === "compose" && view === "plans");
-    show("plan-workflow", !vendor && view === "plans");
-    show("rollout-workflow", !vendor && view === "rollouts");
+    show("docker-workflow", kind() === "docker");
+    show("compose-workflow", compose && view === "plans");
+    show("plan-workflow", (apt || compose) && view === "plans");
+    show("rollout-workflow", (apt || compose) && view === "rollouts");
   }
 
   function selectWorkflow(value, view = value === "apt" ? "packages" : "plans") {
@@ -386,7 +488,14 @@ export function initializeMaintenance(request, showAssessment) {
       if ((result.id && result.hosts) || (result.plan_digest && result.state)) renderRollout(result);
       if (job.action === "compose-register" && !job.error) await loadProjects();
     }
-    if (job.action === "apt-list-updates" && result) {
+    if (job.action === "docker-inventory" && result) {
+      dockerInventory = result;
+      drawDockerInventory();
+      message("");
+    } else if (job.action === "docker-compare" && result) {
+      showDockerComparison(result);
+      message("");
+    } else if (job.action === "apt-list-updates" && result) {
       updates = result;
       drawAPTUpdates();
       message("");
@@ -672,11 +781,15 @@ export function initializeMaintenance(request, showAssessment) {
         detectionAttempted = false;
         vendorAssessment = undefined;
         updates = undefined;
+        dockerInventory = undefined;
+        dockerSelection = undefined;
+        clearDockerComparison();
         resetReviews();
         clearFix();
       }
       host = selected;
       drawAPTUpdates();
+      drawDockerInventory();
       setText("maintenance-host", host ? "Selected host: " + host.id : "Select a host in Inventory.");
       drawProjects();
       drawVendor();

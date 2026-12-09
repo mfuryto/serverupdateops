@@ -13,8 +13,9 @@ import (
 )
 
 const (
-	MaxSize         = 64 << 10
-	MaxSnapshotSize = 2 << 20
+	MaxSize               = 64 << 10
+	MaxSnapshotSize       = 2 << 20
+	MaxVendorSnapshotSize = 24 << 20
 )
 
 var (
@@ -137,7 +138,7 @@ func (tx Tx) Read(name string) ([]byte, error) {
 }
 
 func (tx Tx) ReadLimit(name string, limit int) ([]byte, error) {
-	if limit < 1 || limit > MaxSnapshotSize {
+	if limit < 1 || limit > MaxVendorSnapshotSize {
 		return nil, ErrUnsafe
 	}
 	file, err := openPrivate(tx.dir, name, syscall.O_RDONLY)
@@ -157,7 +158,7 @@ func (tx Tx) Replace(name string, data []byte) error {
 }
 
 func (tx Tx) ReplaceLimit(name string, data []byte, limit int) error {
-	if !validName(name) || name == ".lock" || limit < 1 || limit > MaxSnapshotSize || len(data) > limit {
+	if !validName(name) || name == ".lock" || limit < 1 || limit > MaxVendorSnapshotSize || len(data) > limit {
 		return ErrUnsafe
 	}
 	existing, err := openPrivate(tx.dir, name, syscall.O_RDONLY)

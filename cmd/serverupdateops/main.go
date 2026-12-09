@@ -59,6 +59,12 @@ const help = `Usage: serverupdateops <command>
                     Verify and activate a local signed vulnerability bundle
   intelligence status FEED
                     Show active bundle provenance and freshness
+  intelligence fetch DISTRIBUTION RELEASE
+                    Fetch and activate official vendor vulnerability data
+  intelligence vendor-status DISTRIBUTION RELEASE
+                    Show the active vendor snapshot and freshness
+  intelligence assess [--feed FEED] ID
+                    Match installed packages locally against active intelligence
   tui               Open the interactive local status view
   help              Show this help
 `
@@ -69,7 +75,7 @@ func main() {
 	stop := func() {}
 	if len(args) >= 2 && ((args[0] == "inventory" && args[1] == "discover") ||
 		(args[0] == "apt" && args[1] == "assess") ||
-		(args[0] == "plan" && (args[1] == "create" || args[1] == "approve")) || args[0] == "rollout" || args[0] == "docker" || args[0] == "compose") {
+		(args[0] == "plan" && (args[1] == "create" || args[1] == "approve")) || args[0] == "rollout" || args[0] == "docker" || args[0] == "compose" || args[0] == "intelligence") {
 		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	}
 	status := run(ctx, args, os.Stdin, os.Stdout, os.Stderr)
@@ -97,7 +103,7 @@ func run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 		return runCompose(ctx, args[1:], output, diagnostics, discovery.SSH{})
 	}
 	if len(args) != 0 && args[0] == "intelligence" {
-		return runIntelligence(args[1:], input, output, diagnostics)
+		return runIntelligence(ctx, args[1:], input, output, diagnostics)
 	}
 	command := strings.Join(args, " ")
 	switch command {

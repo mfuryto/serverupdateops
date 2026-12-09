@@ -88,6 +88,55 @@ advisory count and freshness (`fresh`, `stale` or `clock_skew`). Anti-replay
 checks use the local stored snapshot and assume the state directory is
 preserved and controlled by the operator.
 
-This initial phase 6 slice starts with pre-normalized bundles. Vendor feed
-acquisition, normalization, scheduling, and matching advisories to installed
-packages remain future work.
+## Vendor feeds and installed packages
+
+Run an explicit refresh on the controller, then assess a registered SSH host.
+
+```sh
+serverupdateops intelligence fetch debian trixie
+serverupdateops intelligence fetch ubuntu noble
+serverupdateops intelligence vendor-status ubuntu noble
+serverupdateops intelligence assess my-host
+serverupdateops intelligence assess --feed fixture-debian my-host
+```
+
+Use the release codename for either distribution. Fetch uses fixed HTTPS vendor
+origins and rejects redirects. It sends no inventory, package names or host
+details. [Debian Security Tracker](https://security-tracker.debian.org/tracker)
+publishes source package status and fixed versions in its JSON export.
+[Canonical](https://documentation.ubuntu.com/security/security-updates/oval/)
+publishes release-specific OVAL CVE files. ServerUpdateOps downloads these
+when requested and does not ship the feeds.
+
+Versioned vendor snapshots are separate from signed imports. They preserve
+the exact download's SHA-256, source URL, fetch time and HTTP Last-Modified
+when available. HTTPS authenticates transport. The vendor download digest
+identifies the retrieved bytes. An independent publisher signature is
+available through the offline import workflow. Fetches older than the
+seven-day freshness limit or the active vendor revision are rejected.
+A failed refresh leaves the previous snapshot readable. A snapshot can
+become stale after activation and assessment surfaces that status. If the
+source omits Last-Modified, freshness uses the fetch time and the status
+has no source modification time. Downloads are capped at 128 MiB; decoded
+Ubuntu OVAL is streamed with a 768 MiB limit. The normalized JSON and
+compressed state also have size limits.
+
+Assessment collects an unprivileged, bounded dpkg inventory over the
+registered OpenSSH route. Debian tracker data and offline bundles match
+source package name and source version, including binNMU distinctions.
+Ubuntu's supported OVAL package checks match binary names and versions,
+including Canonical's constant lists of binaries. Version comparisons use
+Debian epoch, upstream and revision ordering. An OVAL existence-only rule
+remains unknown. Compound conditions beyond the supported release and
+package checks, including running-kernel and specialized platform checks,
+are counted in skipped definitions. When OVAL identifies a fixed version,
+access to that version can still depend on the host's subscription or APT
+sources. Assessment does not evaluate update availability.
+
+A result of `installed_version_at_or_above_fix` describes on-disk version
+evidence. Runtime state, service health and package build provenance require
+separate evidence. Third-party builds can share vendor names and versions.
+Unmatched packages, missing feeds and skipped rules do not establish that
+a system is free of vulnerabilities. `coverage` and `freshness` describe
+how to interpret each assessment. Automatic refresh, container/SBOM
+assessment and runtime verification are outside this workflow.

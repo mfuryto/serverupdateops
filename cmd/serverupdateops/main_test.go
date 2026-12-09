@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,7 +24,7 @@ func TestLocalCommands(t *testing.T) {
 	invoke := func(input string, status int, args ...string) string {
 		t.Helper()
 		var output, diagnostics bytes.Buffer
-		code := run(args, strings.NewReader(input), &output, &diagnostics)
+		code := run(context.Background(), args, strings.NewReader(input), &output, &diagnostics)
 		if code != status || strings.Contains(output.String()+diagnostics.String(), "SECRET-CANARY") {
 			t.Fatalf("%q: code %d; output %q; diagnostics %q", args, code, &output, &diagnostics)
 		}
@@ -82,4 +83,38 @@ func TestLocalCommands(t *testing.T) {
 	if strings.Count(view, "Local state initialized:") != 2 || strings.Contains(view, "State schema:") {
 		t.Fatalf("unexpected compact view: %s", view)
 	}
+}
+
+func TestInventoryCommands(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", root)
+	t.Setenv("XDG_STATE_HOME", root)
+	invoke := func(status int, args ...string) string {
+		t.Helper()
+		var output, diagnostics bytes.Buffer
+		code := run(context.Background(), append([]string{"inventory"}, args...), strings.NewReader(""), &output, &diagnostics)
+		if code != status || strings.Contains(output.String()+diagnostics.String(), "SECRET-CANARY") {
+			t.Fatalf("%q: code %d; output %q; diagnostics %q", args, code, &output, &diagnostics)
+		}
+		return output.String() + diagnostics.String()
+	}
+	if got := invoke(0, "list"); got != "{\"schema_version\":1,\"hosts\":[]}\n" {
+		t.Fatalf("unexpected empty inventory: %s", got)
+	}
+	invoke(1, "discover", "missing")
+	invoke(1, "add", "rejected", "host;SECRET-CANARY")
+	invoke(0, "add", "--environment", "test", "--groups", "fleet,lab", "--tags", "demo", "ubuntu", "test-bastion-alias")
+	invoke(0, "add", "debian", "2001:db8::1")
+	invoke(1, "add", "debian", "192.0.2.10")
+	list := invoke(0, "list")
+	if !strings.Contains(list, `"destination":"2001:db8::1"`) ||
+		!strings.Contains(list, `"groups":["fleet","lab"]`) || strings.Index(list, "debian") > strings.Index(list, "ubuntu") {
+		t.Fatalf("unexpected inventory: %s", list)
+	}
+	path := filepath.Join(root, "serverupdateops", "inventory.json")
+	if err := os.WriteFile(path, []byte(`{"schema_version":1,"hosts":[{"id":"safe","destination":"host","SECRET-CANARY":true}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	invoke(1, "list")
+	invoke(1, "add", "new-host", "host")
 }

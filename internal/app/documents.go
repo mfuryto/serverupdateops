@@ -29,34 +29,42 @@ type State struct {
 	CreatedAt     time.Time `json:"created_at"`
 }
 
-// decodeObject rejects duplicate keys, trailing values and non-object inputs.
+// objectFields rejects duplicate keys, trailing values and non-object inputs.
 // Errors deliberately omit input, including unexpected keys and their values.
-func decodeObject(data []byte) (map[string]json.RawMessage, int, error) {
+func objectFields(data []byte) (map[string]json.RawMessage, error) {
 	if len(data) > local.MaxSize {
-		return nil, 0, ErrCorrupt
+		return nil, ErrCorrupt
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
-		return nil, 0, ErrCorrupt
+		return nil, ErrCorrupt
 	}
 	fields := make(map[string]json.RawMessage)
 	for decoder.More() {
 		token, err := decoder.Token()
 		key, ok := token.(string)
 		if err != nil || !ok || fields[key] != nil {
-			return nil, 0, ErrCorrupt
+			return nil, ErrCorrupt
 		}
 		var value json.RawMessage
 		if err := decoder.Decode(&value); err != nil {
-			return nil, 0, ErrCorrupt
+			return nil, ErrCorrupt
 		}
 		fields[key] = value
 	}
 	if token, err := decoder.Token(); err != nil || token != json.Delim('}') {
-		return nil, 0, ErrCorrupt
+		return nil, ErrCorrupt
 	}
 	if _, err := decoder.Token(); err != io.EOF {
-		return nil, 0, ErrCorrupt
+		return nil, ErrCorrupt
+	}
+	return fields, nil
+}
+
+func decodeObject(data []byte) (map[string]json.RawMessage, int, error) {
+	fields, err := objectFields(data)
+	if err != nil {
+		return nil, 0, err
 	}
 	var version *int
 	if !field(fields, "schema_version", &version) || version == nil {

@@ -14,7 +14,10 @@ import (
 
 const MaxSize = 64 << 10
 
-var ErrUnsafe = errors.New("unsafe local file or directory")
+var (
+	ErrUnsafe      = errors.New("unsafe local file or directory")
+	ErrStoreAbsent = fmt.Errorf("local store directory is absent: %w", os.ErrNotExist)
+)
 
 // Store addresses an application-owned directory. All cooperating processes use
 // its stable lock file for the entire read or write transaction.
@@ -26,6 +29,9 @@ type Tx struct {
 
 func (s Store) WithLock(create bool, run func(Tx) error) error {
 	dir, err := openDirectory(string(s), create)
+	if !create && errors.Is(err, os.ErrNotExist) {
+		return ErrStoreAbsent
+	}
 	if err != nil {
 		return err
 	}

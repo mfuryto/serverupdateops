@@ -37,5 +37,11 @@ jobs:
           "$RUNNER_TEMP/serverupdateops" help
       - name: Test with race detection
         run: go test -race ./...
+      - name: Test with loopback OpenSSH
+        env:
+          SERVERUPDATEOPS_TEST_OPENSSH: '1'
+        run: go test -race ./cmd/serverupdateops -run '^TestOpenSSHDiscovery$' -count=1
       - name: Fuzz local document parsing
         run: go test ./internal/app -run '^$' -fuzz '^FuzzDocuments$' -fuzztime 10s -parallel 2
+      - name: Fuzz discovery evidence parsing
+        run: go test ./internal/discovery -run '^$' -fuzz '^FuzzFacts$' -fuzztime 10s -parallel 2

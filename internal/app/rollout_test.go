@@ -26,7 +26,7 @@ func (r *rolloutFixture) RunAPTTransaction(_ context.Context, host, _ string, re
 }
 
 func verifiedReply(_ string, req rolloutwire.Request) (rolloutwire.Result, error) {
-	return rolloutwire.Result{Version: 1, Plan: req.Plan, Status: "verified", PackageInstalled: true, ServiceActive: true, NewInvocation: true}, nil
+	return rolloutwire.Result{Version: 1, Plan: req.Plan, Status: "verified", PackageInstalled: true, ServiceActive: true, NewInvocation: true, DPKGAuditClean: true}, nil
 }
 
 func rolloutPlans(t *testing.T) (App, *rolloutFixture, []string) {
@@ -111,11 +111,11 @@ func TestInterruptedRolloutRequiresReconciliation(t *testing.T) {
 }
 
 func TestCanaryFailureAndPrivilegeDenialStopFollowers(t *testing.T) {
-	for _, state := range []string{"failed", "denied"} {
+	for _, state := range []string{"failed", "denied", "needs_reboot"} {
 		t.Run(state, func(t *testing.T) {
 			a, transport, plans := rolloutPlans(t)
 			transport.reply = func(_ string, req rolloutwire.Request) (rolloutwire.Result, error) {
-				return rolloutwire.Result{Version: 1, Plan: req.Plan, Status: state}, nil
+				return rolloutwire.Result{Version: 1, Plan: req.Plan, Status: state, RebootRequired: state == "needs_reboot"}, nil
 			}
 			job, err := a.StartRollout(context.Background(), plans, transport)
 			if !errors.Is(err, ErrRolloutFailed) || job.Hosts[0].State != state ||

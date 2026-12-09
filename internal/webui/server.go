@@ -1,4 +1,4 @@
-// Package webui serves the standalone, read-only browser interface.
+// Package webui serves the standalone inventory and assessment interface.
 package webui
 
 import (
@@ -14,12 +14,15 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/mfuryto/serverupdateops/internal/app"
 )
 
 const assessmentTimeout = 45 * time.Second
+
+const DefaultPort = 8765
 
 //go:embed assets/*
 var assets embed.FS
@@ -37,8 +40,10 @@ type dashboard struct {
 	running   chan struct{}
 }
 
-func Serve(ctx context.Context, a app.App, transport readOnlyTransport, output io.Writer) error {
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+// Serve listens on loopback. A non-nil publisher stores the access code
+// for a managed service so its output can go to a log without the secret.
+func Serve(ctx context.Context, a app.App, transport readOnlyTransport, output io.Writer, port int, publishCode func(string) error) error {
+	listener, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	if err != nil {
 		return err
 	}
@@ -59,7 +64,15 @@ func Serve(ctx context.Context, a app.App, transport readOnlyTransport, output i
 		MaxHeaderBytes:    8 << 10,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
-	if _, err := fmt.Fprintf(output, "Open http://%s/ in a browser on this machine.\nAccess code: %s\nPress Ctrl+C to stop.\n", d.host, d.code); err != nil {
+	if publishCode != nil {
+		if err := publishCode(d.code); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(output, "Open http://%s/ in a browser on this machine.\n", d.host)
+	} else {
+		_, err = fmt.Fprintf(output, "Open http://%s/ in a browser on this machine.\nAccess code: %s\nPress Ctrl+C to stop.\n", d.host, d.code)
+	}
+	if err != nil {
 		return err
 	}
 
@@ -108,7 +121,7 @@ func (d *dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			writeJSON(w, inventory)
 		}
-	case "/api/assessment":
+	case "/api/assessment", "/api/inventory/hosts":
 		if !acceptMethod(w, r, http.MethodPost) {
 			return
 		}
@@ -116,7 +129,12 @@ func (d *dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "A same-origin request is required.", http.StatusForbidden)
 			return
 		}
-		if d.authorize(w, r) {
+		if !d.authorize(w, r) {
+			return
+		}
+		if r.URL.Path == "/api/inventory/hosts" {
+			d.addHost(w, r)
+		} else {
 			d.assess(w, r)
 		}
 	default:
@@ -156,23 +174,56 @@ func (d *dashboard) asset(w http.ResponseWriter, r *http.Request, name, contentT
 }
 
 func writeJSON(w http.ResponseWriter, data any) {
+	writeJSONStatus(w, http.StatusOK, data)
+}
+
+func writeJSONStatus(w http.ResponseWriter, status int, data any) {
 	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(data)
 }
 
-func (d *dashboard) assess(w http.ResponseWriter, r *http.Request) {
+func readJSON(w http.ResponseWriter, r *http.Request, limit int64, destination any) bool {
 	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || contentType != "application/json" {
 		http.Error(w, "A JSON request is required.", http.StatusUnsupportedMediaType)
+		return false
+	}
+	body := http.MaxBytesReader(w, r.Body, limit)
+	decoder := json.NewDecoder(body)
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(destination) != nil || decoder.Decode(new(any)) != io.EOF {
+		http.Error(w, "Send one valid JSON request.", http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
+func (d *dashboard) addHost(w http.ResponseWriter, r *http.Request) {
+	var host app.Host
+	if !readJSON(w, r, 4096, &host) {
 		return
 	}
+	switch err := d.app.AddHost(host); {
+	case errors.Is(err, app.ErrInvalidHost):
+		http.Error(w, err.Error(), http.StatusBadRequest)
+	case errors.Is(err, app.ErrHostExists):
+		http.Error(w, "That host ID is already registered.", http.StatusConflict)
+	case err != nil:
+		http.Error(w, "The local inventory could not be updated.", http.StatusInternalServerError)
+	default:
+		writeJSONStatus(w, http.StatusCreated, host)
+	}
+}
+
+func (d *dashboard) assess(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		HostID string `json:"host_id"`
 	}
-	body := http.MaxBytesReader(w, r.Body, 1024)
-	decoder := json.NewDecoder(body)
-	decoder.DisallowUnknownFields()
-	if decoder.Decode(&request) != nil || request.HostID == "" || decoder.Decode(new(any)) != io.EOF {
+	if !readJSON(w, r, 1024, &request) {
+		return
+	}
+	if request.HostID == "" {
 		http.Error(w, "Select one registered host.", http.StatusBadRequest)
 		return
 	}

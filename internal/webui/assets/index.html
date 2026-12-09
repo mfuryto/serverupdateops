@@ -10,7 +10,7 @@
 <body>
   <header class="top">
     <span class="brand">ServerUpdateOps</span>
-    <span class="mode">Local · Read-only</span>
+    <span class="mode">Local · Assessments</span>
   </header>
 
   <main id="unlock" class="unlock panel">
@@ -29,11 +29,14 @@
     <aside class="inventory" aria-labelledby="inventory-title">
       <div class="section-heading">
         <h2 id="inventory-title">Inventory</h2>
-        <button id="reload" class="secondary" type="button">Refresh</button>
+        <div class="inventory-actions">
+          <button id="reload" class="secondary" type="button">Refresh</button>
+          <button id="add-host" class="primary" type="button">Add server</button>
+        </div>
       </div>
       <p id="inventory-count" class="muted"></p>
       <ul id="hosts" class="hosts"></ul>
-      <p id="inventory-empty" class="muted" hidden>Register an SSH destination with <code>serverupdateops inventory add</code>, then refresh.</p>
+      <p id="inventory-empty" class="muted" hidden>Add a server using an SSH alias or IP address.</p>
     </aside>
 
     <main class="detail">
@@ -99,5 +102,37 @@
       </div>
     </main>
   </div>
+  <dialog id="host-dialog" aria-labelledby="add-host-title">
+    <h2 id="add-host-title">Add server</h2>
+    <p class="muted">Use the SSH alias from this machine’s OpenSSH configuration, or enter an IP address.</p>
+    <form id="host-form">
+      <label for="new-host-id">Host ID</label>
+      <input id="new-host-id" required autofocus maxlength="63" pattern="[a-z0-9][a-z0-9_\-]{0,62}"
+             aria-describedby="host-id-help" placeholder="app-server" autocomplete="off" spellcheck="false">
+      <small id="host-id-help" class="muted">Use lowercase letters, numbers, hyphens or underscores.</small>
+      <label for="new-host-destination">SSH destination</label>
+      <input id="new-host-destination" required maxlength="253" placeholder="app-ssh" autocomplete="off" spellcheck="false">
+
+      <details>
+        <summary>Optional settings</summary>
+        <div class="host-options">
+          <label for="new-host-bastion">Bastion SSH alias or IP</label>
+          <input id="new-host-bastion" maxlength="253" autocomplete="off" spellcheck="false">
+          <label for="new-host-environment">Environment</label>
+          <input id="new-host-environment" maxlength="63" placeholder="lab" autocomplete="off" spellcheck="false">
+          <label for="new-host-groups">Groups (comma-separated)</label>
+          <input id="new-host-groups" maxlength="1024" autocomplete="off" spellcheck="false">
+          <label for="new-host-tags">Tags (comma-separated)</label>
+          <input id="new-host-tags" maxlength="1024" autocomplete="off" spellcheck="false">
+        </div>
+      </details>
+
+      <p id="add-host-status" class="notice" role="status" hidden></p>
+      <div class="dialog-actions">
+        <button id="cancel-host" class="secondary" type="button">Cancel</button>
+        <button id="save-host" class="primary" type="submit">Add server</button>
+      </div>
+    </form>
+  </dialog>
 </body>
 </html>

@@ -115,7 +115,10 @@ const help = `Usage: serverupdateops <command>
                     Save a validated private snapshot of the central journal
   central restore ABSOLUTE_DIRECTORY NAME
                     Restore into an empty central state directory
-  web               Open the local read-only browser dashboard
+  web [--port PORT] Open the local dashboard (default port 8765)
+  web install-service
+                    Install and start the dashboard as a systemd user service
+  web code          Print the running user service's access code
   tui               Open the interactive local status view
   help              Show this help
 `
@@ -124,7 +127,7 @@ func main() {
 	args := os.Args[1:]
 	ctx := context.Background()
 	stop := func() {}
-	if (len(args) == 1 && args[0] == "web") || (len(args) >= 2 && ((args[0] == "inventory" && args[1] == "discover") ||
+	if (len(args) != 0 && args[0] == "web") || (len(args) >= 2 && ((args[0] == "inventory" && args[1] == "discover") ||
 		(args[0] == "config" && (args[1] == "assess" || args[1] == "baseline" || args[1] == "compare" || args[1] == "verify")) || (args[0] == "apt" && args[1] == "assess") ||
 		(args[0] == "plan" && (args[1] == "create" || args[1] == "approve")) || args[0] == "rollout" || args[0] == "docker" || args[0] == "compose" || args[0] == "intelligence" || args[0] == "image" || args[0] == "schedule" || args[0] == "central")) {
 		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)

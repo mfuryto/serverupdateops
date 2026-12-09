@@ -86,6 +86,7 @@
   function setBusy(value) {
     busy = value;
     byID("reload").disabled = busy;
+    byID("add-host").disabled = busy;
     byID("assess").disabled = busy || !selected;
     drawInventory();
   }
@@ -124,6 +125,55 @@
     } catch (error) {
       notice("assessment-status", error.message);
     } finally {
+      setBusy(false);
+    }
+  });
+
+  const dialog = byID("host-dialog");
+  const hostForm = byID("host-form");
+  const hostInput = (field) => byID("new-host-" + field).value.trim();
+  const labels = (field) => hostInput(field).split(",").map((label) => label.trim()).filter(Boolean);
+
+  byID("add-host").addEventListener("click", () => {
+    if (busy) return;
+    hostForm.reset();
+    dialog.querySelector("details").open = false;
+    notice("add-host-status", "");
+    dialog.showModal();
+  });
+
+  byID("cancel-host").addEventListener("click", () => dialog.close());
+  dialog.addEventListener("cancel", (event) => {
+    if (busy) event.preventDefault();
+  });
+
+  hostForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    byID("save-host").disabled = true;
+    byID("cancel-host").disabled = true;
+    notice("add-host-status", "");
+    try {
+      const added = await request("/api/inventory/hosts", {
+        id: hostInput("id"),
+        destination: hostInput("destination"),
+        bastion: hostInput("bastion"),
+        environment: hostInput("environment"),
+        groups: labels("groups"),
+        tags: labels("tags"),
+      });
+      hosts = [...hosts.filter((host) => host.id !== added.id), added]
+        .sort((left, right) => left.id.localeCompare(right.id));
+      dialog.close();
+      selectHost(added);
+      notice("assessment-status", "Server added to the local inventory.");
+      byID("host-title").focus();
+    } catch (error) {
+      notice("add-host-status", error.message);
+    } finally {
+      byID("save-host").disabled = false;
+      byID("cancel-host").disabled = false;
       setBusy(false);
     }
   });

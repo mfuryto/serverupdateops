@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -14,8 +15,9 @@ import (
 const inventoryFile = "inventory.json"
 
 var (
-	ErrHostExists = errors.New("host ID is already registered")
-	ErrNoHost     = errors.New("host ID is not registered")
+	ErrHostExists  = errors.New("host ID is already registered")
+	ErrNoHost      = errors.New("host ID is not registered")
+	ErrInvalidHost = errors.New("invalid inventory host")
 )
 
 type Host struct {
@@ -61,7 +63,7 @@ func (h Host) validate() error {
 
 func (a App) AddHost(host Host) error {
 	if err := host.validate(); err != nil {
-		return err
+		return fmt.Errorf("%w: %v", ErrInvalidHost, err)
 	}
 	return a.ConfigDir.WithLock(true, func(tx local.Tx) error {
 		inventory, err := readInventory(tx)

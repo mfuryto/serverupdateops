@@ -8,7 +8,7 @@ actions run on GitHub-hosted Linux runners and are build-time dependencies.
 | CI dependency | Version and terms | Purpose |
 | --- | --- | --- |
 | [actions/checkout](https://github.com/actions/checkout/tree/de0fac2e4500dabe0009e67214ff5f5447ce83dd) | v6.0.2, MIT | Fetch the source with a read-only token and disable credential persistence. |
-| [actions/setup-go](https://github.com/actions/setup-go/tree/4dc6199c7b1a012772edbd06daecab0f50c9053c) | v6.1.0, MIT | Provision the declared toolchain without workflow caching. |
+| [actions/setup-go](https://github.com/actions/setup-go/tree/924ae3a1cded613372ab5595356fb5720e22ba16) | v6.5.0, MIT | Provision the declared toolchain without workflow caching. |
 
 | Candidate | License or terms to review | Intended use |
 | --- | --- | --- |

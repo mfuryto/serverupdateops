@@ -45,7 +45,9 @@ identities scoped. Persist durable job intent, leases, approvals, events and
 versioned inventory. Use authenticated TLS, role-scoped inventory and jobs,
 separation of reviewer/executor roles, and operator-managed secret storage.
 Define backup, tested restore, audit export and retention before enabling
-write operations. An optional UI may use the same scoped API.
+write operations. An optional UI may use the same scoped API. The
+[central deployment proposal](central-deployment.md) defines the first lab
+slice and the design approval gate.
 
 ## OpenSSH and remote privileges
 

@@ -1,0 +1,129 @@
+# Optional central deployment proposal
+
+Status is proposed for owner review. The implementation gate in the roadmap
+requires approval of this design. Standalone CLI, TUI, local state and direct
+OpenSSH remain supported deployment paths.
+
+## Initial deployment
+
+Start with one self-hosted Go controller and one explicitly enrolled worker in
+a private lab. The controller owns the API, scheduler, authorization policy and
+durable job store. The worker calls the controller over authenticated TLS,
+claims eligible jobs and uses the shared Go operations and system OpenSSH to
+reach its assigned targets. Existing host enrollment and strict known_hosts
+checks still apply at the worker. Target machines need no new daemon.
+
+The controller binds to loopback by default. A lab controller with remote
+workers needs an explicitly configured address, server certificate, trust
+roots and listening policy. All identities use operator-provisioned
+certificates and an explicit role mapping. The controller can revoke one
+mapping independently of other identities and check it on every request.
+The first slice assumes a single active controller and operator-managed backup
+storage. No shared external database or external identity service is required.
+Select the embedded transactional store and its backup mechanism during the
+read-only implementation and verify crash recovery before enabling writes.
+
+## Access and credentials
+
+Authorization applies to each action and inventory scope, including object
+reads and audit exports. Scopes start with explicitly assigned host IDs.
+Default access is denied. The controller derives the actor from authenticated
+transport identity and stored mappings.
+
+| Role | Permitted actions within scope |
+| --- | --- |
+| Inventory administrator | Register targets, assign roles and workers, revoke mappings. |
+| Observer | Read assigned inventory summaries, job status and redacted results. |
+| Planner | Request read-only assessments and submit candidate maintenance plans. |
+| Approver | Review and approve a submitted, immutable plan digest. |
+| Executor | Request dispatch of an approved plan within its authorized window. |
+| Worker | Claim assigned typed jobs, renew its lease, and return results for that lease. |
+| Auditor | Export authorized redacted audit events. |
+
+For mutations, requester, approver and dispatching executor are distinct
+identities. A worker uses a service credential distinct from operator
+credentials. Controller enrollment and credential provisioning are explicit
+operator operations. Use separate worker identities and OS permissions for
+read-only and future write assignments. A read-only worker has no delegated
+write capability on its targets. SSH private keys and registry credentials stay
+with the worker's approved credential providers. Job payloads carry target
+identity, scope and evidence references, while credentials stay outside the job
+store and audit exports.
+
+## API contracts and dispatch
+
+Start with versioned endpoints for read-only assessment submission, job status,
+worker claims, lease renewal, result submission and scoped audit export.
+Accept typed operation requests from the existing closed catalog. The
+controller resolves registered host IDs and authorization scope. Client
+requests cannot supply a shell command, SSH options, arbitrary destination or
+credential path. Bound request and result sizes and enforce operation-specific
+deadlines.
+
+A submission has an idempotency key scoped to the authenticated requester and
+operation. Write the canonical request digest and stable job ID in the same
+transaction. Replays with the same digest return the existing job. A changed
+digest for the same key is rejected. Keep this mapping for at least the
+documented client retry window. Reject reuse while the key is retained.
+
+A claim transaction records the worker, lease generation, lease deadline
+and event before returning work. Renewals and result submissions must match
+the current worker and generation. A stale worker cannot overwrite a newer
+claim. Record controller-observed timestamps and a monotonic event sequence
+for deterministic export. Treat worker timestamps as evidence.
+
+In the initial read-only slice, a lost lease can be retried under a new
+generation and a bounded retry policy. A future mutation acquires a
+per-target reservation and records dispatch intent before remote execution.
+Loss of a lease after dispatch makes the result unknown. Preserve the target
+reservation and require read-only reconciliation before release or any later
+mutation. A controller-side lease cannot fence a command already running on
+a remote host. Central write capability requires proof of host-side exclusion
+against other workers and standalone tools for the same targets. Until that
+proof, the lab remains read-only.
+
+For write qualification, bind approval to canonical plan digest, operation,
+target identity, relevant input evidence, window and expiry. Recheck role
+assignment, scope, expiry, blackout and target state at dispatch, then require
+the existing operation-specific preflight before mutation. Use the established
+canary and verification gates.
+
+## Storage and recovery
+
+Use one transaction for job state, idempotency or lease state when affected,
+and the matching audit event. Persist intent before dispatch. Startup checks
+the store schema and integrity. Recovery from a failed migration or corrupt
+store requires operator intervention. Store an explicit backup generation and
+validate backups and schema compatibility before restore.
+
+Restore with dispatch disabled. Revoke worker leases from the restored
+generation and reconcile uncertain work against current target evidence.
+Rotate or invalidate stale worker session credentials before resuming claims.
+A database backup cannot restore the state of an already modified host.
+Future write activation requires a rehearsed restore with an interrupted
+mutation, stale worker and an independently retained audit export.
+
+Exports contain sequence, actor ID, scope-safe target ID, plan or job ID,
+policy decision and bounded outcome. Redact credentials, raw probe output
+and network routes unless a separately authorized evidence view requires
+them. Test retention and export sequencing, including events older than the
+retention cutoff. Configure retention and access to backup and export media
+before qualifying a non-lab deployment.
+
+## Implementation and acceptance gates
+
+1. After design approval, build a private read-only lab controller and
+   worker. Test certificate revocation, cross-scope request and result
+   denial, worker restrictions, idempotency conflicts and bounded input.
+2. Exercise duplicate claims, stale lease responses, process termination,
+   interrupted reads, deterministic redacted export, storage corruption
+   and backup restoration with synthetic endpoints. Run the existing
+   standalone test suite against the shared core.
+3. Demonstrate read-only operation on operator-selected test hosts. Review
+   retention, identity enrollment and backup ownership before broader use.
+4. Review central write design separately. Require verified host-side
+   exclusion, role separation, approval expiry and reconciliation after lost
+   replies before qualifying central APT or Compose mutations.
+
+The owner review covers the single-controller deployment, operator-managed
+certificate model, read-only first slice and separate central-write gate.

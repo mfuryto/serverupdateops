@@ -22,7 +22,7 @@ set -euf
 umask 077
 uid=$(id -u)
 [ "$uid" -gt 0 ]
-for field in operation name old_id old_config fingerprint plan expires image config tracking; do
+for field in operation name old_id old_config fingerprint plan expires image config tracking network_digest; do
   IFS= read -r "$field"
 done
 docker_local() { docker --config /proc/self/fd --host unix:///var/run/docker.sock "$@"; }
@@ -49,11 +49,7 @@ supported() {
     .HostConfig as $h |
     (.Config.Healthcheck.Test[0] == "CMD" or .Config.Healthcheck.Test[0] == "CMD-SHELL") and
     ((.Config.Labels // {}) | keys | all(test("^(com\\.docker\\.(compose|swarm)\\.|io\\.kubernetes\\.)") | not)) and
-    ($h.NetworkMode == "bridge" or $h.NetworkMode == "default") and
-    ((.NetworkSettings.Networks // {}) | keys | all(. == "bridge")) and
-    ((.NetworkSettings.Networks.bridge.IPAMConfig // {}) | length == 0) and
-    ((.NetworkSettings.Networks.bridge.Links // []) | length == 0) and
-    ((.NetworkSettings.Networks.bridge.Aliases // []) | length == 0) and
+    ((.Config.MacAddress // "") == "") and
     ($h.Privileged == false) and ($h.AutoRemove == false) and
     ($h.PidMode == "" or $h.PidMode == "private") and
     ($h.IpcMode == "" or $h.IpcMode == "private" or $h.IpcMode == "shareable") and
@@ -70,6 +66,72 @@ supported() {
     ((.Mounts // []) | all(.Type == "bind" or .Type == "volume"))
   ' >/dev/null
 }
+# Bind endpoint settings to Docker network identities, excluding dynamically
+# allocated addresses, endpoint IDs and engine-generated DNS names.
+api_version=$(docker_local version --format '{{.Server.APIVersion}}')
+api_minor=$(printf '%s\n' "$api_version" | jq -eR '
+  capture("^1[.](?<minor>[0-9]{1,3})$").minor | tonumber
+')
+network_snapshot() {
+  model=$(printf '%s\n' "$1" | jq -ceS --argjson api "$api_minor" '
+    .Id[0:12] as $short |
+    (.NetworkSettings.Networks | to_entries) |
+    select(length >= 1 and length <= 8 and (length == 1 or $api >= 44)) |
+    select(all(
+      (.key | test("^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$")) and
+      ((.value.IPAMConfig // {}) | length == 0) and
+      ((.value.Links // []) | length == 0) and
+      ((.value.DriverOpts // {}) | length == 0) and
+      ((.value.GwPriority // 0) | type == "number" and (floor == .) and (. == 0 or $api >= 48)) and
+      ((.value.Aliases // []) | length <= 32 and all(test("^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$")))
+    )) |
+    map({name:.key, observed_id:(.value.NetworkID // ""),
+         aliases:((.value.Aliases // []) | map(select($api >= 45 or . != $short)) | unique),
+         priority:(.value.GwPriority // 0)}) |
+    sort_by(.name)
+  ') || return 1
+  topology=$(printf '%s\n' "$model" | jq -cr '.[]' |
+    while IFS= read -r endpoint; do
+      network=$(printf '%s\n' "$endpoint" | jq -er .name) || exit 1
+      observed_id=$(printf '%s\n' "$endpoint" | jq -er .observed_id) || exit 1
+      if [ -z "$observed_id" ]; then
+        [ "$2" = created ] || exit 1
+        lookup="$network"
+      else
+        lookup="$observed_id"
+      fi
+      settings=$(docker_local network inspect --format '{{json .}}' -- "$lookup") || exit 1
+      printf '%s\n' "$settings" | jq -ce --arg name "$network" --arg seen "$observed_id" --argjson endpoint "$endpoint" '
+        select(.Name == $name and .Driver == "bridge" and .Scope == "local" and
+               .Ingress != true and .ConfigOnly != true and
+               (.Id | test("^[a-f0-9]{64}$")) and ($seen == "" or .Id == $seen)) |
+        {endpoint:($endpoint | del(.observed_id)),
+         network:{id:.Id, name:.Name, internal:.Internal, ipam:.IPAM,
+                  enable_ipv4:.EnableIPv4, enable_ipv6:.EnableIPv6, options:.Options}}
+      ' || exit 1
+    done) || return 1
+  mode=$(printf '%s\n' "$1" | jq -er .HostConfig.NetworkMode) || return 1
+  topology=$(printf '%s\n' "$topology" | jq -cesS --arg mode "$mode" '
+    select(any(.network.name == $mode or .network.id == $mode or
+               ($mode == "default" and .network.name == "bridge")))
+  ') || return 1
+  network_names=$(printf '%s\n' "$topology" | jq -er '[.[].network.name] | join(",")') || return 1
+  checksum=$(printf '%s\n' "$topology" | sha256sum) || return 1
+  observed_network_digest=${checksum%% *}
+  endpoints=$(printf '%s\n' "$topology" | jq -ceS '
+    map({key:.network.name, value:({NetworkID:.network.id} +
+          (if .endpoint.aliases == [] then {} else {Aliases:.endpoint.aliases} end) +
+          (if .endpoint.priority == 0 then {} else {GwPriority:.endpoint.priority} end))}) | from_entries
+  ') || return 1
+}
+check_network_digest() {
+  if [ -n "$network_digest" ]; then
+    [ "$observed_network_digest" = "$network_digest" ]
+  else
+    # Unversioned plans from before network fingerprints covered only bridge.
+    [ "$network_names" = bridge ]
+  fi
+}
 fingerprint_of() {
   canonical_json=$(printf '%s\n' "$1" | canonical) || return 1
   checksum=$(printf '%s\n' "$canonical_json" | sha256sum)
@@ -78,6 +140,7 @@ fingerprint_of() {
 emit() {
   inspected=$(inspect "$name") || return 1
   value=$(fingerprint_of "$inspected") || return 1
+  network_snapshot "$inspected" live || return 1
   retained=false
   if [ -n "$plan" ] && inspect "$old_id" 2>/dev/null | jq -e --arg name "/$previous" --arg cfg "$old_config" '
     .Name == $name and .Image == $cfg and .State.Status == "exited"
@@ -85,15 +148,19 @@ emit() {
     retained=true
   fi
   printf 'serverupdateops-docker-update-v1\t'
-  printf '%s\n' "$inspected" | jq -ce --arg checksum "$value" --arg outcome "$1" --argjson retained "$retained" '
+  printf '%s\n' "$inspected" | jq -ce --arg checksum "$value" --arg outcome "$1" --argjson retained "$retained" \
+    --arg networks "$network_names" --arg net_digest "$observed_network_digest" '
     {id:.Id, name:(.Name|ltrimstr("/")), config:.Image, image:.Config.Image, state:.State.Status,
      health:(.State.Health.Status // ""), plan:(.Config.Labels["io.serverupdateops.docker.plan"] // ""),
-     fingerprint:$checksum, outcome:$outcome, retained:$retained}
+     fingerprint:$checksum, outcome:$outcome, retained:$retained,
+     networks:$networks, network_digest:$net_digest}
   '
 }
 check_original() {
   source=$(inspect "$name") || return 1
   supported "$source" || return 1
+  network_snapshot "$source" live || return 1
+  if [ "$operation" = apply ]; then check_network_digest || return 1; fi
   printf '%s\n' "$source" | jq -e --arg old "$old_id" --arg cfg "$old_config" --arg name "/$name" '
     .Name == $name and .Id == $old and .Image == $cfg and .State.Status == "running" and .State.Health.Status == "healthy"
   ' >/dev/null || return 1
@@ -136,8 +203,8 @@ check_original
 # Create while the original is still active. Docker fills defaults from the
 # new image, so verify the stored settings before stopping the old container.
 new_id=$(printf '%s\n' "$source" |
-  jq -ce --arg image "$image" --arg plan "$plan" --arg tracking "$tracking" '
-    .Config + {HostConfig:.HostConfig} |
+  jq -ce --arg image "$image" --arg plan "$plan" --arg tracking "$tracking" --argjson endpoints "$endpoints" '
+    .Config + {HostConfig:.HostConfig, NetworkingConfig:{EndpointsConfig:$endpoints}} |
     .Image = $image |
     .Labels["io.serverupdateops.docker.plan"] = $plan |
     .Labels["io.serverupdateops.docker.tracking"] = $tracking
@@ -147,18 +214,26 @@ new_id=$(printf '%s\n' "$source" |
 new=$(inspect "$new_id")
 value=$(fingerprint_of "$new")
 [ "$value" = "$fingerprint" ]
+network_snapshot "$new" created
+check_network_digest
 printf '%s\n' "$new" | jq -e --arg image "$image" --arg cfg "$config" --arg plan "$plan" '
   .Config.Image == $image and .Image == $cfg and
   .Config.Labels["io.serverupdateops.docker.plan"] == $plan and .State.Status == "created"
 ' >/dev/null
 [ "$(date +%s)" -lt "$expires" ]
 check_original
+check_active_settings() {
+  active_record=$(inspect "$1") || return 1
+  [ "$(fingerprint_of "$active_record")" = "$fingerprint" ] || return 1
+  network_snapshot "$active_record" live || return 1
+  check_network_digest
+}
 # Only touch containers by their exact IDs. Never remove either container.
 if docker_local container stop -- "$old_id" >/dev/null &&
    docker_local container rename "$old_id" "$previous" >/dev/null &&
    docker_local container rename "$new_id" "$name" >/dev/null &&
    docker_local container start -- "$new_id" >/dev/null &&
-   wait_healthy "$new_id"; then
+   wait_healthy "$new_id" && check_active_settings "$new_id"; then
   emit applied
   exit
 fi
@@ -179,24 +254,28 @@ else
 fi
 docker_local container start -- "$old_id" >/dev/null
 wait_healthy "$old_id"
+check_active_settings "$old_id"
 emit restored`
 
 type DockerUpdateRequest struct {
 	Operation, Name, OldID, OldConfig, Fingerprint, Plan, Image, Config, Tracking string
 	ExpiresAt                                                                     time.Time
+	NetworkDigest                                                                 string
 }
 
 type DockerUpdateRuntime struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Config      string `json:"config"`
-	Image       string `json:"image"`
-	State       string `json:"state"`
-	Health      string `json:"health"`
-	Plan        string `json:"plan"`
-	Fingerprint string `json:"fingerprint"`
-	Outcome     string `json:"outcome"`
-	Retained    bool   `json:"retained"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Config        string `json:"config"`
+	Image         string `json:"image"`
+	State         string `json:"state"`
+	Health        string `json:"health"`
+	Plan          string `json:"plan"`
+	Fingerprint   string `json:"fingerprint"`
+	Outcome       string `json:"outcome"`
+	Retained      bool   `json:"retained"`
+	Networks      string `json:"networks,omitempty"`
+	NetworkDigest string `json:"network_digest,omitempty"`
 }
 
 func ValidDockerUpdateName(name string) bool {
@@ -204,7 +283,8 @@ func ValidDockerUpdateName(name string) bool {
 }
 
 func (s SSH) RunDockerUpdate(ctx context.Context, destination, bastion, key string, request DockerUpdateRequest) (DockerUpdateRuntime, error) {
-	if rolloutwire.ValidateHostKey(key) != nil || !ValidDockerUpdateName(request.Name) ||
+	if (request.NetworkDigest != "" && !rolloutwire.ValidDigest(request.NetworkDigest)) ||
+		rolloutwire.ValidateHostKey(key) != nil || !ValidDockerUpdateName(request.Name) ||
 		!containerID.MatchString(request.OldID) || !registry.ValidDigest(request.OldConfig) {
 		return DockerUpdateRuntime{}, ErrDockerUpdate
 	}
@@ -212,7 +292,7 @@ func (s SSH) RunDockerUpdate(ctx context.Context, destination, bastion, key stri
 	case "plan", "status":
 		if (request.Operation == "plan" && request.Plan != "") ||
 			(request.Operation == "status" && !rolloutwire.ValidDigest(request.Plan)) ||
-			request.Fingerprint != "" || request.Image != "" || request.Config != "" || request.Tracking != "" {
+			request.Fingerprint != "" || request.Image != "" || request.Config != "" || request.Tracking != "" || request.NetworkDigest != "" {
 			return DockerUpdateRuntime{}, ErrDockerUpdate
 		}
 	case "apply":
@@ -230,14 +310,14 @@ func (s SSH) RunDockerUpdate(ctx context.Context, destination, bastion, key stri
 	}
 	s.hostKey = key
 	lines := []string{request.Operation, request.Name, request.OldID, request.OldConfig, request.Fingerprint, request.Plan,
-		strconv.FormatInt(request.ExpiresAt.Unix(), 10), request.Image, request.Config, request.Tracking}
+		strconv.FormatInt(request.ExpiresAt.Unix(), 10), request.Image, request.Config, request.Tracking, request.NetworkDigest}
 	output, err := s.run(ctx, destination, bastion, dockerUpdateCommand, strings.Join(lines, "\n")+"\n")
 	if err != nil {
 		return DockerUpdateRuntime{}, errors.Join(ErrDockerUpdate, err)
 	}
 	body, ok := strings.CutPrefix(strings.TrimSuffix(output, "\n"), "serverupdateops-docker-update-v1\t")
 	var result DockerUpdateRuntime
-	if !ok || strings.ContainsAny(body, "\r\n") || !decodeDockerRecord(body, &result) || !result.Valid() || result.Name != request.Name ||
+	if !ok || strings.ContainsAny(body, "\r\n") || !decodeDockerRecord(body, &result) || !result.Valid() || result.Name != request.Name || result.NetworkDigest == "" ||
 		(request.Operation == "plan" && result.Outcome != "eligible") ||
 		(request.Operation == "status" && result.Outcome != "observed") ||
 		(request.Operation == "apply" && result.Outcome != "applied" && result.Outcome != "restored") {
@@ -247,6 +327,17 @@ func (s SSH) RunDockerUpdate(ctx context.Context, destination, bastion, key stri
 }
 
 func (r DockerUpdateRuntime) Valid() bool {
+	if r.Networks != "" || r.NetworkDigest != "" {
+		names := strings.Split(r.Networks, ",")
+		if !rolloutwire.ValidDigest(r.NetworkDigest) || len(names) > 8 {
+			return false
+		}
+		for index, name := range names {
+			if !dockerToken.MatchString(name) || (index > 0 && names[index-1] >= name) {
+				return false
+			}
+		}
+	}
 	return containerID.MatchString(r.ID) && ValidDockerUpdateName(r.Name) &&
 		registry.ValidDigest(r.Config) && validImageReference(r.Image) &&
 		rolloutwire.ValidDigest(r.Fingerprint) && dockerToken.MatchString(r.State) &&

@@ -156,8 +156,11 @@ func TestCloudVMProbe(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read cached APT update list: %v", err)
 			}
+			if updates.RemoteHostname == "" || updates.IndexCount == nil || *updates.IndexCount == 0 || updates.NewestIndex == nil {
+				t.Fatalf("missing cached APT index evidence: %+v", updates)
+			}
 			var found bool
-			for _, update := range updates {
+			for _, update := range updates.Updates {
 				if update.Package == "serverupdateops-rollout-fixture" && update.Installed == "1.0" && update.Candidate == "2.0" {
 					found = true
 				}

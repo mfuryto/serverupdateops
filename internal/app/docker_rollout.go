@@ -214,6 +214,10 @@ func (a App) ManageDockerUpdate(ctx context.Context, digest, action string, tran
 			if err != nil {
 				return err
 			}
+			if !sameDockerNetwork(plan.Baseline, current) {
+				return ErrDockerUpdateDrift
+			}
+			current.Networks, current.NetworkDigest = plan.Baseline.Networks, plan.Baseline.NetworkDigest
 			if current != plan.Baseline {
 				return ErrDockerUpdateDrift
 			}
@@ -238,6 +242,7 @@ func (a App) ManageDockerUpdate(ctx context.Context, digest, action string, tran
 			}
 			request.Operation, request.Plan, request.ExpiresAt = "apply", digest, plan.ExpiresAt
 			request.Fingerprint, request.Image, request.Config, request.Tracking = plan.Baseline.Fingerprint, plan.CandidateRef, plan.Candidate.ConfigDigest, plan.Tracking
+			request.NetworkDigest = plan.Baseline.NetworkDigest
 		case "reconcile":
 			if !unresolvedDockerUpdate(record.State) {
 				return nil
@@ -255,7 +260,7 @@ func (a App) ManageDockerUpdate(ctx context.Context, digest, action string, tran
 func (a App) finishDockerUpdate(record *DockerUpdateRecord, result discovery.DockerUpdateRuntime, err error, reconcile bool) error {
 	p := record.Plan
 	healthy := err == nil && result.Valid() && result.Name == p.Baseline.Name && result.Health == "healthy" &&
-		result.State == "running" && result.Fingerprint == p.Baseline.Fingerprint
+		result.State == "running" && result.Fingerprint == p.Baseline.Fingerprint && sameDockerNetwork(p.Baseline, result)
 	var outcome error = ErrDockerUpdateUnknown
 	record.State, record.Observation = "unknown", nil
 	if err == nil && result.Valid() {
@@ -276,6 +281,14 @@ func (a App) finishDockerUpdate(record *DockerUpdateRecord, result discovery.Doc
 		return err
 	}
 	return outcome
+}
+
+func sameDockerNetwork(baseline, observed discovery.DockerUpdateRuntime) bool {
+	if baseline.NetworkDigest == "" {
+		// Older plans could only cover the default bridge.
+		return observed.Networks == "" || observed.Networks == "bridge"
+	}
+	return baseline.Networks == observed.Networks && baseline.NetworkDigest == observed.NetworkDigest
 }
 
 func sameDockerTarget(a, b DockerUpdateRecord) bool {

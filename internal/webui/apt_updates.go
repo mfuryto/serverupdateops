@@ -18,7 +18,7 @@ func (d *dashboard) prepareAPTUpdates(w http.ResponseWriter, r *http.Request, pa
 		return nil, false
 	}
 	transport, ok := d.transport.(interface {
-		ListAPTUpdates(context.Context, string, string) ([]discovery.APTUpdate, error)
+		ListAPTUpdates(context.Context, string, string) (discovery.APTUpdatesSnapshot, error)
 	})
 	if !ok {
 		http.Error(w, "APT update listing is unavailable.", http.StatusServiceUnavailable)
@@ -37,9 +37,9 @@ func (d *dashboard) prepareAPTUpdates(w http.ResponseWriter, r *http.Request, pa
 			return nil, err
 		}
 		return struct {
-			Target app.PlanTarget        `json:"target"`
-			At     time.Time             `json:"observed_at"`
-			Rows   []discovery.APTUpdate `json:"updates"`
+			Target app.PlanTarget `json:"target"`
+			At     time.Time      `json:"observed_at"`
+			discovery.APTUpdatesSnapshot
 		}{input.Target, time.Now().UTC(), updates}, nil
 	}, true
 }

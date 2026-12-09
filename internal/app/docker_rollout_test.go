@@ -49,6 +49,7 @@ func TestDockerApprovalLostReplyAndReconciliation(t *testing.T) {
 	transport := &dockerRolloutFixture{base: discovery.DockerUpdateRuntime{
 		ID: strings.Repeat("1", 64), Name: "sample", Config: "sha256:" + strings.Repeat("a", 64),
 		Image: "registry.example/team/image:1.2.3", Health: "healthy", State: "running", Outcome: "eligible", Fingerprint: strings.Repeat("2", 64),
+		Networks: "app-net,side-net", NetworkDigest: strings.Repeat("4", 64),
 	}}
 	candidate := registry.Resolved{
 		ManifestDigest: "sha256:" + strings.Repeat("b", 64), ReferenceDigest: "sha256:" + strings.Repeat("b", 64),
@@ -68,6 +69,11 @@ func TestDockerApprovalLostReplyAndReconciliation(t *testing.T) {
 	if err != nil || approved.State != "approved" {
 		t.Fatalf("approval failed: %+v (%v)", approved, err)
 	}
+	transport.base.NetworkDigest = strings.Repeat("5", 64)
+	if _, err := a.ManageDockerUpdate(t.Context(), plan.Digest, "start", transport); !errors.Is(err, ErrDockerUpdateDrift) || transport.writes != 0 {
+		t.Fatalf("accepted changed Docker networking: %v", err)
+	}
+	transport.base.NetworkDigest = plan.Plan.Baseline.NetworkDigest
 	transport.lost = true
 	unknown, err := a.ManageDockerUpdate(t.Context(), plan.Digest, "start", transport)
 	if !errors.Is(err, ErrDockerUpdateUnknown) || unknown.State != "unknown" {
@@ -79,13 +85,31 @@ func TestDockerApprovalLostReplyAndReconciliation(t *testing.T) {
 	transport.result = discovery.DockerUpdateRuntime{
 		ID: strings.Repeat("3", 64), Name: "sample", Image: plan.Plan.CandidateRef, Config: candidate.ConfigDigest,
 		Health: "healthy", State: "running", Outcome: "observed", Fingerprint: transport.base.Fingerprint, Plan: plan.Digest,
+		Networks: transport.base.Networks, NetworkDigest: transport.base.NetworkDigest,
 	}
 	if record, err := a.ManageDockerUpdate(t.Context(), plan.Digest, "reconcile", transport); !errors.Is(err, ErrDockerUpdateUnknown) || record.State != "unknown" {
 		t.Fatalf("reported success without a retained original: %+v (%v)", record, err)
 	}
 	transport.result.Retained = true
+	transport.result.NetworkDigest = strings.Repeat("5", 64)
+	if record, err := a.ManageDockerUpdate(t.Context(), plan.Digest, "reconcile", transport); !errors.Is(err, ErrDockerUpdateUnknown) || record.State != "unknown" {
+		t.Fatalf("verified replacement with a changed network: %+v (%v)", record, err)
+	}
+	transport.result.NetworkDigest = plan.Plan.Baseline.NetworkDigest
 	verified, err := a.ManageDockerUpdate(t.Context(), plan.Digest, "reconcile", transport)
 	if err != nil || verified.State != "verified" || transport.writes != 1 {
 		t.Fatalf("reconciliation did not verify read-only evidence: %+v (%v)", verified, err)
+	}
+}
+
+func TestLegacyDockerPlanOnlyMatchesDefaultBridge(t *testing.T) {
+	legacy := discovery.DockerUpdateRuntime{}
+	for _, name := range []string{"", "bridge"} {
+		if !sameDockerNetwork(legacy, discovery.DockerUpdateRuntime{Networks: name}) {
+			t.Fatalf("legacy plan lost bridge compatibility with %q", name)
+		}
+	}
+	if sameDockerNetwork(legacy, discovery.DockerUpdateRuntime{Networks: "custom"}) {
+		t.Fatal("legacy plan accepted an unreviewed custom network")
 	}
 }

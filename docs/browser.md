@@ -140,7 +140,9 @@ Floating, prerelease and variant tags can still be compared explicitly.
 The result indicates if the search reached a registry or platform limit.
 
 Registry requests only occur when you submit a comparison, tag search or plan. The observer
-requires read access to the target's Docker socket, and registry credentials
+requires the registered SSH account to have access to the target's system Docker
+socket at `/var/run/docker.sock`. Docker socket access is administrative. Use a
+dedicated account or host where that access is appropriate. Registry credentials
 come from the controller's configured credential provider. Enter a separate
 HTTPS token issuer only if you trust that origin. The check does not pull
 layers or replace containers. When the current manifest and a different
@@ -157,12 +159,15 @@ platform digest, approve the full plan digest with the maintenance code,
 then separately confirm **Replace container**. The plan expires after
 30 minutes. Planning rechecks the tag. Deployment uses the approved digest.
 
-This workflow supports healthy running containers on the default bridge
-with no changes in their writable layers. Published ports must be explicit.
-The replacement must preserve the inspected configuration and exact bind or
-volume identities. Compose, Swarm, custom networking, privileged settings,
-devices, temporary mounts and the `always` restart policy are outside this
-scope. The target needs `jq`, `curl` and an SSH account with existing Docker
+This workflow supports healthy running containers on the default bridge or
+local user-defined Docker bridge networks, with no changes in their writable
+layers. Docker Engine API 1.44 or later is required for multiple attachments.
+Published ports must be explicit. The replacement preserves network IDs, DNS
+aliases and configured gateway priorities. Docker allocates a fresh dynamic
+address. The replacement must also preserve the inspected configuration and
+exact bind or volume identities. Compose, Swarm, non-bridge drivers, static IP
+settings, privileged settings, devices, temporary mounts and the `always`
+restart policy are outside this scope. The target needs `jq`, `curl` and an SSH account with existing Docker
 socket access. Private image pulls use that account's Docker credentials.
 
 The replacement is created and checked before the original is stopped.
@@ -183,6 +188,9 @@ choose **Check for package updates**. This lists newer versions from that server
 including packages without a matching advisory. **Plan update** opens the plan
 form in **Plans**. Use **Rollouts** to review and start the ordered rollout or
 check rollout history. The list reads existing indexes without refreshing them.
+It shows the SSH host name, index count and latest local index modification
+time, when available. If a manual check elsewhere shows a different result,
+verify the SSH target and rerun after the same host's APT indexes are refreshed.
 
 For [APT updates](update-plans.md), select a host and a package. An executable
 plan needs the independently verified Ed25519 host public key, staged

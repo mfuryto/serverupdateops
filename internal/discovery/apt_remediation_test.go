@@ -31,3 +31,16 @@ func TestParseAPTCandidateChecksSourceAndArchive(t *testing.T) {
 		t.Fatalf("accepted ambiguous archives: %v", err)
 	}
 }
+
+func TestAPTUpdateSnapshotExplainsEmptyIndexes(t *testing.T) {
+	snapshot, err := parseAPTUpdatesSnapshot("serverupdateops-apt-updates-v1\nfixture-host\n0|\nListing...\n")
+	if err != nil || snapshot.RemoteHostname != "fixture-host" || snapshot.IndexCount == nil ||
+		*snapshot.IndexCount != 0 || snapshot.NewestIndex != nil || len(snapshot.Updates) != 0 {
+		t.Fatalf("empty index evidence: %+v (%v)", snapshot, err)
+	}
+	snapshot, err = parseAPTUpdatesSnapshot("serverupdateops-apt-updates-v1\nfixture-host\n3|1760000000\nListing...\n")
+	if err != nil || snapshot.IndexCount == nil || *snapshot.IndexCount != 3 || snapshot.NewestIndex == nil ||
+		snapshot.NewestIndex.Unix() != 1760000000 {
+		t.Fatalf("cached index evidence: %+v (%v)", snapshot, err)
+	}
+}

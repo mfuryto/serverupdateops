@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"testing"
@@ -82,6 +84,28 @@ func TestCloudVMProbe(t *testing.T) {
 				t.Fatalf("unexpected missing package evidence: %+v (%v)", missing.Assessment, err)
 			}
 
+			var output, diagnostics bytes.Buffer
+			if code := runPlan(ctx, []string{"create", "--security-only", "vm", "dpkg:amd64"}, &output, &diagnostics, ssh); code != 0 {
+				t.Fatalf("native APT plan creation failed: %s", &diagnostics)
+			}
+			var plan app.PlanRecord
+			if err := json.Unmarshal(output.Bytes(), &plan); err != nil || plan.Approval != nil ||
+				plan.Plan.Package.Installed != pkg.Installed || plan.Plan.Package.Candidate != pkg.Candidate {
+				t.Fatalf("unexpected native plan: %+v (%v)", plan, err)
+			}
+			output.Reset()
+			if code := runPlan(ctx, []string{"approve", plan.Digest}, &output, &diagnostics, ssh); code != 0 {
+				t.Fatalf("native APT plan approval failed: %s", &diagnostics)
+			}
+			if err := json.Unmarshal(output.Bytes(), &plan); err != nil || plan.Approval == nil ||
+				plan.Approval.PlanDigest != plan.Digest {
+				t.Fatalf("unexpected native approval: %+v (%v)", plan, err)
+			}
+			after, err := a.AssessAPT(ctx, "vm", "dpkg:amd64", ssh)
+			if err != nil || after.Assessment.Installed != pkg.Installed {
+				t.Fatalf("planning changed the installed package: %+v (%v)", after.Assessment, err)
+			}
+			t.Logf("verified native plan and approval without installing the candidate")
 			return
 		}
 		if errors.Is(err, discovery.ErrKeyChanged) || errors.Is(err, discovery.ErrFacts) {

@@ -29,11 +29,13 @@ button:disabled { cursor: default; opacity: .56; }
 .unlock button { justify-self: start; }
 label { font-weight: 650; }
 input, select, textarea { min-width: 0; padding: .6rem .75rem; color: var(--ink); background: #fff; border: 1px solid #9eacbb; border-radius: .4rem; }
-.primary, .secondary { border-radius: .4rem; padding: .55rem .82rem; font-weight: 650; }
+.primary, .secondary, .danger { border-radius: .4rem; padding: .55rem .82rem; font-weight: 650; }
 .primary { background: var(--accent); color: #fff; border: 1px solid var(--accent); }
 .primary:hover:not(:disabled) { background: #084b45; }
 .secondary { background: #fff; border: 1px solid #9eacbb; color: var(--ink); }
 .secondary:hover { background: #edf3f7; }
+.danger { background: #fff; border: 1px solid #ad6c65; color: #8d2524; }
+.danger:hover:not(:disabled) { background: #ffe7e4; }
 .workspace { display: grid; grid-template-columns: minmax(15rem, 19rem) minmax(0, 1fr); min-height: calc(100vh - 60px); }
 .inventory { padding: 1.6rem 1.15rem; background: #eaf0f4; border-right: 1px solid var(--line); }
 .section-heading, .detail-header { display: flex; justify-content: space-between; align-items: center; gap: .8rem; }

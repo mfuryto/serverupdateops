@@ -88,6 +88,7 @@ import { initializeMaintenance } from "/maintenance.js";
       : "Select a registered host from the inventory.");
     byID("assess").disabled = busy || !host;
     byID("edit-host").disabled = busy || !host;
+    byID("delete-host").disabled = busy || !host;
     byID("test-ssh").disabled = busy || !host;
     notice("assessment-status", "");
     show("empty-report", Boolean(host));
@@ -101,6 +102,7 @@ import { initializeMaintenance } from "/maintenance.js";
     byID("add-host").disabled = busy;
     byID("assess").disabled = busy || !selected;
     byID("edit-host").disabled = busy || !selected;
+    byID("delete-host").disabled = busy || !selected;
     byID("test-ssh").disabled = busy || !selected;
     drawInventory();
   }
@@ -155,10 +157,9 @@ import { initializeMaintenance } from "/maintenance.js";
     previousHost = host;
     hostForm.reset();
     for (const panel of dialog.querySelectorAll("details")) panel.open = false;
-    byID("new-host-id").readOnly = Boolean(host);
     text("add-host-title", host ? "Edit server" : "Add server");
     text("save-host", host ? "Save changes" : "Add server");
-    text("host-id-help", host ? "This ID stays with the server’s saved plans and history."
+    text("host-id-help", host ? "Changing the Host ID requires new plans. Saved records keep the old ID."
       : "A name you choose for the inventory. Use lowercase letters, numbers, hyphens or underscores.");
     if (host) {
       const separator = host.destination.indexOf("@");
@@ -212,7 +213,7 @@ import { initializeMaintenance } from "/maintenance.js";
       const added = previousHost
         ? await request("/api/inventory/hosts/edit", {before: previousHost, after: entry})
         : await request("/api/inventory/hosts", entry);
-      hosts = [...hosts.filter((host) => host.id !== added.id), added]
+      hosts = [...hosts.filter((host) => host.id !== (previousHost?.id ?? added.id)), added]
         .sort((left, right) => left.id.localeCompare(right.id));
       dialog.close();
       selectHost(added);
@@ -224,6 +225,57 @@ import { initializeMaintenance } from "/maintenance.js";
       byID("save-host").disabled = false;
       byID("cancel-host").disabled = false;
       setBusy(false);
+    }
+  });
+
+  const deleteDialog = byID("delete-host-dialog");
+  const deleteForm = byID("delete-host-form");
+  const deleteConfirmation = byID("delete-host-confirmation");
+  const cancelDelete = byID("cancel-delete-host");
+  const confirmDelete = byID("confirm-delete-host");
+  let hostToDelete = null;
+
+  byID("delete-host").addEventListener("click", () => {
+    if (!selected || busy) return;
+    hostToDelete = selected;
+    deleteForm.reset();
+    notice("delete-host-status", "");
+    text("delete-host-target", hostToDelete.id + " · " + route(hostToDelete));
+    deleteDialog.showModal();
+  });
+  cancelDelete.addEventListener("click", () => deleteDialog.close());
+  deleteDialog.addEventListener("cancel", (event) => {
+    if (busy) event.preventDefault();
+  });
+
+  deleteForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (busy || !hostToDelete) return;
+    const confirm = deleteConfirmation.value.trim();
+    if (confirm !== hostToDelete.id) {
+      notice("delete-host-status", "Type the exact Host ID to confirm.");
+      deleteConfirmation.focus();
+      return;
+    }
+    setBusy(true);
+    cancelDelete.disabled = true;
+    confirmDelete.disabled = true;
+    notice("delete-host-status", "");
+    let removed = false;
+    try {
+      await request("/api/inventory/hosts/delete", {before: hostToDelete, confirm});
+      hosts = hosts.filter((host) => host.id !== hostToDelete.id);
+      deleteDialog.close();
+      selectHost(hosts[0] || null);
+      notice("assessment-status", hostToDelete.id + " was removed from the local inventory.");
+      removed = true;
+    } catch (error) {
+      notice("delete-host-status", error.message);
+    } finally {
+      cancelDelete.disabled = false;
+      confirmDelete.disabled = false;
+      setBusy(false);
+      if (removed) byID(selected ? "host-title" : "add-host").focus();
     }
   });
 

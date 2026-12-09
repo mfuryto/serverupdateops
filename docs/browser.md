@@ -49,12 +49,15 @@ In **Inventory**, select **Add server**. For example:
 | Groups | `web, linux` | Optional lists the server belongs to. |
 | Tags | `internal, eu` | Optional additional labels. |
 
-Select an existing server and choose **Edit server** to fix its connection
-details. The inventory ID stays stable. Saving only changes local inventory.
-Changing the SSH route makes plans for the previous route ineligible;
-resolve any uncertain rollout before changing the route. Use a new
-inventory ID for a different SSH destination when the old entry has
-registered Compose projects.
+Select a server and choose **Edit server** to change any field. Changing the
+Host ID or SSH route requires a new plan. If you change the Host ID, register
+any Compose projects you want to manage under the new ID.
+
+Choose **Delete server** and type the reviewed Host ID to remove its entry.
+This only changes local inventory. Saved approvals and rollout records retain
+their original IDs. An ID removed by renaming or deleting an entry stays
+reserved, so a new server cannot inherit its approvals. Resolve any active or
+uncertain rollout before changing a server's identity or route or deleting it.
 
 Use **Test SSH** to verify the connection and **Run assessment** to read installed Debian
 or Ubuntu package versions and the active Linux kernel settings in the
@@ -63,8 +66,10 @@ and enroll each SSH host key through a trusted channel as described in the
 [inventory and SSH guide](inventory-and-ssh.md). Use an OpenSSH alias
 to configure a nondefault port, key or certificate. For a password-only
 server, enroll an SSH public key or arrange a certificate before using
-the dashboard. OpenSSH's batch mode keeps passwords out of requests,
-storage and automated operations.
+the dashboard. The SSH login can be an ordinary user account. Assessments
+run with that user's permissions. APT rollouts require the separate,
+[command-specific sudo rule](update-plans.md) for the update helper.
+The dashboard has no SSH or sudo password field.
 
 Package matching uses the cached official vendor snapshot. Select a server
 and open **Updates → Vulnerability data**. The dashboard identifies its

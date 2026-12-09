@@ -33,6 +33,10 @@ const help = `Usage: serverupdateops <command>
                     Recheck failures recorded in a saved baseline
   schedule check [--at RFC3339] FILE|-
                     Evaluate a local maintenance schedule
+  schedule run --profile linux-baseline@1 FILE|- ID
+                    Run one read-only assessment in an allowed window
+  schedule history [--format json|text]
+                    Show local scheduled assessment history
   state init        Initialize local state
   state status      Print validated state JSON
   state backup      Save a validated local snapshot
@@ -107,7 +111,7 @@ func main() {
 	stop := func() {}
 	if len(args) >= 2 && ((args[0] == "inventory" && args[1] == "discover") ||
 		(args[0] == "config" && (args[1] == "assess" || args[1] == "baseline" || args[1] == "compare" || args[1] == "verify")) || (args[0] == "apt" && args[1] == "assess") ||
-		(args[0] == "plan" && (args[1] == "create" || args[1] == "approve")) || args[0] == "rollout" || args[0] == "docker" || args[0] == "compose" || args[0] == "intelligence" || args[0] == "image") {
+		(args[0] == "plan" && (args[1] == "create" || args[1] == "approve")) || args[0] == "rollout" || args[0] == "docker" || args[0] == "compose" || args[0] == "intelligence" || args[0] == "image" || args[0] == "schedule") {
 		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	}
 	status := run(ctx, args, os.Stdin, os.Stdout, os.Stderr)
@@ -149,7 +153,7 @@ func run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 		}
 	}
 	if len(args) != 0 && args[0] == "schedule" {
-		return runSchedule(args[1:], input, output, diagnostics)
+		return runSchedule(ctx, args[1:], input, output, diagnostics)
 	}
 	command := strings.Join(args, " ")
 	switch command {

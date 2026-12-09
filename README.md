@@ -12,6 +12,7 @@ registration and read-only SSH discovery. The first Phase 3 slice adds
 packages. Phase 4 adds [approved APT rollouts](docs/update-plans.md), with canary
 verification and interruption reconciliation.
 Phase 5 adds [Docker inventory, Compose registration and registry comparison](docs/docker-inventory.md).
+Phase 6 starts with [signed offline vulnerability bundle import](docs/intelligence.md).
 
 ## Run locally
 

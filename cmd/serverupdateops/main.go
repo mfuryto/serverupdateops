@@ -53,6 +53,12 @@ const help = `Usage: serverupdateops <command>
   compose list      Print registered Compose projects
   compose compare [--token-origin HTTPS_ORIGIN] ID PROJECT CONTAINER IMAGE
                     Verify Compose membership and compare a registry digest
+  intelligence trust FEED ED25519_BASE64
+                    Pin a public signing key for a feed
+  intelligence import FILE|-
+                    Verify and activate a local signed vulnerability bundle
+  intelligence status FEED
+                    Show active bundle provenance and freshness
   tui               Open the interactive local status view
   help              Show this help
 `
@@ -89,6 +95,9 @@ func run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 	}
 	if len(args) != 0 && args[0] == "compose" {
 		return runCompose(ctx, args[1:], output, diagnostics, discovery.SSH{})
+	}
+	if len(args) != 0 && args[0] == "intelligence" {
+		return runIntelligence(args[1:], input, output, diagnostics)
 	}
 	command := strings.Join(args, " ")
 	switch command {

@@ -69,6 +69,10 @@ func TestOpenSSHDiscovery(t *testing.T) {
 	authorized := write("authorized_keys", "restrict "+clientPublic+"\n")
 	script := write("facts.sh", `#!/bin/sh
 case "$SSH_ORIGINAL_COMMAND" in
+  *'serverupdateops-linux-baseline-v1'*'/proc/sys/fs/protected_hardlinks'*)
+    printf 'serverupdateops-linux-baseline-v1\nfs.protected_hardlinks\t1\nfs.protected_symlinks\t0\nkernel.dmesg_restrict\tpermission_denied\nend\n'
+    exit 0
+    ;;
   *'serverupdateops-compose-v1'*'sha256sum'*)
     IFS= read -r dir
     IFS= read -r file
@@ -250,6 +254,9 @@ MaxSessions 0
 					!strings.Contains(view.String(), "host ID is not registered") {
 					t.Fatalf("unexpected TUI view: %s", &view)
 				}
+				t.Run("central-lab", func(t *testing.T) {
+					testCentralLabSSH(t, clientConfig(clientKey, both, extra), "via-jump")
+				})
 				badTarget := write("jump_only_hosts", "synthetic-jump "+unrelatedPublic+"\n")
 				if result := call(clientConfig(clientKey, badTarget, extra), 1, "discover", "via-jump"); !strings.Contains(result, "SSH host key could not be verified") {
 					t.Fatalf("unexpected untrusted target result: %s", result)

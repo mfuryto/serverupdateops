@@ -25,7 +25,7 @@ func runCentral(ctx context.Context, args []string, output, diagnostics io.Write
 		return runCentralBackup(ctx, args, output, diagnostics)
 	}
 	if len(args) > 0 && args[0] == "work" {
-		return runCentralWorker(ctx, args[1:], diagnostics)
+		return runCentralWorker(ctx, args[1:], diagnostics, discovery.SSH{})
 	}
 	const command = "central serve"
 	if len(args) == 0 || args[0] != "serve" {
@@ -139,7 +139,7 @@ func readCentralCA(path string) (*x509.CertPool, error) {
 	return roots, nil
 }
 
-func runCentralWorker(ctx context.Context, args []string, diagnostics io.Writer) int {
+func runCentralWorker(ctx context.Context, args []string, diagnostics io.Writer, observer app.ConfigurationInspector) int {
 	const command = "central work"
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -171,7 +171,7 @@ func runCentralWorker(ctx context.Context, args []string, diagnostics io.Writer)
 	if err != nil {
 		return report(diagnostics, command, err)
 	}
-	processed, err := a.RunCentralWorker(ctx, client, "https://"+origin.Host, discovery.SSH{})
+	processed, err := a.RunCentralWorker(ctx, client, "https://"+origin.Host, observer)
 	if err != nil {
 		return report(diagnostics, command, err)
 	}

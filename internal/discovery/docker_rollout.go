@@ -40,7 +40,7 @@ canonical() {
   jq -ceS '{
     config:(.Config|del(.Image,.Labels["io.serverupdateops.docker.plan"],.Labels["io.serverupdateops.docker.tracking"]) |
       .Labels = (.Labels // {})),
-    host:.HostConfig,
+    host:(.HostConfig | if .OomKillDisable == null then .OomKillDisable = false else . end),
     mounts:((.Mounts // []) | sort_by(.Destination))
   }'
 }

@@ -34,6 +34,11 @@ const help = `Usage: serverupdateops <command>
                     Collect read-only facts from a registered host
   apt assess ID PACKAGE[:ARCH]
                     Read installed package status and cached APT policy
+  plan create [--security-only] ID PACKAGE[:ARCH]
+                    Save a simulated, expiring APT upgrade plan
+  plan show SHA256  Review the full plan and any local approval
+  plan approve SHA256
+                    Revalidate and approve the exact plan locally
   tui               Open the interactive local status view
   help              Show this help
 `
@@ -43,7 +48,8 @@ func main() {
 	ctx := context.Background()
 	stop := func() {}
 	if len(args) >= 2 && ((args[0] == "inventory" && args[1] == "discover") ||
-		(args[0] == "apt" && args[1] == "assess")) {
+		(args[0] == "apt" && args[1] == "assess") ||
+		(args[0] == "plan" && (args[1] == "create" || args[1] == "approve"))) {
 		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	}
 	status := run(ctx, args, os.Stdin, os.Stdout, os.Stderr)
@@ -57,6 +63,9 @@ func run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 	}
 	if len(args) != 0 && args[0] == "apt" {
 		return runAPT(ctx, args[1:], output, diagnostics, discovery.SSH{})
+	}
+	if len(args) != 0 && args[0] == "plan" {
+		return runPlan(ctx, args[1:], output, diagnostics, discovery.SSH{})
 	}
 	command := strings.Join(args, " ")
 	switch command {

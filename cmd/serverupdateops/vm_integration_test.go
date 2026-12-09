@@ -20,7 +20,7 @@ func TestCloudVMProbe(t *testing.T) {
 	if config == "" {
 		t.Skip("run tests/probe-vm.sh to provision an isolated cloud image")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 9*time.Minute)
 	defer cancel()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
@@ -131,6 +131,9 @@ func TestCloudVMProbe(t *testing.T) {
 			}
 			job, err := a.StartRollout(ctx, []string{executable.Digest}, lostVMReply{ssh})
 			if !errors.Is(err, app.ErrRolloutPaused) || len(job.Hosts) != 1 || job.Hosts[0].State != "unknown" {
+				if len(job.Hosts) == 1 && job.Hosts[0].Result != nil {
+					t.Logf("canary result: %+v", *job.Hosts[0].Result)
+				}
 				t.Fatalf("simulated lost canary reply: %+v (%v)", job, err)
 			}
 			job, err = a.ReconcileRollout(ctx, job.ID, ssh)

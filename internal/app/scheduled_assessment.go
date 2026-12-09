@@ -24,12 +24,13 @@ var ErrScheduledAssessment = errors.New("scheduled configuration assessment did 
 
 type ScheduledAssessment struct {
 	Sequence   uint64               `json:"sequence"`
-	HostID     string               `json:"host_id"`
+	HostID     string               `json:"host_id,omitempty"`
 	Profile    string               `json:"profile"`
 	State      string               `json:"state"`
 	StartedAt  time.Time            `json:"started_at"`
 	FinishedAt *time.Time           `json:"finished_at,omitempty"`
 	Counts     *ConfigurationCounts `json:"counts,omitempty"`
+	Source     string               `json:"source,omitempty"`
 }
 
 type ConfigurationCounts struct {
@@ -50,28 +51,50 @@ type ScheduledAssessmentRun struct {
 }
 
 func (a App) RunScheduledAssessment(ctx context.Context, schedule MaintenanceSchedule, id, profile string, observer ConfigurationInspector) (ScheduledAssessmentRun, error) {
-	var run ScheduledAssessmentRun
 	if profile != LinuxBaselineProfile {
-		return run, ErrConfigurationProfile
+		return ScheduledAssessmentRun{}, ErrConfigurationProfile
 	}
 	if !target.ValidLabel(id) {
-		return run, ErrNoHost
+		return ScheduledAssessmentRun{}, ErrNoHost
 	}
+	return a.runScheduledConfiguration(ctx, schedule, ScheduledAssessment{HostID: id, Profile: profile}, func(host Host) (ConfigurationAssessment, error) {
+		return assessLinuxConfiguration(ctx, host, observer)
+	})
+}
+
+func (a App) RunScheduledLocalAssessment(ctx context.Context, schedule MaintenanceSchedule, profile string) (ScheduledAssessmentRun, error) {
+	if profile != LinuxBaselineProfile {
+		return ScheduledAssessmentRun{}, ErrConfigurationProfile
+	}
+	return a.runScheduledConfiguration(ctx, schedule, ScheduledAssessment{Profile: profile, Source: "local-proc-sys"}, func(_ Host) (ConfigurationAssessment, error) {
+		if err := ctx.Err(); err != nil {
+			return ConfigurationAssessment{}, err
+		}
+		return AssessLocalConfiguration(profile)
+	})
+}
+
+func (a App) runScheduledConfiguration(ctx context.Context, schedule MaintenanceSchedule, job ScheduledAssessment, observe func(Host) (ConfigurationAssessment, error)) (ScheduledAssessmentRun, error) {
+	var run ScheduledAssessmentRun
 	lock := local.Store(filepath.Join(string(a.StateDir), "scheduled-assessment-controller"))
 	err := lock.TryLock(true, func(local.Tx) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		host, err := a.Host(id)
-		if err != nil {
-			return err
+		var host Host
+		var err error
+		if job.HostID != "" {
+			host, err = a.Host(job.HostID)
+			if err != nil {
+				return err
+			}
 		}
 		now := time.Now().UTC()
 		run.Schedule, err = schedule.Evaluate(now)
 		if err != nil || !run.Schedule.Allowed {
 			return err
 		}
-		job := ScheduledAssessment{HostID: host.ID, Profile: profile, State: "running", StartedAt: now}
+		job.State, job.StartedAt = "running", now
 		if err := a.updateScheduledHistory(func(history *ScheduledAssessmentHistory) error {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -111,7 +134,7 @@ func (a App) RunScheduledAssessment(ctx context.Context, schedule MaintenanceSch
 		if !run.Schedule.Allowed {
 			return nil
 		}
-		result, assessmentErr := assessLinuxConfiguration(ctx, host, observer)
+		result, assessmentErr := observe(host)
 		finished := time.Now().UTC()
 		if finished.Before(now) {
 			finished = now
@@ -228,7 +251,8 @@ func readScheduledHistory(tx local.Tx) (ScheduledAssessmentHistory, error) {
 }
 
 func validScheduledJob(job ScheduledAssessment) bool {
-	if !target.ValidLabel(job.HostID) || job.Profile != LinuxBaselineProfile || job.StartedAt.IsZero() {
+	validTarget := (job.Source == "" && target.ValidLabel(job.HostID)) || (job.Source == "local-proc-sys" && job.HostID == "")
+	if !validTarget || job.Profile != LinuxBaselineProfile || job.StartedAt.IsZero() {
 		return false
 	}
 	if job.State == "running" {

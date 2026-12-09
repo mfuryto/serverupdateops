@@ -28,6 +28,14 @@ func runConfigurationBaseline(ctx context.Context, args []string, output, diagno
 				return invalidCommand(diagnostics)
 			}
 			fields = flags.Args()
+		case "capture-local":
+			flags := flag.NewFlagSet(action, flag.ContinueOnError)
+			flags.SetOutput(io.Discard)
+			flags.StringVar(&profile, "profile", app.LinuxBaselineProfile, "versioned local configuration profile")
+			if flags.Parse(fields[1:]) != nil || flags.NArg() != 1 {
+				return invalidCommand(diagnostics)
+			}
+			fields = flags.Args()
 		case "show":
 			if len(fields) != 2 {
 				return invalidCommand(diagnostics)
@@ -52,6 +60,8 @@ func runConfigurationBaseline(ctx context.Context, args []string, output, diagno
 	switch action {
 	case "config baseline capture":
 		result, err = a.CaptureConfigurationBaseline(ctx, fields[0], fields[1], profile, transport)
+	case "config baseline capture-local":
+		result, err = a.CaptureLocalConfigurationBaseline(ctx, fields[0], profile)
 	case "config baseline show":
 		result, err = a.ConfigurationBaseline(fields[0])
 	case "config compare":

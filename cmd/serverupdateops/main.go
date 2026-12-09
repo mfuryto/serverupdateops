@@ -27,6 +27,8 @@ const help = `Usage: serverupdateops <command>
                     Assess active kernel settings on a registered host
   config baseline capture --profile linux-baseline@1 NAME ID
                     Save a named local configuration baseline
+  config baseline capture-local NAME
+                    Save a named baseline for this machine
   config baseline show NAME
                     Print a saved baseline
   config compare NAME
@@ -37,6 +39,8 @@ const help = `Usage: serverupdateops <command>
                     Evaluate a local maintenance schedule
   schedule run --profile linux-baseline@1 FILE|- ID
                     Run one read-only assessment in an allowed window
+  schedule run-local FILE|-
+                    Assess this machine in an allowed window
   schedule history [--format json|text]
                     Show local scheduled assessment history
   state init        Initialize local state

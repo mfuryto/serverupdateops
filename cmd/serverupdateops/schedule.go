@@ -16,7 +16,9 @@ func runSchedule(ctx context.Context, args []string, input io.Reader, output, di
 	if len(args) > 0 {
 		switch args[0] {
 		case "run":
-			return runScheduledAssessment(ctx, args[1:], input, output, diagnostics, discovery.SSH{})
+			return runScheduledAssessment(ctx, args[1:], input, output, diagnostics, discovery.SSH{}, false)
+		case "run-local":
+			return runScheduledAssessment(ctx, args[1:], input, output, diagnostics, discovery.SSH{}, true)
 		case "history":
 			return runScheduleHistory(args[1:], output, diagnostics)
 		}
@@ -72,12 +74,15 @@ func readScheduleInput(path string, input io.Reader) (app.MaintenanceSchedule, e
 	return app.ReadMaintenanceSchedule(input)
 }
 
-func runScheduledAssessment(ctx context.Context, args []string, input io.Reader, output, diagnostics io.Writer, observer app.ConfigurationInspector) int {
-	const command = "schedule run"
+func runScheduledAssessment(ctx context.Context, args []string, input io.Reader, output, diagnostics io.Writer, observer app.ConfigurationInspector, localMode bool) int {
+	command, expected, defaultProfile := "schedule run", 2, ""
+	if localMode {
+		command, expected, defaultProfile = "schedule run-local", 1, app.LinuxBaselineProfile
+	}
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	profile := flags.String("profile", "", "explicit versioned configuration profile")
-	if flags.Parse(args) != nil || flags.NArg() != 2 || *profile == "" {
+	profile := flags.String("profile", defaultProfile, "versioned configuration profile")
+	if flags.Parse(args) != nil || flags.NArg() != expected || *profile == "" {
 		return invalidCommand(diagnostics)
 	}
 	policy, err := readScheduleInput(flags.Arg(0), input)
@@ -88,7 +93,13 @@ func runScheduledAssessment(ctx context.Context, args []string, input io.Reader,
 	if err != nil {
 		return report(diagnostics, command, err)
 	}
-	result, runErr := a.RunScheduledAssessment(ctx, policy, flags.Arg(1), *profile, observer)
+	var result app.ScheduledAssessmentRun
+	var runErr error
+	if localMode {
+		result, runErr = a.RunScheduledLocalAssessment(ctx, policy, *profile)
+	} else {
+		result, runErr = a.RunScheduledAssessment(ctx, policy, flags.Arg(1), *profile, observer)
+	}
 	if runErr == nil || result.Job != nil {
 		if err := json.NewEncoder(output).Encode(result); err != nil {
 			return report(diagnostics, command, err)

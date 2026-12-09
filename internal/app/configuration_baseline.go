@@ -3,19 +3,25 @@ package app
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
+	"strings"
 
 	"github.com/mfuryto/serverupdateops/internal/local"
 	"github.com/mfuryto/serverupdateops/internal/target"
 )
 
 var (
-	ErrBaselineName   = errors.New("baseline name must be a valid label")
-	ErrBaselineExists = errors.New("configuration baseline already exists")
-	ErrBaselineRoute  = errors.New("registered SSH route has changed since baseline capture")
-	ErrBaselineTime   = errors.New("current observation is not newer than the baseline")
+	ErrBaselineName      = errors.New("baseline name must be a valid label")
+	ErrBaselineExists    = errors.New("configuration baseline already exists")
+	ErrBaselineRoute     = errors.New("registered SSH route has changed since baseline capture")
+	ErrBaselineMachine   = errors.New("local baseline belongs to a different machine")
+	ErrBaselineMachineID = errors.New("local baseline requires a readable, valid machine identity")
+	ErrBaselineTime      = errors.New("current observation is not newer than the baseline")
 )
 
 type ConfigurationBaseline struct {
@@ -23,6 +29,7 @@ type ConfigurationBaseline struct {
 	Name          string                  `json:"name"`
 	Target        PlanTarget              `json:"target"`
 	Assessment    ConfigurationAssessment `json:"assessment"`
+	LocalBinding  string                  `json:"local_binding,omitempty"`
 }
 
 type ConfigurationComparison struct {
@@ -58,18 +65,37 @@ func (a App) CaptureConfigurationBaseline(ctx context.Context, name, id, profile
 	if err != nil {
 		return ConfigurationBaseline{}, err
 	}
-	baseline := ConfigurationBaseline{1, name, PlanTarget{HostID: host.ID, Destination: host.Destination, Bastion: host.Bastion}, assessment}
-	err = a.StateDir.WithLock(true, func(tx local.Tx) error {
+	baseline := ConfigurationBaseline{SchemaVersion: 1, Name: name, Target: PlanTarget{HostID: host.ID, Destination: host.Destination, Bastion: host.Bastion}, Assessment: assessment}
+	return a.saveConfigurationBaseline(ctx, baseline)
+}
+
+func (a App) CaptureLocalConfigurationBaseline(ctx context.Context, name, profile string) (ConfigurationBaseline, error) {
+	if !target.ValidLabel(name) {
+		return ConfigurationBaseline{}, ErrBaselineName
+	}
+	binding, err := localBaselineBinding()
+	if err != nil {
+		return ConfigurationBaseline{}, err
+	}
+	assessment, err := AssessLocalConfiguration(profile)
+	if err != nil {
+		return ConfigurationBaseline{}, err
+	}
+	return a.saveConfigurationBaseline(ctx, ConfigurationBaseline{SchemaVersion: 1, Name: name, Assessment: assessment, LocalBinding: binding})
+}
+
+func (a App) saveConfigurationBaseline(ctx context.Context, baseline ConfigurationBaseline) (ConfigurationBaseline, error) {
+	err := a.StateDir.WithLock(true, func(tx local.Tx) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if _, err := tx.Read(configurationBaselineFile(name)); !errors.Is(err, os.ErrNotExist) {
+		if _, err := tx.Read(configurationBaselineFile(baseline.Name)); !errors.Is(err, os.ErrNotExist) {
 			if err != nil {
 				return err
 			}
 			return ErrBaselineExists
 		}
-		return write(tx, configurationBaselineFile(name), baseline)
+		return write(tx, configurationBaselineFile(baseline.Name), baseline)
 	})
 	return baseline, err
 }
@@ -87,18 +113,56 @@ func (a App) ConfigurationBaseline(name string) (ConfigurationBaseline, error) {
 			return ConfigurationBaseline{}, ErrVersion
 		}
 		canonical, err := json.MarshalIndent(baseline, "", "  ")
-		route := baseline.Target
 		if err != nil || !bytes.Equal(data, append(canonical, '\n')) || baseline.Name != name ||
-			(Host{ID: route.HostID, Destination: route.Destination, Bastion: route.Bastion}).validate() != nil ||
-			baseline.Assessment.HostID != route.HostID || !validBaselineAssessment(baseline.Assessment) {
+			!validBaselineSource(baseline) || !validBaselineAssessment(baseline.Assessment) {
 			return ConfigurationBaseline{}, ErrCorrupt
 		}
 		return baseline, nil
 	})
 }
 
+func validBaselineSource(baseline ConfigurationBaseline) bool {
+	route := baseline.Target
+	switch baseline.Assessment.Source {
+	case "local-proc-sys":
+		return planDigestPattern.MatchString(baseline.LocalBinding) && route == (PlanTarget{}) && baseline.Assessment.HostID == ""
+	case "ssh-proc-sys":
+		return baseline.LocalBinding == "" && baseline.Assessment.HostID == route.HostID &&
+			(Host{ID: route.HostID, Destination: route.Destination, Bastion: route.Bastion}).validate() == nil
+	default:
+		return false
+	}
+}
+
+func localBaselineBinding() (string, error) {
+	file, err := os.Open("/etc/machine-id")
+	if err != nil {
+		return "", ErrBaselineMachineID
+	}
+	defer file.Close()
+	return configurationMachineBinding(file)
+}
+
+func configurationMachineBinding(input io.Reader) (string, error) {
+	raw, err := io.ReadAll(io.LimitReader(input, 34))
+	if err != nil {
+		return "", ErrBaselineMachineID
+	}
+	id := strings.TrimSuffix(string(raw), "\n")
+	if len(id) != 32 || id == strings.Repeat("0", 32) {
+		return "", ErrBaselineMachineID
+	}
+	for _, r := range id {
+		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f') {
+			return "", ErrBaselineMachineID
+		}
+	}
+	sum := sha256.Sum256([]byte("serverupdateops-local-baseline-v1\n" + id))
+	return hex.EncodeToString(sum[:]), nil
+}
+
 func validBaselineAssessment(assessment ConfigurationAssessment) bool {
-	if assessment.Source != "ssh-proc-sys" || assessment.ObservedAt.IsZero() || len(assessment.Checks) != len(linuxBaselineKeys) {
+	if assessment.ObservedAt.IsZero() || len(assessment.Checks) != len(linuxBaselineKeys) {
 		return false
 	}
 	for i, check := range assessment.Checks {
@@ -130,14 +194,7 @@ func (a App) CompareConfigurationBaseline(ctx context.Context, name string, tran
 	if err != nil {
 		return ConfigurationComparison{}, err
 	}
-	host, err := a.Host(baseline.Target.HostID)
-	if err != nil {
-		return ConfigurationComparison{}, err
-	}
-	if host.Destination != baseline.Target.Destination || host.Bastion != baseline.Target.Bastion {
-		return ConfigurationComparison{}, ErrBaselineRoute
-	}
-	current, err := assessLinuxConfiguration(ctx, host, transport)
+	current, err := a.recheckConfigurationBaseline(ctx, baseline, transport)
 	if err != nil {
 		return ConfigurationComparison{}, err
 	}
@@ -157,6 +214,30 @@ func (a App) CompareConfigurationBaseline(ctx context.Context, name string, tran
 		result.Changes = append(result.Changes, ConfigurationChange{check.Key, status})
 	}
 	return result, nil
+}
+
+func (a App) recheckConfigurationBaseline(ctx context.Context, baseline ConfigurationBaseline, transport ConfigurationInspector) (ConfigurationAssessment, error) {
+	if err := ctx.Err(); err != nil {
+		return ConfigurationAssessment{}, err
+	}
+	if baseline.LocalBinding != "" {
+		binding, err := localBaselineBinding()
+		if err != nil {
+			return ConfigurationAssessment{}, err
+		}
+		if binding != baseline.LocalBinding {
+			return ConfigurationAssessment{}, ErrBaselineMachine
+		}
+		return AssessLocalConfiguration(baseline.Assessment.Profile)
+	}
+	host, err := a.Host(baseline.Target.HostID)
+	if err != nil {
+		return ConfigurationAssessment{}, err
+	}
+	if host.Destination != baseline.Target.Destination || host.Bastion != baseline.Target.Bastion {
+		return ConfigurationAssessment{}, ErrBaselineRoute
+	}
+	return assessLinuxConfiguration(ctx, host, transport)
 }
 
 func (a App) VerifyConfigurationRemediation(ctx context.Context, name string, transport ConfigurationInspector) (ConfigurationVerification, error) {

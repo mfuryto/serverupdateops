@@ -103,6 +103,8 @@ const help = `Usage: serverupdateops <command>
                     Read local CycloneDX inventory and reported findings
   central serve --cert FILE --key FILE --client-ca FILE --identities FILE
                     Start the loopback central lab API
+  central work --cert FILE --key FILE --server-ca FILE
+                    Claim and run one read-only lab assessment
   tui               Open the interactive local status view
   help              Show this help
 `

@@ -41,17 +41,20 @@ type centralAssessment struct {
 }
 
 type centralJob struct {
-	SchemaVersion int               `json:"schema_version"`
-	ID            string            `json:"id"`
-	Sequence      uint64            `json:"sequence"`
-	Assessment    centralAssessment `json:"assessment"`
-	State         string            `json:"state"`
-	SubmittedAt   time.Time         `json:"submitted_at"`
+	SchemaVersion int                  `json:"schema_version"`
+	ID            string               `json:"id"`
+	Sequence      uint64               `json:"sequence"`
+	Assessment    centralAssessment    `json:"assessment"`
+	State         string               `json:"state"`
+	SubmittedAt   time.Time            `json:"submitted_at"`
+	Counts        *ConfigurationCounts `json:"counts,omitempty"`
 }
 
 type centralRecord struct {
-	Actor string     `json:"actor"`
-	Job   centralJob `json:"job"`
+	Actor         string        `json:"actor"`
+	Job           centralJob    `json:"job"`
+	TargetBinding string        `json:"target_binding,omitempty"`
+	Lease         *centralLease `json:"lease,omitempty"`
 }
 
 type centralJournal struct {
@@ -88,7 +91,7 @@ func (a App) CentralHandler(input io.Reader) (http.Handler, error) {
 		var id centralIdentity
 		var fingerprint string
 		if err != nil || len(fields) != 4 || !field(fields, "id", &id.ID) || !target.ValidLabel(id.ID) || seen[id.ID] ||
-			!field(fields, "role", &id.Role) || (id.Role != "planner" && id.Role != "observer") ||
+			!field(fields, "role", &id.Role) || (id.Role != "planner" && id.Role != "observer" && id.Role != "worker") ||
 			!field(fields, "certificate_sha256", &fingerprint) || !planDigestPattern.MatchString(fingerprint) ||
 			!field(fields, "hosts", &id.Hosts) || len(id.Hosts) == 0 || len(id.Hosts) > 256 {
 			return nil, ErrCorrupt
@@ -108,6 +111,8 @@ func (a App) CentralHandler(input io.Reader) (http.Handler, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/assessments", controller.submit)
 	mux.HandleFunc("GET /v1/jobs/{id}", controller.get)
+	mux.HandleFunc("POST /v1/worker/claim", controller.claim)
+	mux.HandleFunc("POST /v1/worker/jobs/{id}/result", controller.workerResult)
 	return mux, nil
 }
 
@@ -150,7 +155,8 @@ func (c centralController) submit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Forbidden", 403)
 		return
 	}
-	if _, err := c.app.Host(assessment.HostID); err != nil {
+	host, err := c.app.Host(assessment.HostID)
+	if err != nil {
 		if errors.Is(err, ErrNoHost) {
 			http.Error(w, "Host not found", 404)
 		} else {
@@ -182,8 +188,8 @@ func (c centralController) submit(w http.ResponseWriter, r *http.Request) {
 		if len(journal.Records) >= maxCentralJobs {
 			return errCentralCapacity
 		}
-		job = centralJob{1, id, uint64(len(journal.Records) + 1), assessment, "queued", time.Now().UTC()}
-		journal.Records = append(journal.Records, centralRecord{actor.ID, job})
+		job = centralJob{SchemaVersion: 1, ID: id, Sequence: uint64(len(journal.Records) + 1), Assessment: assessment, State: "queued", SubmittedAt: time.Now().UTC()}
+		journal.Records = append(journal.Records, centralRecord{Actor: actor.ID, Job: job, TargetBinding: centralTargetBinding(host)})
 		data, err := json.Marshal(journal)
 		if err != nil {
 			return err
@@ -204,7 +210,7 @@ func (c centralController) submit(w http.ResponseWriter, r *http.Request) {
 
 func (c centralController) get(w http.ResponseWriter, r *http.Request) {
 	actor, ok := c.identity(r)
-	if !ok {
+	if !ok || actor.Role == "worker" {
 		http.Error(w, "Forbidden", 403)
 		return
 	}
@@ -261,7 +267,7 @@ func readCentralJournal(tx local.Tx) (centralJournal, error) {
 		job := entry.Job
 		if !target.ValidLabel(entry.Actor) || job.SchemaVersion != 1 || !planDigestPattern.MatchString(job.ID) || seen[job.ID] ||
 			job.Sequence != uint64(i+1) || !target.ValidLabel(job.Assessment.HostID) || job.Assessment.Profile != LinuxBaselineProfile ||
-			job.State != "queued" || job.SubmittedAt.IsZero() {
+			!validCentralState(entry) || job.SubmittedAt.IsZero() {
 			return centralJournal{}, ErrCorrupt
 		}
 		seen[job.ID] = true

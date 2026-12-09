@@ -76,10 +76,17 @@
     text("host-title", host ? host.id : "Host assessment");
     text("host-route", host ? [route(host), host.environment, ...(host.groups || []), ...(host.tags || [])].filter(Boolean).join(" · ")
       : "Select a registered host from the inventory.");
-    byID("assess").disabled = !host;
+    byID("assess").disabled = busy || !host;
     notice("assessment-status", "");
     show("empty-report", Boolean(host));
     show("report", false);
+    drawInventory();
+  }
+
+  function setBusy(value) {
+    busy = value;
+    byID("reload").disabled = busy;
+    byID("assess").disabled = busy || !selected;
     drawInventory();
   }
 
@@ -110,24 +117,20 @@
   });
 
   byID("reload").addEventListener("click", async () => {
-    byID("reload").disabled = true;
-    byID("assess").disabled = true;
+    if (busy) return;
+    setBusy(true);
     try {
       await reloadInventory();
     } catch (error) {
       notice("assessment-status", error.message);
     } finally {
-      byID("reload").disabled = false;
-      byID("assess").disabled = !selected;
+      setBusy(false);
     }
   });
 
   byID("assess").addEventListener("click", async () => {
     if (!selected || busy) return;
-    busy = true;
-    byID("assess").disabled = true;
-    byID("reload").disabled = true;
-    drawInventory();
+    setBusy(true);
     byID("assess").textContent = "Assessing…";
     notice("assessment-status", "Reading package and configuration evidence over SSH.");
     show("report", false);
@@ -139,11 +142,8 @@
     } catch (error) {
       notice("assessment-status", error.message);
     } finally {
-      busy = false;
       byID("assess").textContent = "Run assessment";
-      byID("assess").disabled = false;
-      byID("reload").disabled = false;
-      drawInventory();
+      setBusy(false);
     }
   });
 

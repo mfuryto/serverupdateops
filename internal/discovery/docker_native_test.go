@@ -46,16 +46,19 @@ func TestDisposableDockerInventory(t *testing.T) {
 		"--label", "com.docker.compose.project=synthetic", "--label", "com.docker.compose.service=web",
 		"--env", "FIXTURE_PASSWORD=SECRET-CANARY", image, "/fixture")
 	defer run(nil, "container", "rm", container)
-	data, err := exec.CommandContext(ctx, "/bin/sh", "-c", dockerCommand).Output()
+	probe := exec.CommandContext(ctx, "/bin/sh", "-c", dockerCommand)
+	var diagnostics bytes.Buffer
+	probe.Stderr = &diagnostics
+	data, err := probe.Output()
 	if err != nil {
-		t.Fatalf("native probe failed: %v", err)
+		t.Fatalf("native probe failed: %v (%s)", err, &diagnostics)
 	}
 	if bytes.Contains(data, []byte("SECRET-CANARY")) {
 		t.Fatal("probe transmitted a container environment variable")
 	}
 	snapshot, err := parseDocker(string(data))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("native probe did not produce a snapshot: %v (%s)", err, &diagnostics)
 	}
 	for _, entry := range snapshot.Containers {
 		if entry.ID == container && entry.ComposeProject == "synthetic" && entry.ComposeService == "web" &&

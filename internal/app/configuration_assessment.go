@@ -20,7 +20,7 @@ type ConfigurationInspector interface {
 
 type ConfigurationAssessment struct {
 	SchemaVersion int                  `json:"schema_version"`
-	HostID        string               `json:"host_id"`
+	HostID        string               `json:"host_id,omitempty"`
 	Profile       string               `json:"profile"`
 	Source        string               `json:"source"`
 	ObservedAt    time.Time            `json:"observed_at"`
@@ -50,8 +50,24 @@ func assessLinuxConfiguration(ctx context.Context, host Host, transport Configur
 	if err != nil {
 		return ConfigurationAssessment{}, err
 	}
+	return evaluateLinuxConfiguration(host.ID, "ssh-proc-sys", evidence)
+}
+
+// AssessLocalConfiguration evaluates the versioned profile on the current host.
+func AssessLocalConfiguration(profile string) (ConfigurationAssessment, error) {
+	if profile != LinuxBaselineProfile {
+		return ConfigurationAssessment{}, ErrConfigurationProfile
+	}
+	evidence, err := discovery.InspectLocalLinuxBaseline()
+	if err != nil {
+		return ConfigurationAssessment{}, err
+	}
+	return evaluateLinuxConfiguration("", "local-proc-sys", evidence)
+}
+
+func evaluateLinuxConfiguration(id, source string, evidence discovery.LinuxBaseline) (ConfigurationAssessment, error) {
 	result := ConfigurationAssessment{
-		SchemaVersion: 1, HostID: host.ID, Profile: LinuxBaselineProfile, Source: "ssh-proc-sys", ObservedAt: time.Now().UTC(),
+		SchemaVersion: 1, HostID: id, Profile: LinuxBaselineProfile, Source: source, ObservedAt: time.Now().UTC(),
 		Checks: []ConfigurationCheck{
 			{Key: linuxBaselineKeys[0], Expected: "1", Observed: evidence.ProtectedHardlinks},
 			{Key: linuxBaselineKeys[1], Expected: "1", Observed: evidence.ProtectedSymlinks},

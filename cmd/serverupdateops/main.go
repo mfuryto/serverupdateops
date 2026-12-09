@@ -21,6 +21,8 @@ const help = `Usage: serverupdateops <command>
   config init       Create the local configuration
   config show       Print validated configuration JSON
   config migrate    Upgrade the supported legacy configuration
+  config assess-local
+                    Read active kernel settings on this machine
   config assess --profile linux-baseline@1 ID
                     Assess active kernel settings on a registered host
   config baseline capture --profile linux-baseline@1 NAME ID
@@ -154,6 +156,8 @@ func run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 	}
 	if len(args) >= 2 && args[0] == "config" {
 		switch args[1] {
+		case "assess-local":
+			return runLocalConfigurationAssessment(args[2:], output, diagnostics)
 		case "assess":
 			return runConfigurationAssessment(ctx, args[2:], output, diagnostics, discovery.SSH{})
 		case "baseline", "compare", "verify":

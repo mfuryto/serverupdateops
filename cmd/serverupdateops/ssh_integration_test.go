@@ -69,6 +69,15 @@ func TestOpenSSHDiscovery(t *testing.T) {
 	authorized := write("authorized_keys", "restrict "+clientPublic+"\n")
 	script := write("facts.sh", `#!/bin/sh
 case "$SSH_ORIGINAL_COMMAND" in
+  *'serverupdateops-docker-v1'*'container inspect'*)
+    id=$(printf '%064d' 1)
+    image=$(printf '%064d' 2)
+    printf 'serverupdateops-docker-v1\n'
+    printf 'runtime\t{"client_version":"29.0.0","engine_version":"29.0.0","api_version":"1.52","os":"linux","architecture":"amd64"}\n'
+    printf 'container\t{"id":"%s","name":"/synthetic-web-1","image_reference":"example.invalid/web:latest","image_id":"sha256:%s","state":"running","health":"healthy","restart_policy":"no","compose_project":"synthetic","compose_service":"web"}\n' "$id" "$image"
+    printf 'image\t{"id":"sha256:%s","os":"linux","architecture":"amd64","variant":"","repo_digests":[]}\nend\n' "$image"
+    exit 0
+    ;;
   *'apt-cache'*'serverupdateops-apt-v2'*)
     IFS= read -r selector
     [ "$selector" = "synthetic:amd64" ] || exit 78
@@ -184,6 +193,15 @@ MaxSessions 0
 				}
 				if result := call(clientConfig(clientKey, trusted, extra), 1, "discover", "via-jump"); !strings.Contains(result, "SSH host key could not be verified") {
 					t.Fatalf("unexpected untrusted bastion result: %s", result)
+				}
+				var dockerOutput, dockerErrors bytes.Buffer
+				if code := runDocker(context.Background(), []string{"inventory", "via-jump"},
+					&dockerOutput, &dockerErrors, clientConfig(clientKey, both, extra)); code != 0 {
+					t.Fatalf("routed Docker inventory failed: %s", &dockerErrors)
+				}
+				if output := dockerOutput.String(); !strings.Contains(output, `"compose_project":"synthetic"`) ||
+					!strings.Contains(output, `"host_id":"via-jump"`) {
+					t.Fatalf("unexpected Docker inventory: %s", output)
 				}
 				var aptOutput, aptErrors bytes.Buffer
 				if code := runAPT(context.Background(), []string{"assess", "via-jump", "synthetic:amd64"},

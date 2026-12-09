@@ -44,6 +44,8 @@ const help = `Usage: serverupdateops <command>
   rollout status ID     Show the durable rollout record
   rollout reconcile ID  Check the remote result of an interrupted attempt
   rollout continue ID   Continue with pending hosts after verification
+  docker inventory ID
+                    Read Docker containers, images and Compose membership
   tui               Open the interactive local status view
   help              Show this help
 `
@@ -54,7 +56,7 @@ func main() {
 	stop := func() {}
 	if len(args) >= 2 && ((args[0] == "inventory" && args[1] == "discover") ||
 		(args[0] == "apt" && args[1] == "assess") ||
-		(args[0] == "plan" && (args[1] == "create" || args[1] == "approve")) || args[0] == "rollout") {
+		(args[0] == "plan" && (args[1] == "create" || args[1] == "approve")) || args[0] == "rollout" || args[0] == "docker") {
 		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	}
 	status := run(ctx, args, os.Stdin, os.Stdout, os.Stderr)
@@ -74,6 +76,9 @@ func run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 	}
 	if len(args) != 0 && args[0] == "rollout" {
 		return runRollout(ctx, args[1:], output, diagnostics, discovery.SSH{})
+	}
+	if len(args) != 0 && args[0] == "docker" {
+		return runDocker(ctx, args[1:], output, diagnostics, discovery.SSH{})
 	}
 	command := strings.Join(args, " ")
 	switch command {

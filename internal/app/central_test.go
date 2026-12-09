@@ -147,6 +147,22 @@ func TestCentralLabMutualTLSAndScopedRequests(t *testing.T) {
 		t.Fatalf("unexpected first claim: %s", raw)
 	}
 	request(restarted, newWorker, "POST", "/v1/worker/claim", "", 204)
+	for i := 0; i < 3; i++ {
+		reply, err := centralWorkerRequest(t.Context(), oldWorker, restarted.URL+"/v1/worker/jobs/"+first.ID+"/renew",
+			[]byte(`{"generation":1,"lease_token":"`+first.Token+`"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := 200
+		if i == 2 {
+			want = 409
+		}
+		if reply.StatusCode != want {
+			t.Fatalf("renew %d returned %d, want %d", i, reply.StatusCode, want)
+		}
+		reply.Body.Close()
+	}
+
 	backupDir := filepath.Join(t.TempDir(), "backup")
 	if summary, err := a.BackupCentral(t.Context(), backupDir, "fixture"); err != nil || summary.Requests != 1 {
 		t.Fatalf("backup failed: %+v %v", summary, err)
@@ -226,9 +242,9 @@ func TestCentralLabMutualTLSAndScopedRequests(t *testing.T) {
 	request(restarted, makeClient(restarted, auditor), "GET", path, "", 403)
 	auditRaw := request(restarted, makeClient(restarted, auditor), "GET", "/v1/audit", "", 200)
 	var audit centralAuditExport
-	if json.Unmarshal(auditRaw, &audit) != nil || len(audit.Events) != 4 || audit.NextAfter != 4 ||
+	if json.Unmarshal(auditRaw, &audit) != nil || len(audit.Events) != 6 || audit.NextAfter != 6 ||
 		audit.Events[0].Action != "submitted" || audit.Events[1].ActorID != "lab-worker" ||
-		audit.Events[2].Generation != 2 || audit.Events[3].Action != "completed" ||
+		audit.Events[2].Action != "renewed" || audit.Events[4].Generation != 2 || audit.Events[5].Action != "completed" ||
 		strings.Contains(string(auditRaw), "private-route") || strings.Contains(string(auditRaw), "fixture-key") {
 		t.Fatalf("unexpected audit events: %s", auditRaw)
 	}
@@ -236,9 +252,33 @@ func TestCentralLabMutualTLSAndScopedRequests(t *testing.T) {
 	if json.Unmarshal(auditRaw, &audit) != nil || len(audit.Events) != 0 {
 		t.Fatalf("cross-scope audit data: %s", auditRaw)
 	}
-	auditRaw = request(restarted, makeClient(restarted, auditor), "GET", "/v1/audit?after=3", "", 200)
-	if json.Unmarshal(auditRaw, &audit) != nil || len(audit.Events) != 1 || audit.Events[0].Sequence != 4 {
+	auditRaw = request(restarted, makeClient(restarted, auditor), "GET", "/v1/audit?after=5", "", 200)
+	if json.Unmarshal(auditRaw, &audit) != nil || len(audit.Events) != 1 || audit.Events[0].Sequence != 6 {
 		t.Fatalf("audit cursor returned wrong events: %s", auditRaw)
 	}
+
+	// Expire the terminal job and associated audit records and reuse the
+	// key. A new request receives a different ID and a higher sequence.
+	if err := store.WithLock(false, func(tx local.Tx) error {
+		journal, err := readCentralJournal(tx)
+		if err != nil {
+			return err
+		}
+		then := time.Now().UTC().Add(-31 * 24 * time.Hour)
+		journal.Records[0].Job.SubmittedAt = then
+		journal.Records[0].Job.FinishedAt = &then
+		for i := range journal.Audit {
+			journal.Audit[i].At = then
+		}
+		return saveCentralJournal(tx, journal)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	newRaw := request(restarted, makeClient(restarted, planner), "POST", post, "fixture-one", 201)
+	var next centralJob
+	if json.Unmarshal(newRaw, &next) != nil || next.ID == job.ID || next.Sequence != 2 {
+		t.Fatalf("retention reused the job identity or sequence: %s", newRaw)
+	}
+	request(restarted, makeClient(restarted, planner), "GET", path, "", 404)
 
 }

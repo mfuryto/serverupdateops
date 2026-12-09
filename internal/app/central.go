@@ -2,11 +2,13 @@ package app
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"slices"
@@ -47,6 +49,7 @@ type centralJob struct {
 	State         string               `json:"state"`
 	SubmittedAt   time.Time            `json:"submitted_at"`
 	Counts        *ConfigurationCounts `json:"counts,omitempty"`
+	FinishedAt    *time.Time           `json:"finished_at,omitempty"`
 }
 
 type centralRecord struct {
@@ -54,6 +57,7 @@ type centralRecord struct {
 	Job           centralJob    `json:"job"`
 	TargetBinding string        `json:"target_binding,omitempty"`
 	Lease         *centralLease `json:"lease,omitempty"`
+	RequestKey    string        `json:"request_key,omitempty"`
 }
 
 type centralJournal struct {
@@ -61,6 +65,7 @@ type centralJournal struct {
 	Records       []centralRecord `json:"records"`
 	AuditSequence uint64          `json:"audit_sequence,omitempty"`
 	Audit         []centralEvent  `json:"audit,omitempty"`
+	JobSequence   uint64          `json:"job_sequence,omitempty"`
 }
 
 // CentralHandler constructs the first read-only lab API with an explicit
@@ -115,6 +120,7 @@ func (a App) CentralHandler(input io.Reader) (http.Handler, error) {
 	mux.HandleFunc("GET /v1/audit", controller.exportAudit)
 	mux.HandleFunc("POST /v1/worker/claim", controller.claim)
 	mux.HandleFunc("POST /v1/worker/jobs/{id}/result", controller.workerResult)
+	mux.HandleFunc("POST /v1/worker/jobs/{id}/renew", controller.renew)
 	return mux, nil
 }
 
@@ -167,7 +173,7 @@ func (c centralController) submit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sum := sha256.Sum256([]byte(actor.ID + "\n" + keys[0]))
-	id := hex.EncodeToString(sum[:])
+	requestKey := hex.EncodeToString(sum[:])
 	var job centralJob
 	status := http.StatusCreated
 	err = c.store.WithLock(true, func(tx local.Tx) error {
@@ -178,8 +184,10 @@ func (c centralController) submit(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		now := time.Now().UTC()
+		journal.pruneJobs(now)
 		for _, entry := range journal.Records {
-			if entry.Job.ID == id {
+			if entry.RequestKey == requestKey || (entry.RequestKey == "" && entry.Job.ID == requestKey) {
 				if entry.Actor != actor.ID || entry.Job.Assessment != assessment {
 					return errCentralConflict
 				}
@@ -190,8 +198,16 @@ func (c centralController) submit(w http.ResponseWriter, r *http.Request) {
 		if len(journal.Records) >= maxCentralJobs {
 			return errCentralCapacity
 		}
-		job = centralJob{SchemaVersion: 1, ID: id, Sequence: uint64(len(journal.Records) + 1), Assessment: assessment, State: "queued", SubmittedAt: time.Now().UTC()}
-		journal.Records = append(journal.Records, centralRecord{Actor: actor.ID, Job: job, TargetBinding: centralTargetBinding(host)})
+		if journal.JobSequence == math.MaxUint64 {
+			return ErrCorrupt
+		}
+		var nonce [32]byte
+		if _, err := rand.Read(nonce[:]); err != nil {
+			return err
+		}
+		journal.JobSequence++
+		job = centralJob{SchemaVersion: 1, ID: hex.EncodeToString(nonce[:]), Sequence: journal.JobSequence, Assessment: assessment, State: "queued", SubmittedAt: now}
+		journal.Records = append(journal.Records, centralRecord{Actor: actor.ID, Job: job, TargetBinding: centralTargetBinding(host), RequestKey: requestKey})
 		if err := journal.recordEvent(actor.ID, job, "submitted", 0, job.SubmittedAt); err != nil {
 			return err
 		}
@@ -271,14 +287,29 @@ func decodeCentralJournal(data []byte) (centralJournal, error) {
 		return centralJournal{}, ErrCorrupt
 	}
 	seen := make(map[string]bool, len(journal.Records))
-	for i, entry := range journal.Records {
+	keys := make(map[string]bool, len(journal.Records))
+	watermark := journal.JobSequence
+	if watermark == 0 {
+		watermark = uint64(len(journal.Records))
+	}
+	var previous uint64
+	for _, entry := range journal.Records {
 		job := entry.Job
 		if !target.ValidLabel(entry.Actor) || job.SchemaVersion != 1 || !planDigestPattern.MatchString(job.ID) || seen[job.ID] ||
-			job.Sequence != uint64(i+1) || !target.ValidLabel(job.Assessment.HostID) || job.Assessment.Profile != LinuxBaselineProfile ||
+			job.Sequence <= previous || job.Sequence > watermark || !target.ValidLabel(job.Assessment.HostID) || job.Assessment.Profile != LinuxBaselineProfile ||
 			!validCentralState(entry) || job.SubmittedAt.IsZero() {
 			return centralJournal{}, ErrCorrupt
 		}
+		key := entry.RequestKey
+		if key == "" {
+			key = job.ID
+		}
+		if !planDigestPattern.MatchString(key) || keys[key] {
+			return centralJournal{}, ErrCorrupt
+		}
+		keys[key] = true
 		seen[job.ID] = true
+		previous = job.Sequence
 	}
 	if !validCentralAudit(journal) {
 		return centralJournal{}, ErrCorrupt

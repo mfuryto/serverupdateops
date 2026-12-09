@@ -35,6 +35,8 @@ jobs:
           go vet ./...
           go build -o "$RUNNER_TEMP/serverupdateops" ./cmd/serverupdateops
           "$RUNNER_TEMP/serverupdateops" help
+      - name: Qualify local binaries in an isolated prefix
+        run: tests/qualify-local.sh
       - name: Test with race detection
         run: go test -race ./...
       - name: Test with loopback OpenSSH

@@ -146,6 +146,7 @@ func (a App) RestoreCentral(ctx context.Context, directory, name string) (Centra
 				if entry.Job.State == "running" {
 					generation := entry.Lease.Generation
 					entry.Job.State, entry.Lease = "interrupted", nil
+					entry.Job.FinishedAt = centralFinishedAt(entry.Job, now)
 					if err := journal.recordEvent(centralRecoveryActor, entry.Job, "restore_interrupted", generation, now); err != nil {
 						return err
 					}

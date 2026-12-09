@@ -165,8 +165,7 @@ and requires a planner certificate and an `Idempotency-Key` label. Identical
 submissions return the same job across restarts. Reusing a key with a different
 authorized request yields a conflict. `GET /v1/jobs/{id}` supports planners and
 observers within their explicit host scope. Responses include the stable ID,
-queue sequence, typed assessment request, and job state. The initial
-append-only lab store accepts up to 2,048 requests, including replay metadata.
+queue sequence, typed assessment request, and job state. The lab store holds up to 2,048 requests, including replay metadata.
 
 ### Run one lab worker
 
@@ -193,9 +192,20 @@ counts only, with raw probe output and SSH routing excluded. Repeating an
 accepted result is idempotent. Late results from an expired or replaced
 lease cannot overwrite the current result.
 
-This slice uses one-shot worker invocation and fixed-duration leases.
-Automated worker enrollment, lease renewal for longer jobs, job-record
-retention and recovery qualification remain later lab work.
+The one-shot worker finishes within its initial lease. A worker client may
+renew an active claim with `POST /v1/worker/jobs/{id}/renew` and a JSON body
+containing `generation` and `lease_token`. The same scoped worker can
+extend a live lease at most twice. Each accepted renewal returns its new
+deadline and writes an audit event. Expired, replaced and completed leases
+cannot be renewed.
+
+Job records and idempotency keys are pruned on admission of a new request
+after a terminal job has been finished for 30 days and no retained audit
+event references it. Pending and running requests stay available. Old
+terminal records without a finish time receive a full retention interval on
+their first subsequent submission transaction. After pruning, a reused
+idempotency key creates a new job ID with a higher sequence. Export audit
+records independently before local retention expires.
 
 ### Export scoped audit events
 
@@ -282,3 +292,18 @@ contains the number of passed, failed and inconclusive checks. Use a new
 idempotency key to request a separate assessment. The CI OpenSSH fixture
 also exercises this workflow using synthetic client certificates, an
 isolated SSH bastion and a forced command that provides fixture values.
+
+## Qualification status
+
+The isolated tests exercise mTLS scope enforcement, request replay, bounded
+lease renewal, expiry, replacement-worker recovery, scoped audit export and
+journal backup/restore. The OpenSSH fixture drives the full controller-to-worker
+workflow through a synthetic bastion. An isolated prefix smoke test builds
+both Go binaries twice, compares the outputs within the same toolchain,
+exercises local state setup and legacy configuration migration, and removes
+the binaries while preserving state.
+
+This acceptance scope is the loopback read-only lab. Practical review on an
+operator-selected test host, broader release/platform qualification, and
+approval of any official release remain owner gates. Central write capability
+requires separate design review and host-side exclusion qualification.

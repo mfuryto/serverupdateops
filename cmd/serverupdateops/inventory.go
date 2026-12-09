@@ -88,16 +88,11 @@ func runInventory(ctx context.Context, args []string, input io.Reader, output, d
 
 func importInventory(a app.App, path string, apply bool, input io.Reader, output io.Writer) error {
 	if path != "-" {
-		fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+		file, err := openRegularInput(path, "inventory input")
 		if err != nil {
-			return errors.New("could not open inventory input")
+			return err
 		}
-		file := os.NewFile(uintptr(fd), "inventory input")
 		defer file.Close()
-		info, err := file.Stat()
-		if err != nil || !info.Mode().IsRegular() {
-			return errors.New("inventory input must be a regular file")
-		}
 		input = file
 	}
 	result, err := a.ImportInventory(input, apply)
@@ -105,4 +100,18 @@ func importInventory(a app.App, path string, apply bool, input io.Reader, output
 		return err
 	}
 	return json.NewEncoder(output).Encode(result)
+}
+
+func openRegularInput(path, description string) (*os.File, error) {
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, errors.New("could not open " + description)
+	}
+	file := os.NewFile(uintptr(fd), description)
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		file.Close()
+		return nil, errors.New(description + " must be a regular file")
+	}
+	return file, nil
 }

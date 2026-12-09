@@ -12,7 +12,10 @@ import (
 	"syscall"
 )
 
-const MaxSize = 64 << 10
+const (
+	MaxSize         = 64 << 10
+	MaxSnapshotSize = 2 << 20
+)
 
 var (
 	ErrUnsafe      = errors.New("unsafe local file or directory")
@@ -130,20 +133,31 @@ func openPrivate(dir *os.File, name string, flags int) (*os.File, error) {
 }
 
 func (tx Tx) Read(name string) ([]byte, error) {
+	return tx.ReadLimit(name, MaxSize)
+}
+
+func (tx Tx) ReadLimit(name string, limit int) ([]byte, error) {
+	if limit < 1 || limit > MaxSnapshotSize {
+		return nil, ErrUnsafe
+	}
 	file, err := openPrivate(tx.dir, name, syscall.O_RDONLY)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, MaxSize+1))
-	if len(data) > MaxSize {
+	data, err := io.ReadAll(io.LimitReader(file, int64(limit)+1))
+	if len(data) > limit {
 		return nil, errors.New("local document exceeds size limit")
 	}
 	return data, err
 }
 
 func (tx Tx) Replace(name string, data []byte) error {
-	if !validName(name) || name == ".lock" || len(data) > MaxSize {
+	return tx.ReplaceLimit(name, data, MaxSize)
+}
+
+func (tx Tx) ReplaceLimit(name string, data []byte, limit int) error {
+	if !validName(name) || name == ".lock" || limit < 1 || limit > MaxSnapshotSize || len(data) > limit {
 		return ErrUnsafe
 	}
 	existing, err := openPrivate(tx.dir, name, syscall.O_RDONLY)

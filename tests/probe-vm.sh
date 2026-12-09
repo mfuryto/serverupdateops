@@ -58,7 +58,7 @@ fetch "$image"
 ssh-keygen -q -t ed25519 -N '' -f "$fixture/client"
 ssh-keygen -q -t ed25519 -N '' -f "$fixture/host"
 client_public=$(cat "$fixture/client.pub")
-host_public=$(cat "$fixture/host.pub")
+host_public=$(cut -d" " -f1,2 "$fixture/host.pub")
 # Seed two signed file repositories. This refresh runs inside the disposable
 # guest with only fixture sources enabled. The application only reads them.
 keyring="$fixture/gnupg"

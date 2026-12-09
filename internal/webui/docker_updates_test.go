@@ -1,0 +1,64 @@
+package webui
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/mfuryto/serverupdateops/internal/app"
+	"github.com/mfuryto/serverupdateops/internal/discovery"
+	"github.com/mfuryto/serverupdateops/internal/registry"
+)
+
+type dockerUpdateFixture struct{ *updateFixture }
+
+func (f dockerUpdateFixture) InspectDocker(ctx context.Context, dest, bastion string) (discovery.DockerSnapshot, error) {
+	snapshot, err := f.updateFixture.InspectDocker(ctx, dest, bastion)
+	row := &snapshot.Containers[0]
+	row.ImageReference = "nginx:stable"
+	row.ComposeProject, row.ComposeService = "", ""
+	snapshot.Images[0].RepoDigests = []string{"nginx@sha256:" + strings.Repeat("a", 64)}
+	return snapshot, err
+}
+
+type dockerUpdateResolver struct{ calls int }
+
+func (f *dockerUpdateResolver) Resolve(_ context.Context, ref registry.Reference, platform registry.Platform) (registry.Resolved, error) {
+	f.calls++
+	digest := ref.Selector
+	if ref.Selector == "stable" {
+		digest = "sha256:" + strings.Repeat("b", 64)
+	}
+	config := "sha256:" + strings.Repeat("a", 64)
+	if digest == "sha256:"+strings.Repeat("b", 64) {
+		config = "sha256:" + strings.Repeat("b", 64)
+	}
+	return registry.Resolved{
+		ReferenceDigest: digest, ManifestDigest: digest, ConfigDigest: config, Platform: platform,
+	}, nil
+}
+
+func TestStandaloneDockerImageComparison(t *testing.T) {
+	d, fixture := newUpdateFixture(t)
+	d.transport = dockerUpdateFixture{fixture}
+	resolver := &dockerUpdateResolver{}
+	d.registryFor = func(string) registry.Resolver { return resolver }
+	target := app.PlanTarget{HostID: "fixture", Destination: "fixture-target", Bastion: "fixture-jump"}
+	job := postUpdate(t, d, "docker-inventory", map[string]any{"target": target}, false, 202)
+	inventory, ok := job.Result.(dockerUpdateInventory)
+	images := inventory.Images
+	if !ok || job.Error != "" || len(images) != 1 || images[0].Suggested != "registry-1.docker.io/library/nginx:stable" ||
+		images[0].ComposeReady || resolver.calls != 0 {
+		t.Fatalf("inventory did not remain local and standalone: %+v (registry calls %d)", job, resolver.calls)
+	}
+	job = postUpdate(t, d, "docker-compare", map[string]any{
+		"target": target, "container": images[0].Container.ID, "image": images[0].Suggested,
+	}, false, 202)
+	checked, ok := job.Result.(dockerUpdateComparison)
+	if !ok || job.Error != "" || checked.Comparison.ManifestComparison != "different" ||
+		checked.Comparison.Registry.Platform.Architecture != "amd64" || checked.Comparison.ComposeProject != "" ||
+		checked.DigestImage != "registry-1.docker.io/library/nginx@sha256:"+strings.Repeat("b", 64) ||
+		resolver.calls != 2 || len(fixture.calls) != 0 {
+		t.Fatalf("unexpected standalone comparison: %+v (%s)", checked, job.Error)
+	}
+}

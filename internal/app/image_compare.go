@@ -111,15 +111,24 @@ func (a App) CompareDockerImage(ctx context.Context, id, container, image string
 	if err != nil {
 		return ImageComparison{}, err
 	}
-	result, err := a.DockerInventory(ctx, id, transport)
+	host, err := a.Host(id)
 	if err != nil {
 		return ImageComparison{}, err
 	}
-	observed, err := findContainer(result.Inventory, container)
+	return CompareDockerImageAt(ctx, host, container, image, ref, transport, resolver)
+}
+
+func CompareDockerImageAt(ctx context.Context, host Host, container, image string, ref registry.Reference, transport DockerInspector, resolver registry.Resolver) (ImageComparison, error) {
+	snapshot, err := transport.InspectDocker(ctx, host.Destination, host.Bastion)
 	if err != nil {
 		return ImageComparison{}, err
 	}
-	return compareContainer(ctx, id, image, ref, result.Inventory, observed, result.ObservedAt, resolver)
+	observedAt := time.Now().UTC()
+	observed, err := findContainer(snapshot, container)
+	if err != nil {
+		return ImageComparison{}, err
+	}
+	return compareContainer(ctx, host.ID, image, ref, snapshot, observed, observedAt, resolver)
 }
 
 func findContainer(snapshot discovery.DockerSnapshot, selector string) (discovery.DockerContainer, error) {
@@ -182,8 +191,21 @@ func observedManifest(ctx context.Context, ref registry.Reference, platform regi
 	var observed string
 	for _, value := range append(append([]string{}, image.RepoDigests...), container.ImageReference) {
 		pinned, err := registry.ParseReference(value)
-		if err != nil || !registry.ValidDigest(pinned.Selector) || pinned.Registry != ref.Registry ||
-			pinned.Repository != ref.Repository || seen[pinned.Selector] {
+		if err != nil || pinned.Registry != ref.Registry || pinned.Repository != ref.Repository {
+			normalized, normalizeErr := registry.DockerReference(value)
+			requested, requestErr := registry.DockerReference(ref.Registry + "/" + ref.Repository)
+			if normalizeErr != nil || requestErr != nil {
+				continue
+			}
+			pinned, err = registry.ParseReference(normalized)
+			normalizedRef, _ := registry.ParseReference(requested)
+			if err != nil || pinned.Registry != normalizedRef.Registry || pinned.Repository != normalizedRef.Repository {
+				continue
+			}
+			// Use only the authority and repository the operator approved.
+			pinned.Registry, pinned.Repository = ref.Registry, ref.Repository
+		}
+		if !registry.ValidDigest(pinned.Selector) || seen[pinned.Selector] {
 			continue
 		}
 		seen[pinned.Selector] = true

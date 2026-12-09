@@ -124,6 +124,26 @@ password, enable **Use passwords for remote actions**. The dashboard reads
 the installed executable's digest back over the pinned SSH connection before
 reporting success. A helper installation does not authorize a package update.
 
+## Check Docker images
+
+Open **Updates → Docker images** and choose **Load container images**. This
+lists the configured images of running and stopped containers, including
+standalone Docker containers. Select **Check image**, review the registry
+reference, and choose **Compare registry image**. The comparison resolves the
+reference for the container image's OS and architecture and reports whether
+its verified platform manifest digest differs. You can enter another tag to
+compare it explicitly. A different digest means the reference changed for that
+platform. The check does not rank tags or search for another major version.
+
+Registry requests only occur when you submit the comparison. The observer
+requires read access to the target's Docker socket, and registry credentials
+come from the controller's configured credential provider. Enter a separate
+HTTPS token issuer only if you trust that origin. The check does not pull
+layers or replace containers. When the current manifest and a different
+candidate can both be verified for a registered Compose project, **Plan
+Compose update** carries the exact candidate digest into the existing
+approved Compose workflow.
+
 ## Plan and execute updates
 
 Under **Updates → APT packages → Available updates**, select a server and

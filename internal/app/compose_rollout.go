@@ -124,6 +124,19 @@ func (a App) ComposeRolloutStatus(digest string) (ComposeRollout, error) {
 	return job, err
 }
 
+func (a App) ComposeRollouts() ([]ComposeRollout, error) {
+	var jobs []ComposeRollout
+	err := a.StateDir.WithLock(false, func(tx local.Tx) error {
+		result, err := readComposeRollouts(tx)
+		jobs = result.Entries
+		return err
+	})
+	if errors.Is(err, local.ErrStoreAbsent) {
+		return nil, nil
+	}
+	return jobs, err
+}
+
 func (a App) ReconcileComposeRollout(ctx context.Context, digest string, transport ComposeExecutionTransport) (ComposeRollout, error) {
 	var job ComposeRollout
 	err := a.withComposeController(func() error {

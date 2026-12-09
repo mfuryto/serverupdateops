@@ -119,6 +119,8 @@ const help = `Usage: serverupdateops <command>
   web install-service
                     Install and start the dashboard as a systemd user service
   web code          Print the running user service's access code
+  web maintenance-code
+                    Print the running user service's separate maintenance code
   tui               Open the interactive local status view
   help              Show this help
 `

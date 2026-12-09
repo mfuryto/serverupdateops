@@ -1,5 +1,7 @@
 "use strict";
 
+import { initializeMaintenance } from "/maintenance.js";
+
 (() => {
   const byID = (id) => document.getElementById(id);
   const text = (id, value) => { byID(id).textContent = value; };
@@ -20,10 +22,12 @@
   let selected = null;
   let current = [];
   let busy = false;
+  const maintenance = initializeMaintenance(request);
 
-  async function request(path, body) {
+  async function request(path, body, maintenanceCode) {
     const headers = { Authorization: "Bearer " + code };
     if (body) headers["Content-Type"] = "application/json";
+    if (maintenanceCode) headers["X-ServerUpdateOps-Maintenance"] = maintenanceCode;
     const response = await fetch(path, {
       method: body ? "POST" : "GET",
       headers,
@@ -71,6 +75,7 @@
   function selectHost(host) {
     selected = host;
     current = [];
+    maintenance.setHost(host);
     byID("findings").replaceChildren();
     byID("configuration").replaceChildren();
     text("host-title", host ? host.id : "Host assessment");
@@ -107,6 +112,7 @@
       await reloadInventory();
       show("unlock", false);
       show("workspace", true);
+      show("workspace-nav", true);
       byID("host-title").focus();
     } catch (error) {
       code = "";
@@ -197,6 +203,23 @@
     }
   });
 
+  byID("show-maintenance").addEventListener("click", () => {
+    show("assessment-page", false);
+    show("maintenance-page", true);
+    byID("show-assessment").setAttribute("aria-pressed", "false");
+    byID("show-maintenance").setAttribute("aria-pressed", "true");
+    byID("maintenance-title").focus();
+    maintenance.resume();
+  });
+
+  byID("show-assessment").addEventListener("click", () => {
+    show("maintenance-page", false);
+    show("assessment-page", true);
+    byID("show-assessment").setAttribute("aria-pressed", "true");
+    byID("show-maintenance").setAttribute("aria-pressed", "false");
+    byID("host-title").focus();
+  });
+
   function cell(row, value) {
     const td = document.createElement("td");
     td.textContent = value;
@@ -236,6 +259,7 @@
 
   function drawReport(report) {
     const packages = report.packages;
+    maintenance.setRelease(packages?.release);
     const covered = packages?.coverage === "package_matches_only";
     const evidence = packages ? [packages.release.distribution, packages.release.version, packages.release.codename,
       packages.release.status ? label(packages.release.status) : "", "Observed " + timestamp(packages.observed_at)]
@@ -244,7 +268,7 @@
     let packageNotice = report.package_error || "";
     if (packages && !covered) {
       packageNotice = packages.coverage === "unavailable"
-        ? "No cached vendor data for this release. Prepare it with the intelligence fetch command, then reassess."
+        ? "No cached vendor data for this release. Fetch data under Updates, then reassess."
         : "This distribution or release is outside the available advisory coverage.";
     } else if (covered) {
       const messages = [];

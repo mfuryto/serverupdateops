@@ -43,6 +43,33 @@ type RolloutHost struct {
 	Result    *rolloutwire.Result `json:"verification,omitempty"`
 }
 
+type RolloutPreview struct {
+	ID    string       `json:"id"`
+	Plans []PlanRecord `json:"plans"`
+}
+
+// PreviewRollout reviews the exact ordered set without reserving or dispatching it.
+func (a App) PreviewRollout(digests []string) (RolloutPreview, error) {
+	if len(digests) == 0 || len(digests) > 32 {
+		return RolloutPreview{}, errors.New("specify one canary and up to 31 subsequent approved plans")
+	}
+	result := RolloutPreview{ID: rolloutID(digests), Plans: make([]PlanRecord, 0, len(digests))}
+	hosts, keys := map[string]bool{}, map[string]bool{}
+	for _, digest := range digests {
+		record, err := a.checkedRolloutPlan(digest)
+		if err != nil {
+			return RolloutPreview{}, err
+		}
+		id, key := record.Plan.Target.HostID, record.Plan.Execution.HostKey
+		if hosts[id] || keys[key] {
+			return RolloutPreview{}, errors.New("a rollout can contain only one plan per host and host key")
+		}
+		hosts[id], keys[key] = true, true
+		result.Plans = append(result.Plans, record)
+	}
+	return result, nil
+}
+
 func executionRequest(record PlanRecord, operation string) rolloutwire.Request {
 	plan := record.Plan
 	pkg, _, _ := strings.Cut(plan.Package.Selector, ":")
@@ -65,22 +92,16 @@ func (a App) StartRollout(ctx context.Context, digests []string, transport HostK
 	}
 	job := Rollout{SchemaVersion: 1, ID: rolloutID(digests), CreatedAt: time.Now().UTC()}
 	err := a.withRolloutController(func() error {
-		hosts, keys := map[string]bool{}, map[string]bool{}
-		for i, digest := range digests {
-			rec, err := a.checkedRolloutPlan(digest)
-			if err != nil {
-				return err
-			}
-			id, key := rec.Plan.Target.HostID, rec.Plan.Execution.HostKey
-			if hosts[id] || keys[key] {
-				return errors.New("a rollout can contain only one plan per host and host key")
-			}
-			hosts[id], keys[key] = true, true
+		preview, err := a.PreviewRollout(digests)
+		if err != nil {
+			return err
+		}
+		for i, record := range preview.Plans {
 			job.Hosts = append(job.Hosts, RolloutHost{
-				Host: id, Plan: digest, Canary: i == 0, State: "pending", UpdatedAt: job.CreatedAt,
+				Host: record.Plan.Target.HostID, Plan: record.Digest, Canary: i == 0, State: "pending", UpdatedAt: job.CreatedAt,
 			})
 		}
-		err := a.updateRollouts(func(jobs *[]Rollout) error {
+		err = a.updateRollouts(func(jobs *[]Rollout) error {
 			for _, existing := range *jobs {
 				if existing.ID == job.ID {
 					return ErrRolloutExists
@@ -103,6 +124,19 @@ func (a App) StartRollout(ctx context.Context, digests []string, transport HostK
 		return a.advanceRollout(ctx, &job, transport)
 	})
 	return job, err
+}
+
+func (a App) Rollouts() ([]Rollout, error) {
+	var jobs []Rollout
+	err := a.StateDir.WithLock(false, func(tx local.Tx) error {
+		var err error
+		jobs, err = loadRollouts(tx)
+		return err
+	})
+	if errors.Is(err, local.ErrStoreAbsent) {
+		return nil, nil
+	}
+	return jobs, err
 }
 
 func (a App) ContinueRollout(ctx context.Context, id string, transport HostKeyPinner) (Rollout, error) {

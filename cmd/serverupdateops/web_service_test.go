@@ -12,14 +12,15 @@ func TestWebServiceCodeIsPrivate(t *testing.T) {
 	runtime := t.TempDir()
 	t.Setenv("XDG_RUNTIME_DIR", runtime)
 	code := strings.Repeat("a", 64)
-	if err := saveWebServiceCode(code); err != nil {
+	maintenance := strings.Repeat("b", 64)
+	if err := saveWebServiceCodes(code, maintenance); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(runtime, "serverupdateops-web", webAccessFile)
 	for _, check := range []struct {
 		path string
 		mode os.FileMode
-	}{{filepath.Dir(path), 0700}, {path, 0600}} {
+	}{{filepath.Dir(path), 0700}, {path, 0600}, {filepath.Join(filepath.Dir(path), webMaintenanceFile), 0600}} {
 		info, err := os.Stat(check.path)
 		if err != nil {
 			t.Fatal(err)
@@ -29,14 +30,18 @@ func TestWebServiceCodeIsPrivate(t *testing.T) {
 		}
 	}
 	var output bytes.Buffer
-	if err := printWebServiceCode(&output); err != nil || output.String() != code+"\n" {
+	if err := printWebServiceCode(&output, webAccessFile); err != nil || output.String() != code+"\n" {
 		t.Fatalf("could not read the private access code: %v", err)
+	}
+	output.Reset()
+	if err := printWebServiceCode(&output, webMaintenanceFile); err != nil || output.String() != maintenance+"\n" {
+		t.Fatalf("could not read the separate maintenance code: %v", err)
 	}
 	if err := os.WriteFile(path, []byte(strings.Repeat("x", 64)), 0600); err != nil {
 		t.Fatal(err)
 	}
 	output.Reset()
-	if err := printWebServiceCode(&output); err == nil || output.Len() != 0 {
+	if err := printWebServiceCode(&output, webAccessFile); err == nil || output.Len() != 0 {
 		t.Fatal("invalid access code was printed")
 	}
 }

@@ -15,7 +15,7 @@ h1, h2, p, dl, dd { margin: 0; }
 h1 { font-size: clamp(1.65rem, 3vw, 2.3rem); line-height: 1.18; overflow-wrap: anywhere; }
 h2 { font-size: 1.13rem; line-height: 1.3; }
 code { font: .9em ui-monospace, monospace; overflow-wrap: anywhere; }
-button, input { font: inherit; }
+button, input, select, textarea { font: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: default; opacity: .56; }
 :focus-visible { outline: 3px solid #147bc3; outline-offset: 3px; }
@@ -28,7 +28,7 @@ button:disabled { cursor: default; opacity: .56; }
 .unlock form { display: grid; gap: .65rem; margin-top: 1.5rem; }
 .unlock button { justify-self: start; }
 label { font-weight: 650; }
-input { min-width: 0; padding: .6rem .75rem; color: var(--ink); background: #fff; border: 1px solid #9eacbb; border-radius: .4rem; }
+input, select, textarea { min-width: 0; padding: .6rem .75rem; color: var(--ink); background: #fff; border: 1px solid #9eacbb; border-radius: .4rem; }
 .primary, .secondary { border-radius: .4rem; padding: .55rem .82rem; font-weight: 650; }
 .primary { background: var(--accent); color: #fff; border: 1px solid var(--accent); }
 .primary:hover:not(:disabled) { background: #084b45; }
@@ -81,9 +81,35 @@ dialog form, .host-options { display: grid; gap: .5rem; }
 dialog details { margin: .4rem 0; }
 dialog summary { cursor: pointer; font-weight: 650; }
 .host-options { margin-top: .6rem; }
+.workspace-nav { display: flex; gap: .3rem; flex-wrap: wrap; }
+.workspace-nav button { background: transparent; color: #e1edf4; border: 1px solid #52677a; border-radius: .4rem; padding: .35rem .65rem; }
+.workspace-nav button[aria-pressed="true"] { background: #dceeea; color: #142639; border-color: #dceeea; }
+.maintenance-panels { display: grid; gap: 1rem; }
+.workflow-select, .operation-form label, #maintenance-confirmation label { display: grid; gap: .35rem; }
+.operation-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: .75rem; margin: .85rem 0; }
+.operation-form button { justify-self: start; }
+.operation-form .wide { grid-column: 1 / -1; }
+.operation-form .choice { display: flex; align-items: center; align-self: center; }
+.operation-form textarea { resize: vertical; }
+.operation-form details, .registration { margin-top: .45rem; }
+.operation-form summary, .registration summary { cursor: pointer; font-weight: 650; }
+.action-row { display: flex; flex-wrap: wrap; gap: .55rem; margin-top: .75rem; }
+.review { border-top: 1px solid var(--line); padding-top: .8rem; margin-top: .7rem; }
+.review dl { display: grid; gap: .35rem; }
+.review dl div { display: grid; grid-template-columns: minmax(7rem, 10rem) minmax(0, 1fr); gap: .55rem; }
+.review dt { font-weight: 650; color: var(--muted); }
+.review dd { overflow-wrap: anywhere; }
+.review pre { padding: .7rem; overflow: auto; max-height: 26rem; background: #f3f7f9; font-size: .85rem; }
+.review details { margin: .6rem 0; }
+.review li { margin-bottom: .4rem; }
+.history { list-style: none; padding: 0; display: grid; gap: .4rem; }
+.history button { text-align: left; white-space: normal; }
+#confirmation-digest { display: block; margin: .25rem 0 .55rem; }
+#deploy-apt { margin-top: .7rem; }
 @media (max-width: 760px) {
   .workspace { grid-template-columns: 1fr; }
   .inventory { border-right: 0; border-bottom: 1px solid var(--line); }
   .hosts { max-height: 14rem; overflow: auto; }
   .detail-header { flex-wrap: wrap; }
+  .operation-form { grid-template-columns: 1fr; }
 }

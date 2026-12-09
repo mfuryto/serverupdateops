@@ -1,4 +1,4 @@
-// Package webui serves the standalone inventory and assessment interface.
+// Package webui serves the standalone browser interface.
 package webui
 
 import (
@@ -15,9 +15,11 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mfuryto/serverupdateops/internal/app"
+	"github.com/mfuryto/serverupdateops/internal/registry"
 )
 
 const assessmentTimeout = 45 * time.Second
@@ -33,27 +35,36 @@ type readOnlyTransport interface {
 }
 
 type dashboard struct {
-	app       app.App
-	transport readOnlyTransport
-	host      string
-	code      string
-	running   chan struct{}
+	app             app.App
+	transport       readOnlyTransport
+	host            string
+	code            string
+	maintenanceCode string
+	running         chan struct{}
+	operations      operations
+	ctx             context.Context
+	vendorFetch     func(context.Context, string, string) (app.VendorIntelligenceStatus, error)
+	registryFor     func(string) registry.Resolver
 }
 
-// Serve listens on loopback. A non-nil publisher stores the access code
-// for a managed service so its output can go to a log without the secret.
-func Serve(ctx context.Context, a app.App, transport readOnlyTransport, output io.Writer, port int, publishCode func(string) error) error {
+// Serve listens on loopback. A managed-service publisher stores credentials
+// outside the log. Interactive sessions print them to the operator terminal.
+func Serve(ctx context.Context, a app.App, transport readOnlyTransport, output io.Writer, port int, publishCodes func(string, string) error) error {
 	listener, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	if err != nil {
 		return err
 	}
 	defer listener.Close()
 
-	var secret [32]byte
-	rand.Read(secret[:])
+	var accessSecret, maintenanceSecret [32]byte
+	rand.Read(accessSecret[:])
+	rand.Read(maintenanceSecret[:])
 	d := &dashboard{
 		app: a, transport: transport, host: listener.Addr().String(),
-		code: hex.EncodeToString(secret[:]), running: make(chan struct{}, 1),
+		code: hex.EncodeToString(accessSecret[:]), maintenanceCode: hex.EncodeToString(maintenanceSecret[:]),
+		running: make(chan struct{}, 1), ctx: ctx,
+		vendorFetch: a.FetchVendorIntelligence,
+		registryFor: func(origin string) registry.Resolver { return registry.Client{TokenOrigin: origin} },
 	}
 	server := &http.Server{
 		Handler:           d,
@@ -64,13 +75,13 @@ func Serve(ctx context.Context, a app.App, transport readOnlyTransport, output i
 		MaxHeaderBytes:    8 << 10,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
-	if publishCode != nil {
-		if err := publishCode(d.code); err != nil {
+	if publishCodes != nil {
+		if err := publishCodes(d.code, d.maintenanceCode); err != nil {
 			return err
 		}
 		_, err = fmt.Fprintf(output, "Open http://%s/ in a browser on this machine.\n", d.host)
 	} else {
-		_, err = fmt.Fprintf(output, "Open http://%s/ in a browser on this machine.\nAccess code: %s\nPress Ctrl+C to stop.\n", d.host, d.code)
+		_, err = fmt.Fprintf(output, "Open http://%s/ in a browser on this machine.\nAccess code: %s\nMaintenance code: %s\nPress Ctrl+C to stop.\n", d.host, d.code, d.maintenanceCode)
 	}
 	if err != nil {
 		return err
@@ -80,6 +91,7 @@ func Serve(ctx context.Context, a app.App, transport readOnlyTransport, output i
 	defer stop()
 	err = server.Serve(listener)
 	if errors.Is(err, http.ErrServerClosed) {
+		d.operations.wait()
 		return nil
 	}
 	return err
@@ -112,6 +124,8 @@ func (d *dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		d.asset(w, r, "dashboard.css", "text/css; charset=utf-8")
 	case "/dashboard.js":
 		d.asset(w, r, "dashboard.js", "text/javascript; charset=utf-8")
+	case "/maintenance.js":
+		d.asset(w, r, "maintenance.js", "text/javascript; charset=utf-8")
 	case "/api/inventory":
 		if acceptMethod(w, r, http.MethodGet) && d.authorize(w, r) {
 			inventory, err := d.app.Inventory()
@@ -138,7 +152,11 @@ func (d *dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			d.assess(w, r)
 		}
 	default:
-		http.NotFound(w, r)
+		if action, ok := strings.CutPrefix(r.URL.Path, "/api/maintenance/"); ok {
+			d.maintenance(w, r, action, len(origin) == 1)
+		} else {
+			http.NotFound(w, r)
+		}
 	}
 }
 

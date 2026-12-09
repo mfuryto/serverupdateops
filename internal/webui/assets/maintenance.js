@@ -1,0 +1,406 @@
+"use strict";
+
+export function initializeMaintenance(request) {
+  const $ = (id) => document.getElementById(id);
+  const form = (id) => $(id).elements;
+  const value = (fields, name) => fields.namedItem(name).value.trim();
+  const lines = (raw) => raw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const show = (id, visible) => { $(id).hidden = !visible; };
+  const setText = (id, text) => { $(id).textContent = text; };
+  const dialog = $("maintenance-dialog");
+  const confirmation = $("maintenance-confirmation");
+  const kind = () => $("maintenance-kind").value;
+  let host = null;
+  let projects = [];
+  let history = {};
+  let busy = false;
+  let reviewedPlan;
+  let reviewedRollout;
+  let aptPreview;
+  let pending;
+
+  function message(text) {
+    setText("maintenance-status", text);
+    show("maintenance-status", Boolean(text));
+  }
+
+  function setBusy(value) {
+    busy = value;
+    for (const control of $("maintenance-page").querySelectorAll("button, select")) {
+      control.disabled = value && control.id !== "reload-rollouts";
+    }
+  }
+
+  function element(tag, value) {
+    const node = document.createElement(tag);
+    node.textContent = value;
+    return node;
+  }
+
+  function details(result) {
+    const block = document.createElement("details");
+    block.append(element("summary", "Full evidence"), element("pre", JSON.stringify(result, null, 2)));
+    return block;
+  }
+
+  function review(id, fields, result, list) {
+    const panel = $(id);
+    panel.className = "review";
+    const rows = document.createElement("dl");
+    for (const [name, datum] of fields) {
+      if (datum === undefined || datum === "") continue;
+      const row = document.createElement("div");
+      row.append(element("dt", name), element("dd", datum));
+      rows.append(row);
+    }
+    panel.replaceChildren(rows);
+    if (list) panel.append(list);
+    panel.append(details(result));
+    show(id, true);
+  }
+
+  function renderPlan(record) {
+    reviewedPlan = record;
+    form("open-plan-form").namedItem("id").value = record.digest;
+    const plan = record.plan;
+    const packageUpdate = plan.package;
+    const compose = plan.evidence;
+    const target = plan.target || compose.target;
+    const installed = packageUpdate?.installed || compose?.previous_image;
+    const candidate = packageUpdate?.candidate || compose?.candidate_image;
+    const expires = new Date(plan.expires_at);
+    const unexpired = expires.getTime() > Date.now();
+    const executable = Boolean(plan.execution || compose?.model_sha256);
+    review("plan-review", [
+      ["Reference", record.digest],
+      ["Host", target.host_id + " · " + target.destination + (target.bastion ? " via " + target.bastion : "")],
+      ["Package / service", packageUpdate?.selector || compose?.registered_project.project + "/" + compose?.service],
+      ["Installed / previous", installed],
+      ["Candidate", candidate],
+      ["Approval", record.approval ? "Approved by UID " + record.approval.operator_uid : "Awaiting approval"],
+      ["Expires", expires.toLocaleString()],
+      ["Execution", executable ? "Execution evidence recorded" : "Assessment plan"],
+      ["Artifact SHA-256", plan.execution?.artifact_sha256],
+      ["Service check", plan.execution?.service],
+    ], record);
+    show("plan-actions", true);
+    show("approve-plan", unexpired && !record.approval);
+    show("use-apt-plan", kind() === "apt" && Boolean(record.approval) && unexpired && executable);
+    show("deploy-compose", kind() === "compose" && Boolean(record.approval) && unexpired && executable);
+  }
+
+  function renderPreview(preview) {
+    aptPreview = preview;
+    const ordered = document.createElement("ol");
+    preview.plans.forEach((entry, index) => {
+      const plan = entry.plan;
+      ordered.append(element("li", (index === 0 ? "Canary · " : "Follower · ") + plan.target.host_id +
+        " · " + plan.package.selector + " · " + plan.package.installed + " → " + plan.package.candidate));
+    });
+    review("rollout-preview", [["Rollout reference", preview.id]], preview, ordered);
+    show("deploy-apt", true);
+  }
+
+  function renderRollout(job) {
+    reviewedRollout = job;
+    const id = job.id || job.plan_digest;
+    form("open-rollout-form").namedItem("id").value = id;
+    const targets = document.createElement("ul");
+    for (const target of job.hosts || []) {
+      targets.append(element("li", (target.canary ? "Canary · " : "") + target.host_id + " · " + target.state));
+    }
+    review("rollout-review", [
+      ["Rollout reference", id],
+      ["Host", job.target?.host_id],
+      ["Service", job.service],
+      ["Status", job.state || (job.hosts || []).map((target) => target.state).join(" · ")],
+    ], job, job.hosts ? targets : undefined);
+    const states = (job.hosts || []).map((target) => target.state);
+    const apt = kind() === "apt";
+    show("rollout-actions", true);
+    show("reconcile-rollout", apt
+      ? states.some((state) => ["unknown", "dispatching"].includes(state))
+      : ["unknown", "dispatching", "unhealthy"].includes(job.state));
+    show("continue-rollout", apt && states.includes("pending") && states.every((state) => ["verified", "pending"].includes(state)));
+    show("rollback-compose", !apt && (job.operation === "apply" && ["verified", "unhealthy"].includes(job.state) ||
+      job.operation === "rollback" && job.state === "unchanged"));
+  }
+
+  function drawProjects() {
+    const select = $("compose-project");
+    const current = select.value;
+    const entries = projects.filter((entry) => entry.host_id === host?.id);
+    select.replaceChildren();
+    if (!entries.length) {
+      select.append(element("option", "Register a Compose project for this host"));
+      select.firstChild.value = "";
+    }
+    for (const project of entries) {
+      const option = element("option", project.project);
+      option.value = project.project;
+      select.append(option);
+    }
+    if (entries.some((entry) => entry.project === current)) select.value = current;
+  }
+
+  function drawHistory() {
+    const list = $("rollout-history");
+    list.replaceChildren();
+    for (const entry of history[kind()] || []) {
+      const name = entry.hosts ? entry.hosts[0]?.host_id : entry.target?.host_id;
+      const id = entry.id || entry.plan_digest;
+      const button = element("button", name + " · " + id.slice(0, 12));
+      button.type = "button";
+      button.className = "secondary";
+      button.addEventListener("click", () => renderRollout(entry));
+      const row = document.createElement("li");
+      row.append(button);
+      list.append(row);
+    }
+  }
+
+  async function loadHistory() {
+    history = await request("/api/maintenance/history");
+    drawHistory();
+  }
+
+  async function loadProjects() {
+    projects = (await request("/api/maintenance/projects")).projects;
+    drawProjects();
+  }
+
+  function selectWorkflow(value) {
+    $("maintenance-kind").value = value;
+    reviewedPlan = undefined;
+    reviewedRollout = undefined;
+    aptPreview = undefined;
+    $("open-plan-form").reset();
+    $("open-rollout-form").reset();
+    show("vendor-workflow", value === "vendor");
+    show("apt-workflow", value === "apt");
+    show("apt-rollout-workflow", value === "apt");
+    show("compose-workflow", value === "compose");
+    show("plan-workflow", value !== "vendor");
+    show("rollout-workflow", value !== "vendor");
+    for (const id of ["plan-review", "plan-actions", "rollout-preview", "deploy-apt", "rollout-review", "rollout-actions"]) show(id, false);
+    drawHistory();
+    drawProjects();
+  }
+
+  async function display(job) {
+    const result = job.result;
+    if (result && job.action.startsWith(kind() + "-")) {
+      if (result.digest && result.plan) renderPlan(result);
+      if (result.plans?.length) renderPreview(result);
+      if ((result.id && result.hosts) || (result.plan_digest && result.state)) renderRollout(result);
+      if (job.action === "compose-register" && !job.error) await loadProjects();
+    }
+    if (job.action === "vendor-refresh" && result && !job.error) {
+      message("Vendor data refreshed for " + result.distribution + " " + result.release +
+        " (" + result.advisory_count + " advisories). Run an assessment again.");
+    } else {
+      message(job.error || "Operation finished.");
+    }
+  }
+
+  async function watch(job) {
+    while (job.running) {
+      const id = job.id;
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      job = await request("/api/maintenance/operation");
+      if (job.id !== id) {
+        throw new Error("The last operation changed in another tab. Check rollout history or open the reference again.");
+      }
+    }
+    await display(job);
+  }
+
+  async function run(action, input, code) {
+    if (busy) return;
+    setBusy(true);
+    message("Operation in progress…");
+    try {
+      const job = await request("/api/maintenance/" + action, input, code);
+      await watch(job);
+    } catch (error) {
+      message(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function resume() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const job = await request("/api/maintenance/operation");
+      const scope = job.action.split("-")[0];
+      if (job.id && scope !== kind()) selectWorkflow(scope);
+      if (job.id) {
+        if (job.running) message("Operation in progress…");
+        await watch(job);
+      }
+      if (kind() !== "vendor") await loadHistory();
+      if (kind() === "compose") await loadProjects();
+    } catch (error) {
+      message(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function submit(id, handle) {
+    $(id).addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (!busy) handle(event.currentTarget.elements);
+    });
+  }
+
+  function ask(action, input, reference, title, effect, issuer = false) {
+    if (busy) return;
+    pending = {action, input, reference, issuer};
+    confirmation.reset();
+    setText("confirmation-title", title);
+    setText("confirmation-effect", effect);
+    setText("confirmation-digest", reference || "");
+    setText("confirm-maintenance", title);
+    show("confirmation-reference", Boolean(reference));
+    confirmation.elements.namedItem("confirm").required = Boolean(reference);
+    show("confirmation-issuer", issuer);
+    dialog.showModal();
+    $("confirmation-title").focus();
+  }
+
+  $("cancel-maintenance").addEventListener("click", () => dialog.close());
+  dialog.addEventListener("close", () => {
+    pending = undefined;
+    confirmation.reset();
+  });
+  submit("maintenance-confirmation", (fields) => {
+    if (!pending) return;
+    const {action, input, reference, issuer} = pending;
+    const confirm = value(fields, "confirm");
+    if (reference && confirm !== reference) {
+      const input = fields.namedItem("confirm");
+      input.setCustomValidity("Enter the exact reviewed reference.");
+      input.reportValidity();
+      input.setCustomValidity("");
+      return;
+    }
+    const code = value(fields, "code");
+    if (reference) input.confirm = confirm;
+    if (issuer) input.token_origin = value(fields, "token-origin");
+    dialog.close();
+    // Keep the separate code only for this request.
+    confirmation.reset();
+    run(action, input, code);
+  });
+
+  function selectedHost() {
+    if (host) return host.id;
+    message("Select a registered host in Inventory.");
+    return "";
+  }
+
+  $("maintenance-kind").addEventListener("change", async () => {
+    const workflow = kind();
+    selectWorkflow(workflow);
+    message("");
+    try {
+      if (workflow !== "vendor") await loadHistory();
+      if (workflow === "compose") await loadProjects();
+    } catch (error) {
+      message(error.message);
+    }
+  });
+  $("reload-rollouts").addEventListener("click", () => loadHistory().catch((error) => message(error.message)));
+  submit("vendor-form", (fields) => run("vendor-refresh", {distribution: value(fields, "distribution"), release: value(fields, "release")}));
+  submit("apt-plan-form", (fields) => {
+    const id = selectedHost();
+    if (!id) return;
+    const execution = {host_key: value(fields, "host-key"), artifact_sha256: value(fields, "artifact"), service: value(fields, "service")};
+    const input = {host_id: id, package: value(fields, "package"), security_only: fields.namedItem("security-only").checked};
+    if (Object.values(execution).some(Boolean)) input.execution = execution;
+    run("apt-plan", input);
+  });
+  submit("compose-register-form", (fields) => {
+    const id = selectedHost();
+    if (!id) return;
+    ask("compose-register", {host_id: id, project: value(fields, "project"), directory: value(fields, "directory"),
+      files: lines(value(fields, "files")), replace: fields.namedItem("replace").checked}, null,
+    "Save Compose registration", "Record the reviewed file fingerprints for this project on " + id + ".");
+  });
+  submit("compose-plan-form", (fields) => {
+    const id = selectedHost();
+    if (!id) return;
+    ask("compose-plan", {host_id: id, project: value(fields, "project"), container: value(fields, "container"),
+      image: value(fields, "image")}, null, "Create Compose plan", "Check the registered project and the exact image digest for " + id + ".", true);
+  });
+  submit("open-plan-form", (fields) => run(kind() + "-show", {id: value(fields, "id")}));
+  $("approve-plan").addEventListener("click", () => {
+    if (!reviewedPlan) return;
+    ask(kind() + "-approve", {id: reviewedPlan.digest}, reviewedPlan.digest, "Approve plan",
+      "Record local approval for this exact plan after revalidating its evidence.", kind() === "compose");
+  });
+  $("use-apt-plan").addEventListener("click", () => {
+    if (!reviewedPlan || !reviewedPlan.approval) return;
+    const field = form("apt-rollout-form").namedItem("digests");
+    const digests = lines(field.value);
+    if (!digests.includes(reviewedPlan.digest)) {
+      field.value = [...digests, reviewedPlan.digest].join("\n");
+      clearPreview();
+    }
+    field.focus();
+  });
+  const clearPreview = () => {
+    aptPreview = undefined;
+    show("rollout-preview", false);
+    show("deploy-apt", false);
+  };
+  form("apt-rollout-form").namedItem("digests").addEventListener("input", clearPreview);
+  submit("apt-rollout-form", (fields) => {
+    clearPreview();
+    run("apt-preview", {digests: lines(value(fields, "digests"))});
+  });
+  $("deploy-apt").addEventListener("click", () => {
+    if (!aptPreview) return;
+    ask("apt-start", {digests: aptPreview.plans.map((record) => record.digest)}, aptPreview.id, "Start APT rollout",
+      "Apply the canary first. Followers proceed only after verification of the preceding host.");
+  });
+  $("deploy-compose").addEventListener("click", () => {
+    if (!reviewedPlan || !reviewedPlan.approval) return;
+    ask("compose-start", {id: reviewedPlan.digest}, reviewedPlan.digest, "Deploy Compose image",
+      "Replace the reviewed service at the exact approved platform digest and verify its health.", true);
+  });
+  submit("open-rollout-form", (fields) => run(kind() + "-status", {id: value(fields, "id")}));
+  $("reconcile-rollout").addEventListener("click", () => {
+    if (reviewedRollout) run(kind() + "-reconcile", {id: reviewedRollout.id || reviewedRollout.plan_digest});
+  });
+  $("continue-rollout").addEventListener("click", () => {
+    if (!reviewedRollout?.id) return;
+    const id = reviewedRollout.id;
+    ask("apt-continue", {id}, id, "Continue APT rollout", "Continue with the pending approved plans after verification.");
+  });
+  $("rollback-compose").addEventListener("click", () => {
+    if (!reviewedRollout?.plan_digest) return;
+    const id = reviewedRollout.plan_digest;
+    ask("compose-rollback", {id}, id, "Roll back Compose image",
+      "Restore the previous verified image and check the replacement. Data recovery is a separate operation.");
+  });
+
+  return {
+    resume,
+    setHost(selected) {
+      if (selected?.id !== host?.id) form("vendor-form").namedItem("release").value = "";
+      host = selected;
+      setText("maintenance-host", host ? "Selected host: " + host.id : "Select a host in Inventory.");
+      drawProjects();
+    },
+    setRelease(release) {
+      if (release && ["debian", "ubuntu"].includes(release.distribution)) {
+        form("vendor-form").namedItem("distribution").value = release.distribution;
+        form("vendor-form").namedItem("release").value = release.codename || "";
+      }
+    },
+  };
+}

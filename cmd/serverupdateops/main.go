@@ -101,6 +101,8 @@ const help = `Usage: serverupdateops <command>
                     Read local CycloneDX image and vulnerability evidence
   sbom inspect FILE|-
                     Read local CycloneDX inventory and reported findings
+  central serve --cert FILE --key FILE --client-ca FILE --identities FILE
+                    Start the loopback central lab API
   tui               Open the interactive local status view
   help              Show this help
 `
@@ -111,7 +113,7 @@ func main() {
 	stop := func() {}
 	if len(args) >= 2 && ((args[0] == "inventory" && args[1] == "discover") ||
 		(args[0] == "config" && (args[1] == "assess" || args[1] == "baseline" || args[1] == "compare" || args[1] == "verify")) || (args[0] == "apt" && args[1] == "assess") ||
-		(args[0] == "plan" && (args[1] == "create" || args[1] == "approve")) || args[0] == "rollout" || args[0] == "docker" || args[0] == "compose" || args[0] == "intelligence" || args[0] == "image" || args[0] == "schedule") {
+		(args[0] == "plan" && (args[1] == "create" || args[1] == "approve")) || args[0] == "rollout" || args[0] == "docker" || args[0] == "compose" || args[0] == "intelligence" || args[0] == "image" || args[0] == "schedule" || args[0] == "central") {
 		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	}
 	status := run(ctx, args, os.Stdin, os.Stdout, os.Stderr)
@@ -154,6 +156,9 @@ func run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 	}
 	if len(args) != 0 && args[0] == "schedule" {
 		return runSchedule(ctx, args[1:], input, output, diagnostics)
+	}
+	if len(args) != 0 && args[0] == "central" {
+		return runCentral(ctx, args[1:], diagnostics)
 	}
 	command := strings.Join(args, " ")
 	switch command {

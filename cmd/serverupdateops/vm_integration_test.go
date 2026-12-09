@@ -64,6 +64,11 @@ func TestCloudVMProbe(t *testing.T) {
 				case <-time.After(2 * time.Second):
 				}
 			}
+			configuration, err := a.AssessConfiguration(ctx, "vm", app.LinuxBaselineProfile, ssh)
+			if err != nil || len(configuration.Checks) != 3 || configuration.Profile != app.LinuxBaselineProfile {
+				t.Fatalf("read-only kernel profile: %+v (%v)", configuration, err)
+			}
+			t.Logf("verified read-only kernel profile through OpenSSH on %s", facts.OSID)
 			assessment, err := a.AssessAPT(ctx, "vm", "dpkg:amd64", ssh)
 			if err != nil {
 				t.Fatalf("native APT assessment: %v", err)

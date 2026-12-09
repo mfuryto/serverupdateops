@@ -69,6 +69,13 @@ func TestOpenSSHDiscovery(t *testing.T) {
 	authorized := write("authorized_keys", "restrict "+clientPublic+"\n")
 	script := write("facts.sh", `#!/bin/sh
 case "$SSH_ORIGINAL_COMMAND" in
+  *'serverupdateops-compose-v1'*'sha256sum'*)
+    IFS= read -r dir
+    IFS= read -r file
+    [ "$dir" = /srv/synthetic ] && [ "$file" = /srv/synthetic/compose.yml ] || exit 78
+    printf 'serverupdateops-compose-v1\n%s\n%064d\t%s\nend\n' "$dir" 1 "$file"
+    exit 0
+    ;;
   *'serverupdateops-docker-v1'*'container inspect'*)
     id=$(printf '%064d' 1)
     image=$(printf '%064d' 2)
@@ -202,6 +209,15 @@ MaxSessions 0
 				if output := dockerOutput.String(); !strings.Contains(output, `"compose_project":"synthetic"`) ||
 					!strings.Contains(output, `"host_id":"via-jump"`) {
 					t.Fatalf("unexpected Docker inventory: %s", output)
+				}
+				var composeOutput, composeErrors bytes.Buffer
+				if code := runCompose(context.Background(), []string{"register", "via-jump", "synthetic", "/srv/synthetic", "/srv/synthetic/compose.yml"},
+					&composeOutput, &composeErrors, clientConfig(clientKey, both, extra)); code != 0 {
+					t.Fatalf("routed Compose registration failed: %s", &composeErrors)
+				}
+				if output := composeOutput.String(); !strings.Contains(output, `"directory":"/srv/synthetic"`) ||
+					!strings.Contains(output, `"host_id":"via-jump"`) {
+					t.Fatalf("unexpected Compose registration: %s", output)
 				}
 				var aptOutput, aptErrors bytes.Buffer
 				if code := runAPT(context.Background(), []string{"assess", "via-jump", "synthetic:amd64"},

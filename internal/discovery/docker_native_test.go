@@ -44,6 +44,8 @@ func TestDisposableDockerInventory(t *testing.T) {
 	defer run(nil, "image", "rm", image)
 	container := run(nil, "container", "create", "--pull", "never",
 		"--label", "com.docker.compose.project=synthetic", "--label", "com.docker.compose.service=web",
+		"--label", "com.docker.compose.project.working_dir=/srv/synthetic",
+		"--label", "com.docker.compose.project.config_files=/srv/synthetic/compose.yml",
 		"--env", "FIXTURE_PASSWORD=SECRET-CANARY", image, "/fixture")
 	defer run(nil, "container", "rm", container)
 	probe := exec.CommandContext(ctx, "/bin/sh", "-c", dockerCommand)
@@ -62,7 +64,8 @@ func TestDisposableDockerInventory(t *testing.T) {
 	}
 	for _, entry := range snapshot.Containers {
 		if entry.ID == container && entry.ComposeProject == "synthetic" && entry.ComposeService == "web" &&
-			entry.ImageID == image && entry.State == "created" {
+			entry.ImageID == image && entry.State == "created" && entry.ComposeDirectory == "/srv/synthetic" &&
+			entry.ComposeFiles == "/srv/synthetic/compose.yml" {
 			for _, observed := range snapshot.Images {
 				if observed.ID == image && observed.OS == "linux" && observed.MetadataStatus == "observed" {
 					return

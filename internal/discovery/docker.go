@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-const dockerContainerFormat = `{{.Image}} "name":{{json .Name}},"image_reference":{{json .Config.Image}},"image_id":{{json .Image}},"state":{{json .State.Status}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}""{{end}},"restart_policy":{{json .HostConfig.RestartPolicy.Name}},"compose_project":{{json (index .Config.Labels "com.docker.compose.project")}},"compose_service":{{json (index .Config.Labels "com.docker.compose.service")}}}`
+const dockerContainerFormat = `{{.Image}} "name":{{json .Name}},"image_reference":{{json .Config.Image}},"image_id":{{json .Image}},"state":{{json .State.Status}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}""{{end}},"restart_policy":{{json .HostConfig.RestartPolicy.Name}},"compose_project":{{json (index .Config.Labels "com.docker.compose.project")}},"compose_service":{{json (index .Config.Labels "com.docker.compose.service")}},"compose_directory":{{json (index .Config.Labels "com.docker.compose.project.working_dir")}},"compose_files":{{json (index .Config.Labels "com.docker.compose.project.config_files")}}}`
 const dockerRuntimeFormat = `{"client_version":{{json .Client.Version}},"engine_version":{{json .Server.Version}},"api_version":{{json .Server.APIVersion}},"os":{{json .Server.Os}},"architecture":{{json .Server.Arch}}}`
 const dockerImageFormat = `"os":{{json .Os}},"architecture":{{json .Architecture}},"variant":{{json .Variant}},"repo_digests":{{json .RepoDigests}}}`
 
@@ -93,15 +93,17 @@ type DockerRuntime struct {
 }
 
 type DockerContainer struct {
-	ID             string `json:"id"`
-	Name           string `json:"name"`
-	ImageReference string `json:"image_reference"`
-	ImageID        string `json:"image_id"`
-	State          string `json:"state"`
-	Health         string `json:"health,omitempty"`
-	RestartPolicy  string `json:"restart_policy,omitempty"`
-	ComposeProject string `json:"compose_project,omitempty"`
-	ComposeService string `json:"compose_service,omitempty"`
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	ImageReference   string `json:"image_reference"`
+	ImageID          string `json:"image_id"`
+	State            string `json:"state"`
+	Health           string `json:"health,omitempty"`
+	RestartPolicy    string `json:"restart_policy,omitempty"`
+	ComposeProject   string `json:"compose_project,omitempty"`
+	ComposeService   string `json:"compose_service,omitempty"`
+	ComposeDirectory string `json:"-"`
+	ComposeFiles     string `json:"-"`
 }
 
 type DockerImage struct {
@@ -157,11 +159,17 @@ func parseDocker(output string) (DockerSnapshot, error) {
 		kind, value, _ := strings.Cut(line, "\t")
 		switch kind {
 		case "container":
-			var container DockerContainer
-			if !decodeDockerRecord(value, &container) || !validDockerContainer(container) ||
-				containers[container.ID] || len(snapshot.Containers) == 40 {
+			var record struct {
+				DockerContainer
+				Directory string `json:"compose_directory"`
+				Files     string `json:"compose_files"`
+			}
+			if !decodeDockerRecord(value, &record) || !validDockerContainer(record.DockerContainer) ||
+				containers[record.ID] || len(snapshot.Containers) == 40 {
 				return DockerSnapshot{}, ErrDockerData
 			}
+			container := record.DockerContainer
+			container.ComposeDirectory, container.ComposeFiles = record.Directory, record.Files
 			containers[container.ID] = true
 			container.Name = strings.TrimPrefix(container.Name, "/")
 			snapshot.Containers = append(snapshot.Containers, container)

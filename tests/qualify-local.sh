@@ -12,6 +12,7 @@ helper="$fixture/prefix/bin/serverupdateops-apt-helper"
 candidate=$(tests/build-candidate.sh HEAD "$fixture")
 rebuild=$(tests/build-candidate.sh HEAD "$fixture/rebuild")
 cmp "$candidate" "$rebuild"
+sha256sum "$candidate"
 tar -xzf "$candidate" -C "$fixture/unpacked"
 (
   cd "$fixture/unpacked"

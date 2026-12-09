@@ -117,6 +117,27 @@ func TestCloudVMProbe(t *testing.T) {
 				t.Fatalf("planning changed the installed package: %+v (%v)", after.Assessment, err)
 			}
 			t.Logf("verified native plan and approval without installing the candidate")
+			execution := &app.ExecutionSpec{
+				HostKey: os.Getenv("SERVERUPDATEOPS_VM_HOST_KEY"), Artifact: os.Getenv("SERVERUPDATEOPS_VM_ARTIFACT"),
+				Service: "serverupdateops-fixture.service",
+			}
+			executable, err := a.CreatePlanWithExecution(ctx, "vm", "serverupdateops-rollout-fixture:amd64", true, execution, ssh)
+			if err != nil {
+				t.Fatalf("create executable plan: %v", err)
+			}
+			if _, err := a.ApprovePlan(ctx, executable.Digest, ssh); err != nil {
+				t.Fatalf("approve executable plan: %v", err)
+			}
+			job, err := a.StartRollout(ctx, []string{executable.Digest}, ssh)
+			if err != nil || len(job.Hosts) != 1 || job.Hosts[0].State != "verified" ||
+				job.Hosts[0].Result == nil || !job.Hosts[0].Result.NewInvocation {
+				t.Fatalf("isolated canary upgrade: %+v (%v)", job, err)
+			}
+			upgraded, err := a.AssessAPT(ctx, "vm", "serverupdateops-rollout-fixture:amd64", ssh)
+			if err != nil || upgraded.Assessment.Installed != "2.0" {
+				t.Fatalf("canary package did not reach expected version: %+v (%v)", upgraded.Assessment, err)
+			}
+			t.Log("verified exact canary upgrade and new active service invocation")
 			return
 		}
 		if errors.Is(err, discovery.ErrKeyChanged) || errors.Is(err, discovery.ErrFacts) {

@@ -32,6 +32,8 @@ type SSH struct {
 	// ConfigFile is an optional trusted OpenSSH configuration used by fixtures.
 	// The CLI uses OpenSSH's normal configuration.
 	ConfigFile string
+	hostKey    string
+	timeout    time.Duration
 }
 
 func (s SSH) Discover(ctx context.Context, destination, bastion string) (Facts, error) {
@@ -59,9 +61,30 @@ func (s SSH) run(ctx context.Context, destination, bastion, command, input strin
 	if err != nil {
 		return "", ErrUnavailable
 	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	timeout := s.timeout
+	if timeout == 0 {
+		timeout = 20 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, binary, s.arguments(binary, destination, bastion, command, input != "")...)
+	args := s.arguments(binary, destination, bastion, command, input != "")
+	if s.hostKey != "" {
+		file, err := os.CreateTemp("", "serverupdateops-known-hosts-*")
+		if err != nil {
+			return "", ErrTransport
+		}
+		defer os.Remove(file.Name())
+		_, writeErr := file.WriteString("approved-target " + s.hostKey + "\n")
+		if errors.Join(writeErr, file.Close()) != nil {
+			return "", ErrTransport
+		}
+		args = append([]string{
+			"-o", "HostKeyAlias=approved-target", "-o", "HostKeyAlgorithms=ssh-ed25519",
+			"-o", "UserKnownHostsFile=" + file.Name(), "-o", "GlobalKnownHostsFile=/dev/null",
+			"-o", "KnownHostsCommand=none", "-o", "VerifyHostKeyDNS=no", "-o", "CheckHostIP=no",
+		}, args...)
+	}
+	cmd := exec.CommandContext(ctx, binary, args...)
 	if input != "" {
 		cmd.Stdin = strings.NewReader(input)
 	}

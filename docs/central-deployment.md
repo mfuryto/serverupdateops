@@ -246,3 +246,39 @@ restored history and retain prior exports separately.
 The snapshot covers the central request and audit journal. Provision the
 inventory, role mapping, TLS certificates, and worker credentials separately.
 The restore operation has no automatic startup or worker dispatch.
+
+### Try the lab workflow
+
+Use a disposable Linux test host and a fresh local XDG state directory.
+Register the host with the intended SSH destination and known_hosts entry,
+then check the route with the standalone assessment.
+
+```sh
+serverupdateops inventory add lab-host TEST_HOST
+serverupdateops config assess --profile linux-baseline@1 lab-host
+```
+
+Provision distinct planner and worker client certificates. Scope both role
+mappings to `lab-host`. The server certificate must cover the loopback IP
+that the client uses. Keep the controller running in one terminal with
+`central serve`. From another terminal, submit and execute one assessment.
+
+```sh
+job_id=$(
+  curl --fail-with-body --silent --show-error \
+    --cacert server-ca.pem --cert planner.pem --key planner.key \
+    -H 'Idempotency-Key: lab-assessment-1' -H 'Content-Type: application/json' \
+    --data '{"host_id":"lab-host","profile":"linux-baseline@1"}' \
+    https://127.0.0.1:8443/v1/assessments | jq -er '.id'
+)
+serverupdateops central work --cert worker.pem --key worker.key --server-ca server-ca.pem
+curl --fail-with-body --silent --show-error \
+  --cacert server-ca.pem --cert planner.pem --key planner.key \
+  "https://127.0.0.1:8443/v1/jobs/$job_id"
+```
+
+Expect the job to transition from `queued` to `completed`. The final JSON
+contains the number of passed, failed and inconclusive checks. Use a new
+idempotency key to request a separate assessment. The CI OpenSSH fixture
+also exercises this workflow using synthetic client certificates, an
+isolated SSH bastion and a forced command that provides fixture values.

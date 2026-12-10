@@ -10,12 +10,27 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/mfuryto/serverupdateops/internal/registry"
 	"github.com/mfuryto/serverupdateops/internal/rolloutwire"
 )
 
-const dockerContainerFormat = `{{.Image}} "name":{{json .Name}},"image_reference":{{json .Config.Image}},"image_id":{{json .Image}},"state":{{json .State.Status}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}""{{end}},"restart_policy":{{json .HostConfig.RestartPolicy.Name}},"compose_project":{{json (index .Config.Labels "com.docker.compose.project")}},"compose_service":{{json (index .Config.Labels "com.docker.compose.service")}},"compose_directory":{{json (index .Config.Labels "com.docker.compose.project.working_dir")}},"compose_files":{{json (index .Config.Labels "com.docker.compose.project.config_files")}},"compose_registration":{{json (index .Config.Labels "io.serverupdateops.compose.registration")}},"tracking_image":{{json (index .Config.Labels "io.serverupdateops.docker.tracking")}}}`
+// MatchesPinnedDockerImage accepts a verified platform manifest on containerd
+// or a configuration digest on engines that only expose the legacy image ID.
+func MatchesPinnedDockerImage(image, config, observedID, manifest string) bool {
+	if manifest == "" {
+		return observedID == config
+	}
+	ref, err := registry.ParseReference(image)
+	return err == nil && registry.ValidDigest(ref.Selector) && manifest == ref.Selector
+}
+
+const dockerContainerFields = `{{.Image}} "name":{{json .Name}},"image_reference":{{json .Config.Image}},"image_id":{{json .Image}},"state":{{json .State.Status}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}""{{end}},"restart_policy":{{json .HostConfig.RestartPolicy.Name}},"compose_project":{{json (index .Config.Labels "com.docker.compose.project")}},"compose_service":{{json (index .Config.Labels "com.docker.compose.service")}},"compose_directory":{{json (index .Config.Labels "com.docker.compose.project.working_dir")}},"compose_files":{{json (index .Config.Labels "com.docker.compose.project.config_files")}},"compose_registration":{{json (index .Config.Labels "io.serverupdateops.compose.registration")}},"tracking_image":{{json (index .Config.Labels "io.serverupdateops.docker.tracking")}}`
 const dockerRuntimeFormat = `{"client_version":{{json .Client.Version}},"engine_version":{{json .Server.Version}},"api_version":{{json .Server.APIVersion}},"os":{{json .Server.Os}},"architecture":{{json .Server.Arch}}}`
 const dockerImageFormat = `"os":{{json .Os}},"architecture":{{json .Architecture}},"variant":{{json .Variant}},"repo_digests":{{json .RepoDigests}}}`
+const dockerContainerFormat = dockerContainerFields + "}"
+const dockerContainerManifestFormat = dockerContainerFields + `,"manifest_digest":{{with .ImageManifestDescriptor}}{{json .Digest}}{{else}}""{{end}}}`
+const dockerInventoryLimit = 128
+const dockerInventoryBytes = 128 << 10
 
 // These commands address the daemon on the SSH host only. The templates
 // select fields without transmitting entire inspect documents.
@@ -34,13 +49,14 @@ fi
 ids=$(docker_local container ls --all --quiet --no-trunc)
 set -f
 set -- $ids
-if [ "$#" -gt 40 ]; then printf 'inventory_limit\n'; exit 0; fi
+if [ "$#" -gt 128 ]; then printf 'inventory_limit\n'; exit 0; fi
 printf 'runtime\t%s\n' "$runtime"
 images=
 for id do
   case "$id" in ''|*[!a-f0-9]*) exit 1;; esac
   [ "${#id}" -eq 64 ] || exit 1
-  if ! row=$(docker_local container inspect --format '` + dockerContainerFormat + `' -- "$id"); then
+  if ! row=$(docker_local container inspect --format '` + dockerContainerManifestFormat + `' -- "$id" 2>/dev/null) &&
+     ! row=$(docker_local container inspect --format '` + dockerContainerFormat + `' -- "$id"); then
     printf 'inventory_incomplete\n'; exit 0
   fi
   image=${row%% *}
@@ -69,7 +85,7 @@ var (
 	ErrDockerClient = errors.New("Docker CLI unavailable on the host")
 	ErrDockerSocket = errors.New("access to the local Docker socket was denied")
 	ErrDockerDaemon = errors.New("local Docker daemon unavailable")
-	ErrDockerLimit  = errors.New("Docker inventory exceeds 40 containers")
+	ErrDockerLimit  = errors.New("Docker inventory exceeds 128 containers")
 	ErrDockerStale  = errors.New("Docker inventory changed during collection; retry the snapshot")
 	ErrDockerData   = errors.New("invalid or incomplete Docker inventory evidence")
 
@@ -99,6 +115,7 @@ type DockerContainer struct {
 	Name                string `json:"name"`
 	ImageReference      string `json:"image_reference"`
 	ImageID             string `json:"image_id"`
+	ManifestDigest      string `json:"manifest_digest,omitempty"`
 	State               string `json:"state"`
 	Health              string `json:"health,omitempty"`
 	RestartPolicy       string `json:"restart_policy,omitempty"`
@@ -120,7 +137,7 @@ type DockerImage struct {
 }
 
 func (s SSH) InspectDocker(ctx context.Context, destination, bastion string) (DockerSnapshot, error) {
-	output, err := s.run(ctx, destination, bastion, dockerCommand, "")
+	output, err := s.runBounded(ctx, destination, bastion, dockerCommand, "", dockerInventoryBytes)
 	if err != nil {
 		return DockerSnapshot{}, err
 	}
@@ -129,7 +146,7 @@ func (s SSH) InspectDocker(ctx context.Context, destination, bastion string) (Do
 
 func parseDocker(output string) (DockerSnapshot, error) {
 	body, ok := strings.CutPrefix(output, "serverupdateops-docker-v1\n")
-	if !ok || len(output) > outputLimit {
+	if !ok || len(output) > dockerInventoryBytes {
 		return DockerSnapshot{}, ErrDockerData
 	}
 	switch body {
@@ -169,7 +186,7 @@ func parseDocker(output string) (DockerSnapshot, error) {
 				Files     string `json:"compose_files"`
 			}
 			if !decodeDockerRecord(value, &record) || !validDockerContainer(record.DockerContainer) ||
-				containers[record.ID] || len(snapshot.Containers) == 40 {
+				containers[record.ID] || len(snapshot.Containers) == dockerInventoryLimit {
 				return DockerSnapshot{}, ErrDockerData
 			}
 			container := record.DockerContainer
@@ -190,7 +207,7 @@ func parseDocker(output string) (DockerSnapshot, error) {
 				}
 				slices.Sort(image.RepoDigests)
 			}
-			if !dockerDigest.MatchString(image.ID) || images[image.ID] || len(images) == 40 {
+			if !dockerDigest.MatchString(image.ID) || images[image.ID] || len(images) == dockerInventoryLimit {
 				return DockerSnapshot{}, ErrDockerData
 			}
 			images[image.ID] = true
@@ -233,6 +250,7 @@ func validDockerRuntime(runtime DockerRuntime) bool {
 func validDockerContainer(container DockerContainer) bool {
 	return containerID.MatchString(container.ID) && dockerToken.MatchString(strings.TrimPrefix(container.Name, "/")) &&
 		validImageReference(container.ImageReference) && dockerDigest.MatchString(container.ImageID) &&
+		(container.ManifestDigest == "" || dockerDigest.MatchString(container.ManifestDigest)) &&
 		slices.Contains([]string{"created", "running", "paused", "restarting", "removing", "exited", "dead"}, container.State) &&
 		slices.Contains([]string{"", "none", "starting", "healthy", "unhealthy", "uninitialized"}, container.Health) &&
 		slices.Contains([]string{"", "no", "always", "on-failure", "unless-stopped"}, container.RestartPolicy) &&

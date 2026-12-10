@@ -212,19 +212,23 @@ func main(){
 	if !containerID.MatchString(request.ModelSHA256) {
 		t.Fatal("missing rendered model digest")
 	}
-	request.SourceID, request.SourceConfig, request.Image, request.Config = initial, oldConfig, ref(bad), badConfig
+	initialImageID := docker("container", "inspect", "--format", "{{.Image}}", initial)
+	request.SourceID, request.SourceConfig, request.Image, request.Config = initial, initialImageID, ref(bad), badConfig
 	failed, err := parseComposeRuntime(call("apply"), "apply")
-	if err != nil || failed.Outcome != "failed" || failed.Config != badConfig || failed.Image != ref(bad) || failed.Health != "unhealthy" || failed.ID == initial {
+	if err != nil || failed.Outcome != "failed" || !MatchesPinnedDockerImage(ref(bad), badConfig, failed.Config, failed.Manifest) ||
+		failed.Image != ref(bad) || failed.Health != "unhealthy" || failed.ID == initial {
 		t.Fatalf("unhealthy candidate not independently observed: %+v, %v", failed, err)
 	}
 	request.SourceID, request.SourceConfig, request.SourceImage, request.Image, request.Config = failed.ID, badConfig, ref(bad), ref(old), oldConfig
 	rolledBack, err := parseComposeRuntime(call("rollback"), "rollback")
-	if err != nil || rolledBack.Outcome != "applied" || rolledBack.Config != oldConfig || rolledBack.Image != ref(old) || rolledBack.Health != "healthy" {
+	if err != nil || rolledBack.Outcome != "applied" || !MatchesPinnedDockerImage(ref(old), oldConfig, rolledBack.Config, rolledBack.Manifest) ||
+		rolledBack.Image != ref(old) || rolledBack.Health != "healthy" {
 		t.Fatalf("prior image not restored: %+v, %v", rolledBack, err)
 	}
-	request.SourceID, request.SourceConfig, request.SourceImage, request.Image, request.Config = rolledBack.ID, oldConfig, "", ref(good), goodConfig
+	request.SourceID, request.SourceConfig, request.SourceImage, request.Image, request.Config = rolledBack.ID, rolledBack.Config, "", ref(good), goodConfig
 	applied, err := parseComposeRuntime(call("apply"), "apply")
-	if err != nil || applied.Outcome != "applied" || applied.Config != goodConfig || applied.Image != ref(good) || applied.Health != "healthy" {
+	if err != nil || applied.Outcome != "applied" || !MatchesPinnedDockerImage(ref(good), goodConfig, applied.Config, applied.Manifest) ||
+		applied.Image != ref(good) || applied.Health != "healthy" {
 		t.Fatalf("healthy candidate not verified: %+v, %v", applied, err)
 	}
 	if id := docker("compose", "-p", project, "-f", file, "ps", "-q", "sidecar"); id != sidecar {
@@ -272,6 +276,7 @@ func main(){
 			}
 			oldID := docker("container", "start", name)
 			oldID = docker("container", "inspect", "--format", "{{.Id}}", oldID)
+			oldImageID := docker("container", "inspect", "--format", "{{.Image}}", oldID)
 			for docker("container", "inspect", "--format", "{{.State.Health.Status}}", oldID) != "healthy" {
 				select {
 				case <-ctx.Done():
@@ -281,7 +286,7 @@ func main(){
 			}
 			dockerCall := func(op, checksum, identity, image, config, networkDigest string) DockerUpdateRuntime {
 				t.Helper()
-				lines := []string{op, name, oldID, oldConfig, checksum, identity,
+				lines := []string{op, name, oldID, oldImageID, checksum, identity,
 					fmt.Sprint(time.Now().Add(90 * time.Second).Unix()), image, config, image, networkDigest}
 				var out []byte
 				var err error
@@ -317,7 +322,7 @@ func main(){
 				t.Fatalf("unhealthy candidate did not restore the original: %+v", restored)
 			}
 			updated := dockerCall("apply", baseline.Fingerprint, goodPlan, ref(good), goodConfig, baseline.NetworkDigest)
-			if updated.Outcome != "applied" || updated.Config != goodConfig || updated.Plan != goodPlan ||
+			if updated.Outcome != "applied" || !MatchesPinnedDockerImage(ref(good), goodConfig, updated.Config, updated.Manifest) || updated.Plan != goodPlan ||
 				updated.ID == oldID || updated.Health != "healthy" || !updated.Retained || updated.NetworkDigest != baseline.NetworkDigest {
 				t.Fatalf("wrong standalone replacement: %+v", updated)
 			}

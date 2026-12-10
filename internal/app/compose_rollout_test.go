@@ -32,6 +32,11 @@ func (f *composeExecutionFixture) RunComposeTransaction(_ context.Context, _, _ 
 }
 
 func TestComposeRolloutInterruptedAndRollback(t *testing.T) {
+	t.Run("classic", func(t *testing.T) { testComposeRolloutInterruptedAndRollback(t, false) })
+	t.Run("containerd", func(t *testing.T) { testComposeRolloutInterruptedAndRollback(t, true) })
+}
+
+func testComposeRolloutInterruptedAndRollback(t *testing.T, containerd bool) {
 	a := App{ConfigDir: local.Store(filepath.Join(t.TempDir(), "config")), StateDir: local.Store(filepath.Join(t.TempDir(), "state"))}
 	if err := a.AddHost(Host{ID: "lab", Destination: "fixture"}); err != nil {
 		t.Fatal(err)
@@ -40,15 +45,21 @@ func TestComposeRolloutInterruptedAndRollback(t *testing.T) {
 	previous := repo + "@sha256:" + strings.Repeat("e", 64)
 	candidate := repo + "@sha256:" + strings.Repeat("c", 64)
 	config := "sha256:" + strings.Repeat("a", 64)
+	sourceImageID, previousManifest, candidateManifest := config, "", ""
+	if containerd {
+		sourceImageID = "sha256:" + strings.Repeat("f", 64)
+		previousManifest = "sha256:" + strings.Repeat("e", 64)
+		candidateManifest = "sha256:" + strings.Repeat("c", 64)
+	}
 	baseline := strings.Repeat("0", 64)
 	updated := strings.Repeat("1", 64)
 	reverted := strings.Repeat("2", 64)
 	f := &composeExecutionFixture{model: strings.Repeat("3", 64)}
 	f.files = discovery.ComposeFiles{Directory: "/srv/lab", Files: []discovery.ComposeFile{{Path: "/srv/lab/compose.yaml", SHA256: strings.Repeat("f", 64)}}}
 	f.docker = discovery.DockerSnapshot{
-		Containers: []discovery.DockerContainer{{ID: baseline, Name: "lab-web-1", ImageReference: previous, ImageID: config,
+		Containers: []discovery.DockerContainer{{ID: baseline, Name: "lab-web-1", ImageReference: previous, ImageID: sourceImageID, ManifestDigest: previousManifest,
 			State: "running", Health: "healthy", ComposeProject: "lab", ComposeService: "web", ComposeDirectory: "/srv/lab", ComposeFiles: "/srv/lab/compose.yaml"}},
-		Images: []discovery.DockerImage{{ID: config, OS: "linux", Architecture: "amd64", MetadataStatus: "observed"}},
+		Images: []discovery.DockerImage{{ID: sourceImageID, OS: "linux", Architecture: "amd64", MetadataStatus: "observed"}},
 	}
 	if _, err := a.RegisterCompose(t.Context(), "lab", "lab", "/srv/lab", []string{"/srv/lab/compose.yaml"}, false, f); err != nil {
 		t.Fatal(err)
@@ -71,10 +82,15 @@ func TestComposeRolloutInterruptedAndRollback(t *testing.T) {
 	f.model = plan.Plan.Evidence.ModelSHA256
 	f.onApply = func(request discovery.ComposeTransaction) (discovery.ComposeRuntime, error) {
 		persisted, err := a.ComposeRolloutStatus(plan.Digest)
-		if err != nil || persisted.State != "dispatching" || request.Image != candidate || request.SourceID != baseline || request.ExpiresAt.IsZero() {
+		if err != nil || persisted.State != "dispatching" || request.Image != candidate || request.SourceID != baseline ||
+			request.SourceConfig != sourceImageID || request.ExpiresAt.IsZero() {
 			t.Fatalf("request dispatched without a valid durable reservation: %+v, %+v, %v", request, persisted, err)
 		}
-		f.observed = discovery.ComposeRuntime{Outcome: "observed", ID: updated, Image: candidate, Config: request.Config,
+		imageID := request.Config
+		if containerd {
+			imageID = candidateManifest
+		}
+		f.observed = discovery.ComposeRuntime{Outcome: "observed", ID: updated, Image: candidate, Config: imageID, Manifest: candidateManifest,
 			State: "running", Health: "unhealthy", Registration: request.Registration}
 		return discovery.ComposeRuntime{}, errors.New("fixture lost SSH reply")
 	}
@@ -94,7 +110,11 @@ func TestComposeRolloutInterruptedAndRollback(t *testing.T) {
 			request.SourceImage != candidate || request.SourceID != updated {
 			t.Fatalf("wrong rollback scope: %+v", request)
 		}
-		return discovery.ComposeRuntime{Outcome: "applied", ID: reverted, Image: previous, Config: config,
+		imageID := config
+		if containerd {
+			imageID = previousManifest
+		}
+		return discovery.ComposeRuntime{Outcome: "applied", ID: reverted, Image: previous, Config: imageID, Manifest: previousManifest,
 			State: "running", Health: "healthy", Registration: request.Registration}, nil
 	}
 	result, err = a.RollbackComposeRollout(t.Context(), plan.Digest, f)

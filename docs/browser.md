@@ -181,6 +181,11 @@ registry token issuer. The result reports any limits on the tag search.
 selected host using their tracked references. Select **Review candidate** to
 see the exact digest and use the workload's regular approval flow. A failed or
 incomplete check is shown next to the affected container.
+The list starts with running containers. Use **All states** for inactive
+containers or **Updates available** for confirmed candidates. Images known
+only by a local ID have no tracked registry reference. For a reference with
+both a tag and digest, the check looks for updates to that tag and uses the
+running platform manifest as the baseline where Docker provides it.
 Docker Hub uses its official token issuer automatically. With an enrolled
 agent, the candidate's tag, platform and exact digest appear before you
 approve the update. The receipt shows the resulting image and health.

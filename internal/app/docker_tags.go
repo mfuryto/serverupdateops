@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/mfuryto/serverupdateops/internal/discovery"
@@ -90,6 +91,9 @@ func DockerTrackingReference(image, tracking string) (string, error) {
 			return tracking, nil
 		}
 	}
+	if tag, _, pinned := strings.Cut(configured, "@"); pinned && strings.Contains(tag[strings.LastIndex(tag, "/")+1:], ":") {
+		return tag, nil
+	}
 	return configured, nil
 }
 
@@ -145,7 +149,7 @@ func findDockerTags(ctx context.Context, current string, ref registry.Reference,
 		if err != nil {
 			return DockerTagResult{}, err
 		}
-		if candidate.ConfigDigest == observed.ImageID {
+		if matchesObservedImage(observed, candidate) {
 			continue
 		}
 		if !registry.ValidDigest(candidate.ManifestDigest) || !registry.ValidDigest(candidate.ConfigDigest) ||

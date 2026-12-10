@@ -153,7 +153,8 @@ emit() {
     {id:.Id, name:(.Name|ltrimstr("/")), config:.Image, image:.Config.Image, state:.State.Status,
      health:(.State.Health.Status // ""), plan:(.Config.Labels["io.serverupdateops.docker.plan"] // ""),
      fingerprint:$checksum, outcome:$outcome, retained:$retained,
-     networks:$networks, network_digest:$net_digest}
+     networks:$networks, network_digest:$net_digest} +
+    (if .ImageManifestDescriptor.Digest then {manifest:.ImageManifestDescriptor.Digest} else {} end)
   '
 }
 check_original() {
@@ -192,11 +193,13 @@ if [ "$operation" = plan ]; then
   exit
 fi
 [ "$(date +%s)" -lt "$expires" ]
-if ! candidate_config=$(docker_local image inspect --format '{{.Id}}' -- "$image" 2>/dev/null); then
+if ! candidate_metadata=$(docker_local image inspect --format '{{json .}}' -- "$image" 2>/dev/null); then
   docker --host unix:///var/run/docker.sock image pull --quiet "$image" >/dev/null 2>&1
-  candidate_config=$(docker_local image inspect --format '{{.Id}}' -- "$image")
+  candidate_metadata=$(docker_local image inspect --format '{{json .}}' -- "$image")
 fi
-[ "$candidate_config" = "$config" ]
+printf '%s\n' "$candidate_metadata" | jq -e --arg config "$config" --arg manifest "${image##*@}" '
+  if .Descriptor.Digest then .Descriptor.Digest == $manifest else .Id == $config end
+' >/dev/null
 check_original
 ! inspect "$previous" >/dev/null 2>&1
 ! inspect "$candidate" >/dev/null 2>&1
@@ -217,7 +220,8 @@ value=$(fingerprint_of "$new")
 network_snapshot "$new" created
 check_network_digest
 printf '%s\n' "$new" | jq -e --arg image "$image" --arg cfg "$config" --arg plan "$plan" '
-  .Config.Image == $image and .Image == $cfg and
+  .Config.Image == $image and
+  (if .ImageManifestDescriptor.Digest then .ImageManifestDescriptor.Digest == ($image | split("@") | last) else .Image == $cfg end) and
   .Config.Labels["io.serverupdateops.docker.plan"] == $plan and .State.Status == "created"
 ' >/dev/null
 [ "$(date +%s)" -lt "$expires" ]
@@ -267,6 +271,7 @@ type DockerUpdateRuntime struct {
 	ID            string `json:"id"`
 	Name          string `json:"name"`
 	Config        string `json:"config"`
+	Manifest      string `json:"manifest,omitempty"`
 	Image         string `json:"image"`
 	State         string `json:"state"`
 	Health        string `json:"health"`
@@ -339,7 +344,7 @@ func (r DockerUpdateRuntime) Valid() bool {
 		}
 	}
 	return containerID.MatchString(r.ID) && ValidDockerUpdateName(r.Name) &&
-		registry.ValidDigest(r.Config) && validImageReference(r.Image) &&
+		registry.ValidDigest(r.Config) && (r.Manifest == "" || registry.ValidDigest(r.Manifest)) && validImageReference(r.Image) &&
 		rolloutwire.ValidDigest(r.Fingerprint) && dockerToken.MatchString(r.State) &&
 		(r.Health == "" || dockerToken.MatchString(r.Health)) &&
 		(r.Plan == "" || rolloutwire.ValidDigest(r.Plan))

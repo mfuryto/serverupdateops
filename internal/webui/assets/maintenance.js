@@ -284,23 +284,29 @@ export function initializeMaintenance(request, showAssessment) {
       show("docker-advanced", false);
       return;
     }
-    const rows = kind() === "compose"
+    const inventoryRows = kind() === "compose"
       ? dockerInventory.images.filter((entry) => entry.container.compose_project) : dockerInventory.images;
+    const filter = $("docker-container-filter").value;
+    const rows = inventoryRows.filter(({container}) => filter === "all" ||
+      (filter === "running" && container.state === "running") ||
+      (filter === "updates" && dockerChecks?.[container.id]?.status === "available"));
     show("docker-images-view", rows.length > 0);
     show("docker-advanced", rows.includes(dockerSelection));
     const workload = kind() === "compose" ? "Compose containers" : "Docker containers";
-    const running = rows.filter((entry) => entry.container.state === "running").length;
-    setText("docker-images-status", rows.length
-      ? rows.length + " " + workload + " on " + host.id + " · " + running + " running"
+    const running = inventoryRows.filter((entry) => entry.container.state === "running").length;
+    setText("docker-images-status", inventoryRows.length
+      ? inventoryRows.length + " " + workload + " on " + host.id + " · " + running + " running · " + rows.length + " shown"
       : "No " + workload + " found on " + host.id + ".");
     if (dockerChecks) {
       const checks = dockerInventory.images.map(({container}) => dockerChecks[container.id]);
       const available = checks.filter((entry) => entry?.status === "available").length;
       const attention = checks.filter((entry) => entry && ["failed", "timed_out", "unverified", "untracked", "partial"].includes(entry.status)).length;
+      const local = checks.filter((entry) => entry?.status === "local").length;
       const scanned = checks.filter(Boolean).length;
       setText("docker-scan-status",
         "Results for " + scanned + " of " + checks.length + " Docker and Compose containers · " + available +
-        " with updates" + (attention ? " · " + attention + " need attention" : ""));
+        " with updates" + (local ? " · " + local + " local images without registry tags" : "") +
+        (attention ? " · " + attention + " need attention" : ""));
     }
     for (const entry of rows) {
       const container = entry.container;
@@ -322,9 +328,13 @@ export function initializeMaintenance(request, showAssessment) {
         const labels = {
           available: "Update available", current: "Up to date", partial: "Tracked image up to date · tag search incomplete",
           pinned: "Pinned image", failed: "Check failed", unverified: "Image change could not be verified",
-          untracked: "No supported registry reference", timed_out: "Check timed out",
+          local: "Local image · no registry tag", untracked: "No supported registry reference", timed_out: "Check timed out",
         };
         action.append(element(finding.status === "available" ? "strong" : "span", labels[finding.status]));
+        if (finding.status === "available") {
+          const candidate = finding.check?.tags?.candidate_tag || finding.check?.comparison?.registry_reference;
+          if (candidate) action.append(element("div", candidate));
+        }
         if (finding.status === "available" && (container.state !== "running" || container.health !== "healthy")) {
           action.append(element("div", "Requires a running container with a passing health check"));
         }
@@ -352,11 +362,14 @@ export function initializeMaintenance(request, showAssessment) {
         error.className = "muted";
         action.append(error);
       }
-      action.append(button);
+      if (entry.suggested) action.append(button);
+      else if (!finding) action.append(element("span", "No supported registry reference"));
       row.append(action);
       list.append(row);
     }
   }
+
+  $("docker-container-filter").addEventListener("change", drawDockerInventory);
 
   function selectDockerContainer(entry) {
     const {container} = entry;

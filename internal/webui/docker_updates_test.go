@@ -65,7 +65,7 @@ func TestCheckAllDockerUpdatesUsesOneSnapshotAndKeepsFailuresLocal(t *testing.T)
 		transport.inspections != 1 || len(base.calls) != 0 {
 		t.Fatalf("unexpected scan: %+v (inventory reads %d, writes %v)", job, transport.inspections, base.calls)
 	}
-	for i, status := range []string{"available", "current", "failed", "pinned", "untracked"} {
+	for i, status := range []string{"available", "current", "failed", "pinned", "local"} {
 		if got := scan.Checks[snapshot.Containers[i].ID]; got.Status != status {
 			t.Fatalf("container %d status = %+v, want %s", i, got, status)
 		}

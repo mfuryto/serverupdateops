@@ -44,6 +44,27 @@ func (f *registryFixture) Resolve(_ context.Context, ref registry.Reference, pla
 	return registry.Resolved{ReferenceDigest: manifest, ManifestDigest: manifest, ConfigDigest: config, Platform: platform}, nil
 }
 
+func TestPinnedTagAndContainerdImageID(t *testing.T) {
+	index := "sha256:" + strings.Repeat("e", 64)
+	oldManifest := "sha256:" + strings.Repeat("d", 64)
+	container := discovery.DockerContainer{
+		ID: strings.Repeat("1", 64), ImageID: index, ManifestDigest: oldManifest,
+		ImageReference: "registry.example/team/web:stable@" + index,
+	}
+	snapshot := discovery.DockerSnapshot{Images: []discovery.DockerImage{{
+		ID: index, OS: "linux", Architecture: "amd64", MetadataStatus: "observed",
+	}}}
+	got, err := CheckDockerUpdate(t.Context(), Host{ID: "fixture"}, container.ID, &composeFixture{
+		docker: discovery.DockerSnapshot{Containers: []discovery.DockerContainer{container}, Images: snapshot.Images},
+	}, &registryFixture{})
+	if err != nil || got.Comparison == nil || got.Comparison.ObservedManifest != oldManifest ||
+		got.Comparison.ObservedConfigDigest != "sha256:"+strings.Repeat("a", 64) ||
+		got.Comparison.RegistryReference != "registry.example/team/web:stable" ||
+		got.Comparison.ManifestComparison != "different" || got.Comparison.ConfigComparison != "different" {
+		t.Fatalf("failed to compare the tracked tag against the running platform manifest: %+v (%v)", got, err)
+	}
+}
+
 func TestRegisteredComposeDigestComparison(t *testing.T) {
 	a := App{ConfigDir: local.Store(filepath.Join(t.TempDir(), "config"))}
 	if err := a.AddHost(Host{ID: "lab", Destination: "fixture", Bastion: "jump"}); err != nil {

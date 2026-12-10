@@ -95,7 +95,8 @@ observe() {
                .Config.Labels["com.docker.compose.project.working_dir"] == $d and
                ((.Config.Labels["com.docker.compose.oneoff"] // "") | ascii_downcase) != "true") |
         {id:.Id, config:.Image, image:.Config.Image, state:.State.Status,
-         health:(.State.Health.Status // ""), registration:(.Config.Labels["io.serverupdateops.compose.registration"] // "")}'
+         health:(.State.Health.Status // ""), registration:(.Config.Labels["io.serverupdateops.compose.registration"] // "")} +
+        (if .ImageManifestDescriptor.Digest then {manifest:.ImageManifestDescriptor.Digest} else {} end)'
 }
 if [ "$operation" = status ]; then
     row=$(observe)
@@ -106,9 +107,10 @@ check_source() {
     row=$(observe) || return 1
     printf '%s\n' "$row" | jq -e --arg id "$from_id" --arg cfg "$from_config" \
         --arg op "$operation" --arg ref "$from_ref" --arg reg "$registration" '
-        .id == $id and .config == $cfg and
-        (if $op == "apply" then .state == "running" and .health == "healthy"
-         else .image == $ref and .registration == $reg end)' >/dev/null
+        .id == $id and
+        (if $op == "apply" then .config == $cfg and .state == "running" and .health == "healthy"
+         else .image == $ref and .registration == $reg and
+           (if .manifest then .manifest == ($ref | split("@") | last) else .config == $cfg end) end)' >/dev/null
 }
 check_time() { [ "$operation" = rollback ] || [ "$(date +%s)" -lt "$expires" ]; }
 check_source
@@ -125,11 +127,13 @@ jq -ceS . "$work/reloaded" >"$work/reloaded-canonical"
 cmp -s "$work/expected" "$work/reloaded-canonical" || exit 1
 # Resolve the exact pinned reference on the same daemon that will run it.
 # Pull uses the SSH account's remote Docker credentials, when needed.
-if ! image_id=$(docker_local image inspect --format '{{.Id}}' -- "$to_ref" 2>/dev/null); then
+if ! image_metadata=$(docker_local image inspect --format '{{json .}}' -- "$to_ref" 2>/dev/null); then
     docker --host unix:///var/run/docker.sock image pull --quiet "$to_ref" >/dev/null 2>&1
-    image_id=$(docker_local image inspect --format '{{.Id}}' -- "$to_ref")
+    image_metadata=$(docker_local image inspect --format '{{json .}}' -- "$to_ref")
 fi
-[ "$image_id" = "$to_config" ] || exit 1
+printf '%s\n' "$image_metadata" | jq -e --arg config "$to_config" --arg manifest "${to_ref##*@}" '
+    if .Descriptor.Digest then .Descriptor.Digest == $manifest else .Id == $config end
+' >/dev/null
 check_time
 check_source
 outcome=applied
@@ -160,6 +164,7 @@ type ComposeRuntime struct {
 	Outcome      string `json:"outcome"`
 	ID           string `json:"id"`
 	Config       string `json:"config"`
+	Manifest     string `json:"manifest,omitempty"`
 	Image        string `json:"image"`
 	State        string `json:"state"`
 	Health       string `json:"health"`
@@ -201,6 +206,7 @@ func parseComposeRuntime(output, operation string) (ComposeRuntime, error) {
 	var result ComposeRuntime
 	if !decodeDockerRecord(body, &result) || result.Outcome != "" || !containerID.MatchString(result.ID) ||
 		!dockerDigest.MatchString(result.Config) || !validImageReference(result.Image) || !dockerToken.MatchString(result.State) ||
+		(result.Manifest != "" && !dockerDigest.MatchString(result.Manifest)) ||
 		(result.Health != "" && !dockerToken.MatchString(result.Health)) ||
 		(result.Registration != "" && !containerID.MatchString(result.Registration)) {
 		return ComposeRuntime{}, ErrComposeTransaction

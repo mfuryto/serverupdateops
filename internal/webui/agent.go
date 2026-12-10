@@ -95,7 +95,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 		case "agent-install", "agent-state":
 			var version string
 			err := client.Call(ctx, "ping", nil, &version)
-			if (err != nil || version != agentwire.ProtocolV4) && action == "agent-install" {
+			if (err != nil || version != agentwire.ProtocolV5) && action == "agent-install" {
 				if err := ssh.InstallHostAgent(ctx, host.Destination, host.Bastion, key, enrolled.Key); err != nil {
 					return nil, err
 				}
@@ -104,8 +104,8 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			if err != nil {
 				return nil, err
 			}
-			if version != agentwire.ProtocolV4 && (action == "agent-install" ||
-				(version != agentwire.ProtocolV1 && version != agentwire.ProtocolV2 && version != agentwire.ProtocolV3)) {
+			if version != agentwire.ProtocolV5 && (action == "agent-install" ||
+				(version != agentwire.ProtocolV1 && version != agentwire.ProtocolV2 && version != agentwire.ProtocolV3 && version != agentwire.ProtocolV4)) {
 				return nil, discovery.ErrAgentUnavailable
 			}
 			if action == "agent-install" && !enrolled.Installed {
@@ -124,12 +124,12 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			if err := client.Call(ctx, "ping", nil, &protocol); err != nil {
 				return nil, err
 			}
-			if protocol != agentwire.ProtocolV2 && protocol != agentwire.ProtocolV3 && protocol != agentwire.ProtocolV4 {
+			if protocol != agentwire.ProtocolV2 && protocol != agentwire.ProtocolV3 && protocol != agentwire.ProtocolV4 && protocol != agentwire.ProtocolV5 {
 				return nil, errAgentSelectionProtocol
 			}
 			command := agentwire.APTUpgradeSelected
 			if input.ApprovePhasingOverride {
-				if protocol != agentwire.ProtocolV3 && protocol != agentwire.ProtocolV4 {
+				if protocol != agentwire.ProtocolV3 && protocol != agentwire.ProtocolV4 && protocol != agentwire.ProtocolV5 {
 					return nil, errAgentOverrideProtocol
 				}
 				command = agentwire.APTUpgradeOverridePhasing

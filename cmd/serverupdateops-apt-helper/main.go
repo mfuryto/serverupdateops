@@ -194,17 +194,9 @@ func authorized(change rolloutwire.Change) bool {
 		return false
 	}
 	defer file.Close()
-	var policy struct {
-		Version int                  `json:"schema_version"`
-		Allowed []rolloutwire.Change `json:"allowed"`
-	}
-	if readJSON(file, &policy) != nil || policy.Version != 1 {
+	var policy rolloutwire.Policy
+	if readJSON(file, &policy) != nil || !policy.Valid() {
 		return false
-	}
-	for _, entry := range policy.Allowed {
-		if !entry.Valid() {
-			return false
-		}
 	}
 	for _, entry := range policy.Allowed {
 		if entry == change {

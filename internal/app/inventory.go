@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/mfuryto/serverupdateops/internal/local"
+	"github.com/mfuryto/serverupdateops/internal/rolloutwire"
 	"github.com/mfuryto/serverupdateops/internal/target"
 )
 
@@ -28,6 +29,7 @@ type Host struct {
 	ID          string   `json:"id"`
 	Bastion     string   `json:"bastion,omitempty"`
 	Destination string   `json:"destination"`
+	HostKey     string   `json:"host_key,omitempty"`
 	Environment string   `json:"environment,omitempty"`
 	Groups      []string `json:"groups,omitempty"`
 	Tags        []string `json:"tags,omitempty"`
@@ -49,6 +51,11 @@ func (h Host) validate() error {
 	}
 	if err := target.ValidateDestination(h.Destination); err != nil {
 		return err
+	}
+	if h.HostKey != "" {
+		if err := rolloutwire.ValidateHostKey(h.HostKey); err != nil {
+			return err
+		}
 	}
 	if h.Bastion != "" {
 		_, destination := target.SplitDestination(h.Destination)
@@ -149,7 +156,7 @@ func (a App) changeHost(before Host, after *Host) error {
 
 func sameHost(a, b Host) bool {
 	return a.ID == b.ID && a.Destination == b.Destination && a.Bastion == b.Bastion &&
-		a.Environment == b.Environment && slices.Equal(a.Groups, b.Groups) && slices.Equal(a.Tags, b.Tags)
+		a.HostKey == b.HostKey && a.Environment == b.Environment && slices.Equal(a.Groups, b.Groups) && slices.Equal(a.Tags, b.Tags)
 }
 
 func (a App) ensureRouteCanChange(id string) error {
@@ -326,6 +333,8 @@ func decodeHost(data []byte) (Host, error) {
 			dst = &host.ID
 		case "destination":
 			dst = &host.Destination
+		case "host_key":
+			dst = &host.HostKey
 		case "bastion":
 			dst = &host.Bastion
 		case "environment":

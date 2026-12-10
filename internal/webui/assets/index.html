@@ -167,7 +167,7 @@
 
           <section id="apt-plan-workflow" class="panel" hidden>
             <h2>Create an APT plan</h2>
-            <p class="muted">Simulate one package update over SSH. This works without the APT helper or sudo.</p>
+            <p class="muted">Choose an update in Package updates, or enter a package here. The server's rollout policy supplies the execution details when available.</p>
             <div id="apt-fix-view" hidden>
               <p id="apt-fix-status" class="notice" role="status" tabindex="-1"></p>
               <div class="action-row">
@@ -179,8 +179,8 @@
               <label>Package <input name="package" maxlength="160" placeholder="openssl:amd64" required></label>
               <label class="choice"><input name="security-only" type="checkbox" checked>Require a fresh security source</label>
               <details class="wide">
-                <summary>Make this plan eligible for rollout</summary>
-                <p class="muted">Provide all three fields for a rollout plan. Leave them blank for a simulation-only plan.</p>
+                <summary>Enter execution details manually</summary>
+                <p class="muted">Leave the fields blank to use the server's rollout policy.</p>
                 <div class="operation-form">
                   <label class="wide">SSH host public key <input name="host-key" placeholder="ssh-ed25519 AAAA…" maxlength="128"></label>
                   <label>Artifact SHA-256 <input name="artifact" maxlength="64" spellcheck="false"></label>
@@ -281,10 +281,11 @@
               </form>
             </details>
             <div id="plan-review" tabindex="-1" hidden></div>
-            <p id="apt-plan-rollout-requirements" class="notice" hidden>To add this package to a rollout, create a new plan with the verified SSH host key, staged artifact SHA-256 and systemd service. The target also needs the APT helper, rollout policy and scoped sudo authorization.</p>
+            <p id="apt-plan-rollout-requirements" class="notice" hidden></p>
             <div id="plan-actions" class="action-row" hidden>
               <button id="approve-plan" type="button" class="primary">Approve plan</button>
-              <button id="use-apt-plan" type="button" class="secondary">Add to rollout</button>
+              <button id="preview-single-apt" type="button" class="primary">Review this rollout</button>
+              <button id="use-apt-plan" type="button" class="secondary">Add to a multi-server rollout</button>
               <button id="deploy-compose" type="button" class="secondary">Review deployment</button>
             </div>
           </section>
@@ -383,6 +384,12 @@
           <input id="new-host-tags" maxlength="1024" placeholder="internal, eu" autocomplete="off" spellcheck="false">
           <small class="muted">Additional labels for identifying this server.</small>
         </div>
+      </details>
+      <details>
+        <summary>Verified SSH key for updates</summary>
+        <label for="new-host-key">Server's Ed25519 public host key</label>
+        <input id="new-host-key" maxlength="128" autocomplete="off" spellcheck="false" placeholder="ssh-ed25519 AAAA…">
+        <small class="muted">Verify this key independently once per server. It is the server's public key, separate from your login key.</small>
       </details>
 
       <p id="add-host-status" class="notice" role="status" hidden></p>

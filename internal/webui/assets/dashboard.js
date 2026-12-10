@@ -354,6 +354,7 @@ import { initializeMaintenance } from "/maintenance.js";
       byID("new-host-user").value = separator < 0 ? "" : host.destination.slice(0, separator);
       byID("new-host-destination").value = host.destination.slice(separator + 1);
       byID("new-host-bastion").value = host.bastion || "";
+      byID("new-host-key").value = host.host_key || "";
       byID("new-host-environment").value = host.environment || "";
       byID("new-host-groups").value = (host.groups || []).join(", ");
       byID("new-host-tags").value = (host.tags || []).join(", ");
@@ -393,6 +394,7 @@ import { initializeMaintenance } from "/maintenance.js";
         id: hostInput("id"),
         destination: user ? user + "@" + address : address,
         bastion: hostInput("bastion"),
+        host_key: byID("new-host-key").value.trim(),
         environment: hostInput("environment"),
         groups: labels("groups"),
         tags: labels("tags"),

@@ -55,7 +55,7 @@ func TestDockerApprovalLostReplyAndReconciliation(t *testing.T) {
 		ManifestDigest: "sha256:" + strings.Repeat("b", 64), ReferenceDigest: "sha256:" + strings.Repeat("b", 64),
 		ConfigDigest: "sha256:" + strings.Repeat("c", 64), Platform: registry.Platform{OS: "linux", Architecture: "amd64"},
 	}
-	target := PlanTarget{"fixture", "target", "jump"}
+	target := PlanTarget{HostID: "fixture", Destination: "target", Bastion: "jump"}
 	plan, err := a.CreateDockerUpdate(t.Context(), target, transport.base.ID, "registry.example/team/image@"+candidate.ManifestDigest,
 		"registry.example/team/image:1.2.4", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
 		transport, dockerPlanResolver{candidate})

@@ -73,7 +73,7 @@ func (d *dashboard) recordAgentAPT(ctx context.Context, target app.PlanTarget, c
 		return report, err
 	}
 	saveErr := d.app.StateDir.WithLock(true, func(tx local.Tx) error {
-		file := "agent-apt-" + target.HostID + ".json"
+		file := "agent-apt-" + target.StorageKey() + ".json"
 		previous, readErr := tx.ReadLimit(file, local.MaxSnapshotSize)
 		if readErr == nil {
 			var stored aptAgentReport
@@ -122,7 +122,7 @@ func (d *dashboard) aptAgentReport(w http.ResponseWriter, r *http.Request) {
 	}
 	var report *aptAgentReport
 	err := d.app.StateDir.WithLock(false, func(tx local.Tx) error {
-		data, err := tx.ReadLimit("agent-apt-"+target.HostID+".json", local.MaxSnapshotSize)
+		data, err := tx.ReadLimit("agent-apt-"+target.StorageKey()+".json", local.MaxSnapshotSize)
 		if err != nil {
 			return err
 		}
@@ -160,7 +160,7 @@ func (d *dashboard) prepareAPTUpdates(w http.ResponseWriter, r *http.Request, pa
 		if err != nil {
 			return nil, err
 		}
-		if host.Destination != input.Target.Destination || host.Bastion != input.Target.Bastion {
+		if host.PlanTarget() != input.Target {
 			return nil, app.ErrHostEdited
 		}
 		report, err := readAPTUpdates(ctx, input.Target, transport)

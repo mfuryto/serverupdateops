@@ -27,8 +27,9 @@ var (
 )
 
 type ComposeProject struct {
-	HostID string `json:"host_id"`
-	Name   string `json:"project"`
+	HostID           string `json:"host_id"`
+	Name             string `json:"project"`
+	HostRegistration string `json:"host_registration,omitempty"`
 	discovery.ComposeFiles
 }
 
@@ -53,7 +54,7 @@ func (a App) RegisterCompose(ctx context.Context, id, project, directory string,
 	if err != nil {
 		return ComposeProject{}, err
 	}
-	entry := ComposeProject{HostID: id, Name: project, ComposeFiles: evidence}
+	entry := ComposeProject{HostID: id, Name: project, HostRegistration: host.Registration, ComposeFiles: evidence}
 	if !validComposeProject(entry) {
 		return ComposeProject{}, discovery.ErrComposeFiles
 	}
@@ -67,7 +68,7 @@ func (a App) RegisterCompose(ctx context.Context, id, project, directory string,
 			return ErrNoHost
 		}
 		current := inventory.Hosts[hostIndex]
-		if current.Destination != host.Destination || current.Bastion != host.Bastion {
+		if current.PlanTarget() != host.PlanTarget() {
 			return ErrHostEdited
 		}
 		set, err := readComposeProjects(tx)
@@ -95,7 +96,18 @@ func (a App) ComposeProjects() (ComposeProjects, error) {
 	err := a.ConfigDir.WithLock(false, func(tx local.Tx) error {
 		var err error
 		result, err = readComposeProjects(tx)
-		return err
+		if err != nil {
+			return err
+		}
+		inventory, err := readInventory(tx)
+		if err != nil {
+			return err
+		}
+		result.Projects = slices.DeleteFunc(result.Projects, func(project ComposeProject) bool {
+			index, found := slices.BinarySearchFunc(inventory.Hosts, project.HostID, compareHostID)
+			return !found || inventory.Hosts[index].Registration != project.HostRegistration
+		})
+		return nil
 	})
 	if errors.Is(err, local.ErrStoreAbsent) {
 		return emptyProjects(), nil
@@ -137,6 +149,7 @@ func readComposeProjects(tx local.Tx) (ComposeProjects, error) {
 func validComposeProject(project ComposeProject) bool {
 	names := project.fileNames()
 	if !target.ValidLabel(project.HostID) || !projectName.MatchString(project.Name) ||
+		(project.HostRegistration != "" && !planDigestPattern.MatchString(project.HostRegistration)) ||
 		path.Clean(project.Directory) != project.Directory || !discovery.ValidComposePaths(project.Directory, names) {
 		return false
 	}
@@ -160,7 +173,10 @@ func compareProjects(a, b ComposeProject) int {
 	if host := strings.Compare(a.HostID, b.HostID); host != 0 {
 		return host
 	}
-	return strings.Compare(a.Name, b.Name)
+	if name := strings.Compare(a.Name, b.Name); name != 0 {
+		return name
+	}
+	return strings.Compare(a.HostRegistration, b.HostRegistration)
 }
 
 func (p ComposeProject) fileNames() []string {

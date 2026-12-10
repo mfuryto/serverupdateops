@@ -1,6 +1,8 @@
 package app
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,7 +19,6 @@ const inventoryFile = "inventory.json"
 
 var (
 	ErrHostExists  = errors.New("host ID is already registered")
-	ErrHostRetired = errors.New("host ID was previously used; choose a new ID")
 	ErrNoHost      = errors.New("host ID is not registered")
 	ErrInvalidHost = errors.New("invalid inventory host")
 	ErrHostEdited  = errors.New("inventory entry changed; refresh before making changes")
@@ -26,13 +27,14 @@ var (
 )
 
 type Host struct {
-	ID          string   `json:"id"`
-	Bastion     string   `json:"bastion,omitempty"`
-	Destination string   `json:"destination"`
-	HostKey     string   `json:"host_key,omitempty"`
-	Environment string   `json:"environment,omitempty"`
-	Groups      []string `json:"groups,omitempty"`
-	Tags        []string `json:"tags,omitempty"`
+	ID           string   `json:"id"`
+	Bastion      string   `json:"bastion,omitempty"`
+	Destination  string   `json:"destination"`
+	HostKey      string   `json:"host_key,omitempty"`
+	Environment  string   `json:"environment,omitempty"`
+	Groups       []string `json:"groups,omitempty"`
+	Tags         []string `json:"tags,omitempty"`
+	Registration string   `json:"registration,omitempty"`
 }
 
 type Inventory struct {
@@ -48,6 +50,9 @@ type inventoryStore struct {
 func (h Host) validate() error {
 	if !target.ValidLabel(h.ID) {
 		return errors.New("invalid host ID")
+	}
+	if h.Registration != "" && !planDigestPattern.MatchString(h.Registration) {
+		return errors.New("invalid host registration")
 	}
 	if err := target.ValidateDestination(h.Destination); err != nil {
 		return err
@@ -87,7 +92,7 @@ func (a App) UpdateHost(before, after Host) error {
 	return a.changeHost(before, &after)
 }
 
-// DeleteHost removes the reviewed inventory entry and reserves its ID.
+// DeleteHost removes the reviewed inventory entry and retires its registration.
 func (a App) DeleteHost(before Host) error {
 	return a.changeHost(before, nil)
 }
@@ -116,12 +121,14 @@ func (a App) changeHost(before Host, after *Host) error {
 						return err
 					}
 					for _, project := range projects.Projects {
-						if project.HostID == before.ID {
+						if project.HostID == before.ID && project.HostRegistration == before.Registration {
 							return ErrHostProject
 						}
 					}
 				}
-				inventory.Hosts[index] = *after
+				updated := *after
+				updated.Registration = before.Registration
+				inventory.Hosts[index] = updated
 			} else {
 				inventory.Hosts = slices.Delete(inventory.Hosts, index, index+1)
 				if after != nil {
@@ -156,7 +163,8 @@ func (a App) changeHost(before Host, after *Host) error {
 
 func sameHost(a, b Host) bool {
 	return a.ID == b.ID && a.Destination == b.Destination && a.Bastion == b.Bastion &&
-		a.HostKey == b.HostKey && a.Environment == b.Environment && slices.Equal(a.Groups, b.Groups) && slices.Equal(a.Tags, b.Tags)
+		a.HostKey == b.HostKey && a.Registration == b.Registration &&
+		a.Environment == b.Environment && slices.Equal(a.Groups, b.Groups) && slices.Equal(a.Tags, b.Tags)
 }
 
 func (a App) ensureRouteCanChange(id string) error {
@@ -211,12 +219,16 @@ func (a App) AddHost(host Host) error {
 }
 
 func (inventory *inventoryStore) insertHost(host Host) error {
-	if _, retired := slices.BinarySearch(inventory.RetiredIDs, host.ID); retired {
-		return ErrHostRetired
-	}
 	index, found := slices.BinarySearchFunc(inventory.Hosts, host.ID, compareHostID)
 	if found {
 		return ErrHostExists
+	}
+	host.Registration = ""
+	if retiredIndex, retired := slices.BinarySearch(inventory.RetiredIDs, host.ID); retired {
+		var token [32]byte
+		rand.Read(token[:])
+		host.Registration = hex.EncodeToString(token[:])
+		inventory.RetiredIDs = slices.Delete(inventory.RetiredIDs, retiredIndex, retiredIndex+1)
 	}
 	inventory.Hosts = slices.Insert(inventory.Hosts, index, host)
 	return nil
@@ -298,6 +310,9 @@ func decodeInventory(data []byte, stored bool) (inventoryStore, error) {
 		if err != nil {
 			return inventoryStore{}, err
 		}
+		if !stored {
+			host.Registration = ""
+		}
 		if stored && len(inventory.Hosts) != 0 && inventory.Hosts[len(inventory.Hosts)-1].ID >= host.ID {
 			return inventoryStore{}, ErrCorrupt
 		}
@@ -343,6 +358,8 @@ func decodeHost(data []byte) (Host, error) {
 			dst = &host.Groups
 		case "tags":
 			dst = &host.Tags
+		case "registration":
+			dst = &host.Registration
 		default:
 			return Host{}, ErrCorrupt
 		}

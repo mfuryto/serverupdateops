@@ -24,7 +24,7 @@ func (a App) InstallAPTHelper(ctx context.Context, before Host, key string, bund
 		if err != nil {
 			return err
 		}
-		if host.Destination != before.Destination || host.Bastion != before.Bastion {
+		if host.PlanTarget() != before.PlanTarget() {
 			return ErrHostEdited
 		}
 		var jobs []Rollout
@@ -43,7 +43,13 @@ func (a App) InstallAPTHelper(ctx context.Context, before Host, key string, bund
 				}
 				switch step.State {
 				case "dispatching", "unknown", "failed", "needs_reboot":
-					return ErrRolloutPaused
+					record, err := a.Plan(step.Plan)
+					if err != nil {
+						return err
+					}
+					if record.Plan.Target.Registration == host.Registration {
+						return ErrRolloutPaused
+					}
 				}
 			}
 		}

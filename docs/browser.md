@@ -71,14 +71,15 @@ In **Inventory**, select **Add server**. For example:
 | Groups | `web, linux` | Optional lists the server belongs to. |
 | Tags | `internal, eu` | Optional additional labels. |
 
-Select a server and choose **Edit server** to change any field. Changing the
+Click a server in the left-hand inventory to edit its settings. Changing the
 Host ID or SSH route requires a new plan. If you change the Host ID, register
 any Compose projects you want to manage under the new ID.
 
-Choose **Delete server** and type the reviewed Host ID to remove its entry.
+In the edit dialog, choose **Delete server** and type the reviewed Host ID.
 This only changes local inventory. Saved approvals and rollout records retain
-their original IDs. An ID removed by renaming or deleting an entry stays
-reserved, so a new server cannot inherit its approvals. Resolve any active or
+their original IDs. An ID becomes available after renaming or deleting an
+entry. Reuse creates a fresh registration with its own agent enrollment,
+Compose project registrations and approval history. Resolve any active or
 uncertain rollout before changing a server's identity or route or deleting it.
 
 Use **Test SSH** to verify the connection and **Run assessment** to read installed Debian

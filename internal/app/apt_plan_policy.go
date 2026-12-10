@@ -70,7 +70,7 @@ func (a App) reviewedAPTHost(target PlanTarget) (Host, error) {
 	if err != nil {
 		return Host{}, err
 	}
-	if host.Destination != target.Destination || host.Bastion != target.Bastion {
+	if host.PlanTarget() != target {
 		return Host{}, ErrHostEdited
 	}
 	return host, nil

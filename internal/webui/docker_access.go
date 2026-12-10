@@ -128,7 +128,7 @@ func (d *dashboard) reviewedMaintenanceHost(target app.PlanTarget) (app.Host, er
 	if err != nil {
 		return app.Host{}, err
 	}
-	if host.Destination != target.Destination || host.Bastion != target.Bastion {
+	if host.PlanTarget() != target {
 		return app.Host{}, app.ErrHostEdited
 	}
 	return host, nil

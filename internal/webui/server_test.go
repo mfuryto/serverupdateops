@@ -236,6 +236,17 @@ func TestRenameAndDeleteInventoryEntry(t *testing.T) {
 		strings.Contains(inventory.Body.String(), "retired_ids") || probe.calls != 0 {
 		t.Fatalf("unexpected inventory or SSH calls: %d %s %d", inventory.Code, inventory.Body, probe.calls)
 	}
+	reuse := httptest.NewRecorder()
+	d.ServeHTTP(reuse, authenticatedRequest(http.MethodPost, "/api/inventory/hosts", original))
+	if reuse.Code != http.StatusCreated || !strings.Contains(reuse.Body.String(), `"registration":`) {
+		t.Fatalf("the newly saved registration was not returned: %d %s", reuse.Code, reuse.Body)
+	}
+	stale := httptest.NewRecorder()
+	d.ServeHTTP(stale, authenticatedRequest(http.MethodPost, "/api/inventory/hosts/delete",
+		`{"before":`+original+`,"confirm":"fixture"}`))
+	if stale.Code != http.StatusConflict {
+		t.Fatalf("the old edit was accepted for the reused ID: %d %s", stale.Code, stale.Body)
+	}
 }
 
 func TestAssessmentThroughRegisteredRoute(t *testing.T) {

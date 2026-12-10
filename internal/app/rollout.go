@@ -242,7 +242,7 @@ func (a App) queryRolloutHost(ctx context.Context, digest string, transport Host
 	if err != nil {
 		return rolloutwire.Result{}, err
 	}
-	if host.Destination != plan.Target.Destination || host.Bastion != plan.Target.Bastion {
+	if host.PlanTarget() != plan.Target {
 		return rolloutwire.Result{}, ErrPlanDrift
 	}
 	pinned, err := transport.PinHostKey(plan.Execution.HostKey)
@@ -291,7 +291,7 @@ func (a App) checkedRolloutPlan(digest string) (PlanRecord, error) {
 	if err != nil {
 		return PlanRecord{}, err
 	}
-	if host.Destination != rec.Plan.Target.Destination || host.Bastion != rec.Plan.Target.Bastion {
+	if host.PlanTarget() != rec.Plan.Target {
 		return PlanRecord{}, ErrPlanDrift
 	}
 	return rec, nil

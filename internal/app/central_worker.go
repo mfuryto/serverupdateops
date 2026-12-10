@@ -48,7 +48,7 @@ type centralOutcome struct {
 }
 
 func centralTargetBinding(host Host) string {
-	digest, _ := digestPlan(PlanTarget{host.ID, host.Destination, host.Bastion})
+	digest, _ := digestPlan(host.PlanTarget())
 	return digest
 }
 

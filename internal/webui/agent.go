@@ -203,7 +203,7 @@ func (d *dashboard) hostAgentClient(ctx context.Context, host app.Host) (discove
 	if !ok {
 		return discovery.AgentClient{}, discovery.ErrAgentUnavailable
 	}
-	target := app.PlanTarget{HostID: host.ID, Destination: host.Destination, Bastion: host.Bastion}
+	target := host.PlanTarget()
 	key, err := app.EffectiveHostKey(ctx, host, ssh)
 	if err != nil {
 		return discovery.AgentClient{}, err
@@ -286,6 +286,9 @@ func (d *dashboard) runAgentImageUpdate(ctx context.Context, host app.Host, targ
 	draft, err := d.app.CreateComposePlan(ctx, host.ID, observed.ComposeProject, container, image, client, resolver)
 	if err != nil {
 		return result, err
+	}
+	if draft.Plan.Evidence.Target != target {
+		return result, app.ErrHostEdited
 	}
 	if _, err := d.app.ApproveComposePlan(ctx, draft.Digest, client, resolver); err != nil {
 		return result, err

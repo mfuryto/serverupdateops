@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -208,6 +209,7 @@ func TestCloudVMProbe(t *testing.T) {
 			assertVMIntelligence(t, ctx, a, ssh, "installed_version_at_or_above_fix")
 			t.Log("verified password-authenticated sudo canary, new active service invocation and installed source version reassessment")
 			verifyVMDockerAccess(t, ctx, passwordContext, ssh)
+			verifyVMHostAgent(t, ctx, passwordContext, ssh)
 			return
 		}
 		if errors.Is(err, discovery.ErrKeyChanged) || errors.Is(err, discovery.ErrFacts) {
@@ -219,6 +221,51 @@ func TestCloudVMProbe(t *testing.T) {
 		case <-time.After(2 * time.Second):
 		}
 	}
+}
+
+func verifyVMHostAgent(t *testing.T, ctx, passwordContext context.Context, ssh discovery.SSH) {
+	t.Helper()
+	file, err := os.Open(os.Getenv("SERVERUPDATEOPS_VM_AGENT"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	const destination = "fixture-vm"
+	secret := strings.Repeat("e", 64)
+	key := os.Getenv("SERVERUPDATEOPS_VM_HOST_KEY")
+	if err := ssh.InstallHostAgentBinary(passwordContext, destination, "", key, secret, file); err != nil {
+		t.Fatalf("install host agent over pinned SSH and sudo: %v", err)
+	}
+	client := discovery.AgentClient{SSH: ssh, Destination: destination, HostKey: key, Key: secret}
+	var protocol string
+	if err := client.Call(ctx, "ping", nil, &protocol); err != nil || protocol != "serverupdateops-agent-v1" {
+		t.Fatalf("host agent did not authenticate without the sudo password: %q (%v)", protocol, err)
+	}
+	wrong := client
+	wrong.Key = strings.Repeat("0", 64)
+	if err := wrong.Call(ctx, "ping", nil, &protocol); err == nil {
+		t.Fatal("host agent accepted a different enrollment key")
+	}
+	sandboxed := exec.CommandContext(ctx, "ssh", "-n", "-F", ssh.ConfigFile, "-o", "StrictHostKeyChecking=yes",
+		"-o", "BatchMode=yes", "--", destination, "sudo -n -- /usr/libexec/serverupdateops-agent-test-fixture")
+	if output, err := sandboxed.CombinedOutput(); err != nil {
+		t.Fatalf("prepare isolated agent upgrade fixture: %v (%s)", err, output)
+	}
+	var result struct {
+		State    string `json:"state"`
+		Packages []struct {
+			Package string `json:"package"`
+			Before  string `json:"before"`
+			After   string `json:"after"`
+		} `json:"packages"`
+		ServiceCheck string `json:"service_check"`
+	}
+	if err := client.Call(ctx, "apt-upgrade", nil, &result); err != nil || result.State != "verified" ||
+		len(result.Packages) != 1 || result.Packages[0].Package != "serverupdateops-rollout-fixture" ||
+		result.Packages[0].Before != "1.0" || result.Packages[0].After != "2.0" {
+		t.Fatalf("agent did not refresh, apply and verify the signed APT fixture: %+v (%v)", result, err)
+	}
+	t.Log("verified sudo enrollment, agent authentication, and signed APT refresh and upgrade with a durable result")
 }
 
 func verifyVMDockerAccess(t *testing.T, ctx, passwordContext context.Context, ssh discovery.SSH) {

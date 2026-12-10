@@ -114,13 +114,13 @@ func (d *dashboard) submit(w http.ResponseWriter, action string, run updateActio
 
 func (d *dashboard) maintenance(w http.ResponseWriter, r *http.Request, action string, sameOrigin bool) {
 	switch action {
-	case "operation", "history", "projects", "docker-history":
+	case "operation", "history", "projects", "docker-history", "agents":
 		if acceptMethod(w, r, http.MethodGet) && d.authorize(w, r) {
 			d.maintenanceStatus(w, action)
 		}
 		return
 	case "vendor-detect", "vendor-refresh", "apt-helper-install", "apt-helper-setup", "apt-list-updates", "apt-fix-check", "apt-fix-plan", "docker-inventory", "docker-check-update", "docker-compare", "docker-find-tags", "docker-plan", "docker-approve",
-		"docker-access-review", "docker-access-grant",
+		"docker-access-review", "docker-access-grant", "agent-state", "agent-install", "agent-latest", "agent-apt-refresh", "agent-apt-upgrade", "agent-image-update",
 		"docker-start", "docker-reconcile", "docker-show", "apt-plan", "apt-show", "apt-approve", "apt-preview", "apt-start",
 		"apt-status", "apt-reconcile", "apt-continue", "compose-register", "compose-plan", "compose-show",
 		"compose-approve", "compose-start", "compose-status", "compose-reconcile", "compose-rollback":
@@ -144,6 +144,7 @@ func (d *dashboard) maintenance(w http.ResponseWriter, r *http.Request, action s
 	}
 	switch action {
 	case "docker-approve", "docker-start", "docker-access-grant", "apt-approve", "apt-start", "apt-continue", "apt-helper-install", "compose-register", "compose-plan",
+		"agent-install", "agent-apt-refresh", "agent-apt-upgrade", "agent-image-update",
 		"compose-approve", "compose-start", "compose-rollback":
 		headers := r.Header.Values("X-ServerUpdateOps-Maintenance")
 		if d.maintenanceCode == "" || len(headers) != 1 ||
@@ -167,6 +168,19 @@ func (d *dashboard) maintenance(w http.ResponseWriter, r *http.Request, action s
 
 func (d *dashboard) maintenanceStatus(w http.ResponseWriter, action string) {
 	switch action {
+	case "agents":
+		inventory, err := d.app.Inventory()
+		if err != nil {
+			http.Error(w, "Host agent inventory is unavailable.", http.StatusInternalServerError)
+			return
+		}
+		ready := make([]string, 0)
+		for _, host := range inventory.Hosts {
+			if d.app.HasHostAgent(app.PlanTarget{HostID: host.ID, Destination: host.Destination, Bastion: host.Bastion}) {
+				ready = append(ready, host.ID)
+			}
+		}
+		writeJSON(w, ready)
 	case "operation":
 		writeJSON(w, d.operations.current())
 	case "docker-history":
@@ -206,6 +220,8 @@ func (d *dashboard) maintenanceStatus(w http.ResponseWriter, action string) {
 
 func (d *dashboard) prepareAction(w http.ResponseWriter, r *http.Request, action string, passwords *operationPasswords) (updateAction, bool) {
 	switch action {
+	case "agent-state", "agent-install", "agent-latest", "agent-apt-refresh", "agent-apt-upgrade", "agent-image-update":
+		return d.prepareAgent(w, r, action, passwords)
 	case "apt-helper-install":
 		return d.prepareHelperInstall(w, r, passwords)
 	case "apt-helper-setup":
@@ -428,6 +444,10 @@ func (d *dashboard) composeOutcome(job app.ComposeRollout, err error) (any, erro
 var errUpdateConfirmation = errors.New("The exact reviewed reference is required for confirmation.")
 
 func updateError(err error) string {
+	var agentErr discovery.AgentError
+	if errors.As(err, &agentErr) {
+		return agentErr.Error()
+	}
 	switch {
 	case errors.Is(err, os.ErrNotExist), errors.Is(err, local.ErrStoreAbsent):
 		return "The referenced record was not found in local state."
@@ -484,6 +504,11 @@ var updateErrors = []error{
 	discovery.ErrDockerAccessCheck,
 	errDockerAccessReview,
 	discovery.ErrKnownHostKey,
+	discovery.ErrAgentUnavailable,
+	discovery.ErrAgentInstall,
+	discovery.ErrAgentBinary,
+	discovery.ErrAgentArchitecture,
+	app.ErrAgentNotEnrolled,
 	discovery.ErrDockerLimit,
 	discovery.ErrDockerStale,
 	app.ErrDockerPlatform,

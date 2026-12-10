@@ -35,8 +35,9 @@ import { initializeMaintenance } from "/maintenance.js";
     "docker-approve", "docker-start", "docker-reconcile", "docker-access-review", "docker-access-grant", "apt-plan", "apt-approve", "apt-start", "apt-continue",
     "apt-reconcile", "apt-helper-install", "apt-helper-setup", "compose-register", "compose-plan", "compose-approve", "compose-start",
     "compose-reconcile", "compose-rollback",
+    "agent-state", "agent-install", "agent-latest", "agent-apt-refresh", "agent-apt-upgrade", "agent-image-update",
   ]);
-  const sudoActions = new Set(["apt-start", "apt-continue", "apt-reconcile", "apt-helper-install", "docker-access-grant"]);
+  const sudoActions = new Set(["apt-start", "apt-continue", "apt-reconcile", "apt-helper-install", "docker-access-grant", "agent-install"]);
   const passwordDialog = byID("password-dialog");
   const passwordRoutes = byID("password-routes");
   const passwordForm = byID("password-form");
@@ -216,7 +217,7 @@ import { initializeMaintenance } from "/maintenance.js";
     const action = path.split("/").at(-1);
     const prompts = path === "/api/assessment" || action === "ssh-check" || passwordActions.has(action);
     let credentials = [];
-    const oneUse = action === "docker-access-grant";
+    const oneUse = action === "docker-access-grant" || action === "agent-install";
     if (body && prompts && (oneUse || byID("use-passwords").checked)) {
       credentials = await collectPasswords(targetIDs || (body.host_id ? [body.host_id] : undefined), sudoActions.has(action), oneUse);
     }

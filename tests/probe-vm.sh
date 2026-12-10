@@ -131,7 +131,8 @@ cat > "$fixture/rollout-policy.json" <<DATA
 DATA
 fixture_password=$(openssl rand -hex 24)
 fixture_password_hash=$(printf '%s\n' "$fixture_password" | openssl passwd -6 -stdin)
-printf 'probe ALL=(root) PASSWD: /usr/libexec/serverupdateops-apt-helper "", /usr/libexec/serverupdateops-apt-helper-installer "", /usr/sbin/usermod -aG docker -- probe\n' > "$fixture/sudoers"
+printf 'probe ALL=(root) PASSWD: /usr/libexec/serverupdateops-apt-helper "", /usr/libexec/serverupdateops-apt-helper-installer "", /usr/sbin/usermod -aG docker -- probe, /usr/bin/python3\nprobe ALL=(root) NOPASSWD: /usr/libexec/serverupdateops-agent-test-fixture ""\n' > "$fixture/sudoers"
+CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$fixture/host-agent" ./cmd/serverupdateops
 cat > "$fixture/docker-version" <<'DATA'
 #!/usr/bin/python3
 import socket
@@ -221,6 +222,25 @@ DATA
     "$fixture_root" "$fixture_root" "$repo" "$distribution" >> "$fixture/sources.list"
 done
 
+# After the legacy tests, leave only a signed local repository containing
+# the real, inert fixture upgrade. No public upstream is reachable by the guest.
+agent_repo="$fixture/agent/dists/$distribution"
+mkdir -p "$agent_repo/main/binary-amd64"
+agent_packages=main/binary-amd64/Packages
+sed -n '/^Package: serverupdateops-rollout-fixture$/,$p' "$fixture/fresh/dists/$distribution/$agent_packages" > "$agent_repo/$agent_packages"
+sed '/^SHA256:$/,$d' "$fixture/fresh/dists/$distribution/Release" > "$agent_repo/Release"
+printf 'SHA256:\n %s %s %s\n' "$(sha256sum "$agent_repo/$agent_packages" | cut -d' ' -f1)" +  "$(wc -c < "$agent_repo/$agent_packages")" "$agent_packages" >> "$agent_repo/Release"
+gpg --homedir "$keyring" --batch --yes --clearsign --output "$agent_repo/InRelease" "$agent_repo/Release"
+cat > "$fixture/agent-setup" <<DATA
+#!/bin/sh
+set -eu
+mv /etc/apt/sources.list.d /etc/apt/serverupdateops-fixture-sources
+mkdir /etc/apt/sources.list.d
+if [ -e /etc/apt/sources.list ]; then mv /etc/apt/sources.list /etc/apt/serverupdateops-fixture.list; fi
+printf '%s\n' 'deb [arch=amd64 signed-by=$fixture_root/fixture.asc] file:$fixture_root/agent $distribution main' > /etc/apt/sources.list.d/agent.list
+dpkg -i '$fixture_root/rollout-1.0.deb'
+DATA
+
 cat > "$fixture/user-data" <<DATA
 #cloud-config
 users:
@@ -253,6 +273,10 @@ seed_file() {
   seed_file "$fixture/docker-version" /usr/local/bin/docker 0755
   seed_file "$fixture/docker.socket" /etc/systemd/system/serverupdateops-docker.socket
   seed_file "$fixture/docker@.service" /etc/systemd/system/serverupdateops-docker@.service
+  seed_file "$fixture/agent-setup" /usr/libexec/serverupdateops-agent-test-fixture 0755
+  seed_file "$agent_repo/$agent_packages" "$fixture_root/agent/dists/$distribution/$agent_packages"
+  seed_file "$agent_repo/InRelease" "$fixture_root/agent/dists/$distribution/InRelease"
+  seed_file "$fixture/rollout-2.0.deb" "$fixture_root/agent/pool/rollout-2.0.deb"
   seed_file "$fixture/rollout-1.0.deb" "$fixture_root/rollout-1.0.deb"
   seed_file "$fixture/rollout-2.0.deb" "/var/lib/serverupdateops/apt-artifacts/$artifact.deb"
   for repo in fresh stale; do
@@ -309,6 +333,7 @@ qemu_pid=$!
 if ! SERVERUPDATEOPS_VM_CONFIG="$fixture/ssh_config" SERVERUPDATEOPS_VM_OS="$1" \
   SERVERUPDATEOPS_VM_VERSION="$version" SERVERUPDATEOPS_VM_HOST_KEY="$host_public" \
   SERVERUPDATEOPS_VM_QUALIFICATION="$fixture/qualification.tar.gz" \
+  SERVERUPDATEOPS_VM_AGENT="$fixture/host-agent" \
   SERVERUPDATEOPS_VM_HELPER_FIRST="$fixture/helper-first.json" SERVERUPDATEOPS_VM_HELPER_UPDATE="$fixture/helper-update.json" \
   SERVERUPDATEOPS_VM_ARTIFACT="$artifact" SERVERUPDATEOPS_VM_PASSWORD="$fixture_password" go test -timeout 20m ./cmd/serverupdateops -run '^TestCloudVMProbe$' -v -count=1; then
   cat "$fixture/qemu.log" >&2

@@ -1,5 +1,7 @@
 # Local browser dashboard
 
+For updates from one button, use the optional [host agent](host-agent.md).
+
 Run the dashboard on the Linux workstation that has OpenSSH access to the
 servers. Open `http://127.0.0.1:8765/` in a browser on the same workstation
 and enter the access code printed in the terminal. Stop a foreground

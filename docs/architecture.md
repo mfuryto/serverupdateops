@@ -73,6 +73,13 @@ authorization decision is independent of local confirmation.
 
 ## Package transaction and reconciliation
 
+Standalone browser deployments can opt into the [host agent](host-agent.md).
+It uses SSH and a closed, authenticated RPC protocol for explicit operator
+actions. The privileged bootstrap requires existing administrator sudo.
+Dispatched mutations run in transient systemd units with durable intent and
+receipts. Agentless inventory and the reviewed plan workflows are also
+available.
+
 Record installed and candidate versions, held and pinned packages, repository
 origin, removals, replacements, downloads, available space, locks, interrupted
 dpkg state, broken dependencies and planned restart impact. Treat simulation as

@@ -37,6 +37,7 @@ type SSH struct {
 	ReadTimeout    time.Duration
 	hostKey        string
 	hostKeyCapture string
+	agentLocal     bool
 	timeout        time.Duration
 }
 
@@ -53,6 +54,9 @@ func (s SSH) run(ctx context.Context, destination, bastion, command, input strin
 }
 
 func (s SSH) runBounded(ctx context.Context, destination, bastion, command, input string, limit int) (string, error) {
+	if s.agentLocal {
+		return s.runOnAgent(ctx, command, input, limit)
+	}
 	return s.runSSH(ctx, destination, bastion, command, input, limit, nil)
 }
 
@@ -193,6 +197,7 @@ func (s SSH) baseArguments() []string {
 		"-T",
 		"-o", "BatchMode=yes",
 		"-o", "StrictHostKeyChecking=yes",
+		"-o", "NoHostAuthenticationForLocalhost=no",
 		"-o", "UpdateHostKeys=no",
 		"-o", "ConnectTimeout=5",
 		"-o", "ConnectionAttempts=1",

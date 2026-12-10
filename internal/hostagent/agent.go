@@ -1,0 +1,346 @@
+// Package hostagent runs explicitly authorized maintenance on one server.
+package hostagent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/mfuryto/serverupdateops/internal/agentwire"
+	"github.com/mfuryto/serverupdateops/internal/discovery"
+	"github.com/mfuryto/serverupdateops/internal/local"
+)
+
+const latest = "current.json"
+
+type job struct {
+	Request  agentwire.Request  `json:"request"`
+	Response agentwire.Response `json:"response"`
+	Started  time.Time          `json:"started"`
+}
+
+func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
+	if os.Geteuid() != 0 {
+		return agentwire.ErrRequest
+	}
+	store := local.Store(agentwire.State)
+	var key string
+	if err := store.WithLock(true, func(tx local.Tx) error {
+		raw, err := tx.Read("controller.key")
+		key = string(raw)
+		return err
+	}); err != nil {
+		return agentwire.ErrRequest
+	}
+	raw, err := io.ReadAll(io.LimitReader(in, agentwire.MaxMessage+1))
+	var envelope agentwire.Envelope
+	if err != nil || len(raw) > agentwire.MaxMessage || agentwire.Decode(raw, &envelope) != nil {
+		return agentwire.ErrRequest
+	}
+	request, err := agentwire.Open(key, envelope, time.Now())
+	if err != nil {
+		return err
+	}
+	response := dispatch(ctx, store, request)
+	return json.NewEncoder(out).Encode(response)
+}
+
+func dispatch(ctx context.Context, store local.Store, req agentwire.Request) agentwire.Response {
+	switch req.Action {
+	case "status":
+		var id string
+		if agentwire.Decode(req.Data, &id) != nil || !agentwire.Token(id) {
+			return failure("Invalid job reference")
+		}
+		return status(store, id)
+	case "latest":
+		var id string
+		err := store.WithLock(false, func(tx local.Tx) error {
+			raw, err := tx.Read(latest)
+			if err != nil {
+				return err
+			}
+			return agentwire.Decode(raw, &id)
+		})
+		if errors.Is(err, os.ErrNotExist) {
+			return success(nil)
+		}
+		if err != nil || !agentwire.Token(id) {
+			return failure("Agent job history is unavailable")
+		}
+		result := status(store, id)
+		return success(struct {
+			ID     string             `json:"id"`
+			Result agentwire.Response `json:"result"`
+		}{id, result})
+	}
+	mutate, err := requestKind(req)
+	if err != nil {
+		return failure(err.Error())
+	}
+	if !mutate {
+		return execute(ctx, req)
+	}
+	record := job{Request: req, Response: agentwire.Response{State: "running"}, Started: time.Now().UTC()}
+	start := false
+	err = store.WithLock(false, func(tx local.Tx) error {
+		existing, err := readJob(tx, req.ID)
+		if err == nil {
+			record = existing
+			return nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		data, err := tx.Read(latest)
+		if err == nil {
+			var id string
+			if agentwire.Decode(data, &id) != nil || !agentwire.Token(id) {
+				return agentwire.ErrRequest
+			}
+			current, err := readJob(tx, id)
+			if err != nil {
+				return err
+			}
+			if current.Response.State == "running" {
+				return local.ErrLocked
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		// Order writes so a recorded request cannot be retried after a partial launch.
+		if err := writeJob(tx, record); err != nil {
+			return err
+		}
+		ref, _ := json.Marshal(req.ID)
+		if err := tx.Replace(latest, ref); err != nil {
+			return err
+		}
+		start = true
+		return nil
+	})
+	if errors.Is(err, local.ErrLocked) {
+		return failure("Another update is running or its outcome is unresolved on this server")
+	}
+	if err != nil {
+		return failure("Agent could not record update intent")
+	}
+	if start {
+		launch := exec.CommandContext(ctx, "/usr/bin/systemd-run", "--quiet", "--collect", "--unit=serverupdateops-"+req.ID,
+			"--property=Type=exec", "--property=RuntimeMaxSec=30min", agentwire.Path, "agent-worker", req.ID)
+		launch.Env = systemEnv
+		if err := launch.Run(); err != nil {
+			// The manager may have accepted the unit before the connection failed.
+			return failure("Agent launch could not be confirmed. Check the last agent update before retrying")
+		}
+	}
+	return record.Response
+}
+
+func Worker(ctx context.Context, id string) error {
+	if os.Geteuid() != 0 || !agentwire.Token(id) {
+		return agentwire.ErrRequest
+	}
+	store := local.Store(agentwire.State)
+	var record job
+	if err := store.WithLock(false, func(tx local.Tx) error {
+		var err error
+		record, err = readJob(tx, id)
+		return err
+	}); err != nil {
+		return err
+	}
+	if record.Response.State != "running" {
+		return agentwire.ErrRequest
+	}
+	// Serialize workers even if systemd was asked to start the same job twice.
+	return local.Store(filepath.Join(agentwire.State, "worker")).TryLock(true, func(local.Tx) error {
+		if err := store.WithLock(false, func(tx local.Tx) error {
+			var err error
+			record, err = readJob(tx, id)
+			return err
+		}); err != nil || record.Response.State != "running" {
+			return agentwire.ErrRequest
+		}
+		ctx, cancel := context.WithTimeout(ctx, 26*time.Minute)
+		defer cancel()
+		record.Response = execute(ctx, record.Request)
+		return store.WithLock(false, func(tx local.Tx) error { return writeJob(tx, record) })
+	})
+}
+
+func status(store local.Store, id string) agentwire.Response {
+	var record job
+	err := store.WithLock(false, func(tx local.Tx) error {
+		var err error
+		record, err = readJob(tx, id)
+		return err
+	})
+	if err != nil {
+		return failure("Agent job was not found")
+	}
+	if record.Response.State == "running" && time.Since(record.Started) > 45*time.Second {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		command := exec.CommandContext(ctx, "/usr/bin/systemctl", "show", "--property=ActiveState", "--value", "serverupdateops-"+id+".service")
+		command.Env = systemEnv
+		value, err := command.Output()
+		if err == nil && (strings.TrimSpace(string(value)) == "inactive" || strings.TrimSpace(string(value)) == "failed") {
+			// Read again after the unit exits to avoid racing its final receipt.
+			_ = store.WithLock(false, func(tx local.Tx) error {
+				var err error
+				record, err = readJob(tx, id)
+				return err
+			})
+			if record.Response.State == "running" {
+				return failure("Agent stopped before recording a result. Inspect the server before attempting another update")
+			}
+		}
+	}
+	return record.Response
+}
+
+func readJob(tx local.Tx, id string) (job, error) {
+	var record job
+	data, err := tx.Read(id + ".json")
+	if err != nil {
+		return record, err
+	}
+	if agentwire.Decode(data, &record) != nil || record.Request.ID != id {
+		return record, agentwire.ErrRequest
+	}
+	return record, nil
+}
+
+func writeJob(tx local.Tx, record job) error {
+	data, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	return tx.Replace(record.Request.ID+".json", data)
+}
+
+func success(value any) agentwire.Response {
+	data, err := json.Marshal(value)
+	if err != nil || len(data) > agentwire.MaxMessage/2 {
+		return failure("Agent response exceeds its limit")
+	}
+	return agentwire.Response{State: "ok", Data: data}
+}
+
+func failure(detail string) agentwire.Response {
+	return agentwire.Response{State: "failed", Detail: detail}
+}
+
+func requestKind(req agentwire.Request) (bool, error) {
+	switch req.Action {
+	case "ping", "docker-inventory":
+		return false, nil
+	case "apt-refresh", "apt-upgrade":
+		return true, nil
+	case "compose-model", "compose-files":
+		return false, nil
+	case "docker-transaction":
+		var operation discovery.DockerUpdateRequest
+		if agentwire.Decode(req.Data, &operation) != nil {
+			return false, agentwire.ErrRequest
+		}
+		return operation.Operation == "apply", nil
+	case "compose-transaction":
+		var operation discovery.ComposeTransaction
+		if agentwire.Decode(req.Data, &operation) != nil {
+			return false, agentwire.ErrRequest
+		}
+		return operation.Operation == "apply" || operation.Operation == "rollback", nil
+	default:
+		return false, agentwire.ErrRequest
+	}
+}
+
+func execute(ctx context.Context, req agentwire.Request) agentwire.Response {
+	transport := discovery.LocalAgentDocker()
+	var result any
+	var err error
+	switch req.Action {
+	case "ping":
+		return success("serverupdateops-agent-v1")
+	case "apt-refresh", "apt-upgrade":
+		result, err = runAPT(ctx, req.Action == "apt-upgrade")
+	case "docker-inventory":
+		result, err = transport.InspectDocker(ctx, "", "")
+	case "docker-transaction":
+		var change discovery.DockerUpdateRequest
+		if agentwire.Decode(req.Data, &change) != nil {
+			return failure(agentwire.ErrRequest.Error())
+		}
+		result, err = transport.RunDockerUpdate(ctx, "", "", "", change)
+	case "compose-files":
+		var files discovery.AgentComposeFiles
+		if agentwire.Decode(req.Data, &files) != nil || !trustedCompose(files.Directory, files.Files) {
+			return failure(composeTrustError)
+		}
+		result, err = transport.InspectComposeFiles(ctx, "", "", files.Directory, files.Files)
+	case "compose-model", "compose-transaction":
+		var change discovery.ComposeTransaction
+		if agentwire.Decode(req.Data, &change) != nil {
+			return failure(agentwire.ErrRequest.Error())
+		}
+		names := make([]string, 0, len(change.Files.Files))
+		for _, file := range change.Files.Files {
+			names = append(names, file.Path)
+		}
+		if !trustedCompose(change.Files.Directory, names) {
+			return failure(composeTrustError)
+		}
+		if req.Action == "compose-model" {
+			result, err = transport.InspectComposeModel(ctx, "", "", change)
+		} else {
+			result, err = transport.RunComposeTransaction(ctx, "", "", change)
+		}
+	default:
+		return failure(agentwire.ErrRequest.Error())
+	}
+	if err != nil {
+		return failure(err.Error())
+	}
+	return success(result)
+}
+
+const composeTrustError = "Agent Compose updates require root-managed project files and environment in a protected directory"
+
+func trustedCompose(directory string, files []string) bool {
+	if !discovery.ValidComposePaths(directory, files) || filepath.Clean(directory) != directory {
+		return false
+	}
+	for _, file := range append(append([]string(nil), files...), filepath.Join(directory, ".env")) {
+		if filepath.Clean(file) != file {
+			return false
+		}
+		entry, err := os.Lstat(file)
+		if file == filepath.Join(directory, ".env") && errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil || !entry.Mode().IsRegular() || !rootProtected(entry) {
+			return false
+		}
+		for dir := filepath.Dir(file); dir != "/"; dir = filepath.Dir(dir) {
+			entry, err := os.Lstat(dir)
+			if err != nil || !entry.IsDir() || !rootProtected(entry) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func rootProtected(info os.FileInfo) bool {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	return ok && stat.Uid == 0 && info.Mode().Perm()&0o022 == 0
+}

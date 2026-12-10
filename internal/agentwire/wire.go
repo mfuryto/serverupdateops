@@ -1,0 +1,84 @@
+// Package agentwire defines requests authenticated by a per-host enrollment key.
+package agentwire
+
+import (
+	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"time"
+)
+
+const (
+	Path       = "/usr/libexec/serverupdateops-agent"
+	State      = "/var/lib/serverupdateops-agent"
+	MaxMessage = 1 << 20
+	MaxBinary  = 48 << 20
+)
+
+var ErrRequest = errors.New("invalid or unauthorized agent request")
+
+type Request struct {
+	Version int             `json:"version"`
+	ID      string          `json:"id"`
+	At      time.Time       `json:"at"`
+	Action  string          `json:"action"`
+	Data    json.RawMessage `json:"data,omitempty"`
+}
+
+type Envelope struct {
+	Message []byte `json:"message"`
+	MAC     string `json:"mac"`
+}
+
+type Response struct {
+	State  string          `json:"state"`
+	Data   json.RawMessage `json:"data,omitempty"`
+	Detail string          `json:"detail,omitempty"`
+}
+
+func Token(s string) bool {
+	decoded, err := hex.DecodeString(s)
+	return err == nil && len(decoded) == sha256.Size && hex.EncodeToString(decoded) == s
+}
+
+func Sign(key string, request Request) (Envelope, error) {
+	if !Token(key) {
+		return Envelope{}, ErrRequest
+	}
+	message, err := json.Marshal(request)
+	if err != nil {
+		return Envelope{}, err
+	}
+	return Envelope{Message: message, MAC: mac(key, message)}, nil
+}
+
+func Open(key string, envelope Envelope, now time.Time) (Request, error) {
+	var request Request
+	if !Token(key) || !hmac.Equal([]byte(mac(key, envelope.Message)), []byte(envelope.MAC)) ||
+		Decode(envelope.Message, &request) != nil || request.Version != 1 || !Token(request.ID) ||
+		request.At.Before(now.Add(-2*time.Minute)) || request.At.After(now.Add(30*time.Second)) {
+		return Request{}, ErrRequest
+	}
+	return request, nil
+}
+
+func mac(key string, message []byte) string {
+	k, _ := hex.DecodeString(key)
+	h := hmac.New(sha256.New, k)
+	h.Write([]byte("ServerUpdateOps host agent v1\n"))
+	h.Write(message)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func Decode(data []byte, out any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(out) != nil || decoder.Decode(new(any)) != io.EOF {
+		return ErrRequest
+	}
+	return nil
+}

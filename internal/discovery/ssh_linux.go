@@ -34,9 +34,10 @@ type SSH struct {
 	// The CLI uses OpenSSH's normal configuration.
 	ConfigFile string
 	// ReadTimeout allows the disposable VM harness to budget for software emulation.
-	ReadTimeout time.Duration
-	hostKey     string
-	timeout     time.Duration
+	ReadTimeout    time.Duration
+	hostKey        string
+	hostKeyCapture string
+	timeout        time.Duration
 }
 
 func (s SSH) Discover(ctx context.Context, destination, bastion string) (Facts, error) {
@@ -113,6 +114,12 @@ func (s SSH) runSSH(ctx context.Context, destination, bastion, command, input st
 			"-o", "UserKnownHostsFile=" + file.Name(), "-o", "GlobalKnownHostsFile=/dev/null",
 			"-o", "KnownHostsCommand=none", "-o", "VerifyHostKeyDNS=no", "-o", "CheckHostIP=no",
 		}, args...)
+	}
+	if s.hostKeyCapture != "" {
+		// This command observes the offered key and provides no trust entries.
+		capture := `KnownHostsCommand=/bin/sh -c 'if [ "$1" = HOSTNAME ]; then printf "%%s %%s\n" "$2" "$3" > "$4"; fi' capture %I %t %K ` + s.hostKeyCapture
+		args = append([]string{"-o", capture, "-o", "HostKeyAlgorithms=ssh-ed25519",
+			"-o", "VerifyHostKeyDNS=no", "-o", "NoHostAuthenticationForLocalhost=no"}, args...)
 	}
 	cmd := exec.CommandContext(ctx, binary, args...)
 	var stdin io.WriteCloser

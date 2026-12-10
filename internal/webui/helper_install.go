@@ -59,8 +59,8 @@ func (d *dashboard) prepareHelperInstall(w http.ResponseWriter, r *http.Request,
 	if !readOperationJSON(w, r, helperbundle.MaxJSON+2048, &input) {
 		return nil, false
 	}
-	if !input.Bundle.Valid() || input.Confirm != input.Bundle.Digest || rolloutwire.ValidateHostKey(input.Key) != nil {
-		http.Error(w, "Review the signed bundle digest and enter an independently verified Ed25519 SSH host key.", http.StatusBadRequest)
+	if !input.Bundle.Valid() || input.Confirm != input.Bundle.Digest || (input.Key != "" && rolloutwire.ValidateHostKey(input.Key) != nil) {
+		http.Error(w, "Confirm the signed bundle digest and use a verified Ed25519 SSH host key.", http.StatusBadRequest)
 		return nil, false
 	}
 	transport, ok := d.transport.(app.APTHelperInstaller)
@@ -70,13 +70,25 @@ func (d *dashboard) prepareHelperInstall(w http.ResponseWriter, r *http.Request,
 	}
 	reviewed := app.Host{ID: input.HostID, Destination: input.Destination, Bastion: input.Bastion}
 	return func(ctx context.Context) (any, error) {
-		result, err := d.app.InstallAPTHelper(ctx, reviewed, input.Key, input.Bundle, transport)
+		target := app.PlanTarget{HostID: reviewed.ID, Destination: reviewed.Destination, Bastion: reviewed.Bastion}
+		key := input.Key
+		if key == "" {
+			host, err := d.reviewedMaintenanceHost(target)
+			if err != nil {
+				return nil, err
+			}
+			key, err = app.EffectiveHostKey(ctx, host, transport)
+			if err != nil {
+				return nil, err
+			}
+		}
+		result, err := d.app.InstallAPTHelper(ctx, reviewed, key, input.Bundle, transport)
 		if err != nil {
 			return nil, err
 		}
 		return struct {
 			Target app.PlanTarget `json:"target"`
 			helperbundle.Result
-		}{app.PlanTarget{HostID: reviewed.ID, Destination: reviewed.Destination, Bastion: reviewed.Bastion}, result}, nil
+		}{target, result}, nil
 	}, true
 }

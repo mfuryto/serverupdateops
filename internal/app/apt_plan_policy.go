@@ -27,7 +27,7 @@ func (a App) CreateAssistedAPTPlan(ctx context.Context, target PlanTarget, selec
 	if err != nil {
 		return AssistedAPTPlan{}, err
 	}
-	planner, err := pinInventoryAPT(host, transport)
+	planner, key, err := assistedAPTTransport(ctx, host, transport)
 	if err != nil {
 		return AssistedAPTPlan{}, err
 	}
@@ -35,7 +35,7 @@ func (a App) CreateAssistedAPTPlan(ctx context.Context, target PlanTarget, selec
 	if err != nil {
 		return AssistedAPTPlan{}, err
 	}
-	return a.saveAssistedAPTPlan(ctx, host, target, pkg, securityOnly, nil, planner)
+	return a.saveAssistedAPTPlan(ctx, host, target, pkg, securityOnly, nil, planner, key)
 }
 
 func (a App) CreateAssistedAPTFixPlan(ctx context.Context, request APTFixRequest, reviewed APTFixCheck, securityOnly bool, transport APTFixTransport) (AssistedAPTPlan, error) {
@@ -43,7 +43,7 @@ func (a App) CreateAssistedAPTFixPlan(ctx context.Context, request APTFixRequest
 	if err != nil {
 		return AssistedAPTPlan{}, err
 	}
-	planner, err := pinInventoryAPT(host, transport)
+	planner, key, err := assistedAPTTransport(ctx, host, transport)
 	if err != nil {
 		return AssistedAPTPlan{}, err
 	}
@@ -62,7 +62,7 @@ func (a App) CreateAssistedAPTFixPlan(ctx context.Context, request APTFixRequest
 	if err != nil {
 		return AssistedAPTPlan{}, err
 	}
-	return a.saveAssistedAPTPlan(ctx, host, request.Target, pkg, securityOnly, &check.Fix, planner)
+	return a.saveAssistedAPTPlan(ctx, host, request.Target, pkg, securityOnly, &check.Fix, planner, key)
 }
 
 func (a App) reviewedAPTHost(target PlanTarget) (Host, error) {
@@ -76,15 +76,20 @@ func (a App) reviewedAPTHost(target PlanTarget) (Host, error) {
 	return host, nil
 }
 
-func pinInventoryAPT(host Host, transport APTPlanner) (APTPlanner, error) {
-	if host.HostKey == "" {
-		return transport, nil
+func assistedAPTTransport(ctx context.Context, host Host, transport APTPlanner) (APTPlanner, string, error) {
+	key, err := EffectiveHostKey(ctx, host, transport)
+	if errors.Is(err, discovery.ErrKnownHostKey) || errors.Is(err, discovery.ErrKeyUnverified) {
+		return transport, "", nil
 	}
-	return pinPlanTransport(&ExecutionSpec{HostKey: host.HostKey}, transport)
+	if err != nil {
+		return nil, "", err
+	}
+	pinned, err := pinPlanTransport(&ExecutionSpec{HostKey: key}, transport)
+	return pinned, key, err
 }
 
-func (a App) saveAssistedAPTPlan(ctx context.Context, host Host, target PlanTarget, pkg PlanPackage, securityOnly bool, fix *APTFix, planner APTPlanner) (AssistedAPTPlan, error) {
-	execution, note, err := policyAPTExecution(ctx, host, pkg, fix, planner)
+func (a App) saveAssistedAPTPlan(ctx context.Context, host Host, target PlanTarget, pkg PlanPackage, securityOnly bool, fix *APTFix, planner APTPlanner, key string) (AssistedAPTPlan, error) {
+	execution, note, err := policyAPTExecution(ctx, target, pkg, fix, planner, key)
 	if err != nil {
 		return AssistedAPTPlan{}, err
 	}
@@ -99,15 +104,15 @@ func (a App) saveAssistedAPTPlan(ctx context.Context, host Host, target PlanTarg
 	return AssistedAPTPlan{PlanRecord: record, Note: note}, err
 }
 
-func policyAPTExecution(ctx context.Context, host Host, pkg PlanPackage, fix *APTFix, planner APTPlanner) (*ExecutionSpec, string, error) {
-	if host.HostKey == "" {
-		return nil, "Save the verified Ed25519 host key in Inventory to use the server's rollout policy.", nil
+func policyAPTExecution(ctx context.Context, target PlanTarget, pkg PlanPackage, fix *APTFix, planner APTPlanner, key string) (*ExecutionSpec, string, error) {
+	if key == "" {
+		return nil, "Enroll an independently verified Ed25519 host key in OpenSSH or Inventory to use the server's rollout policy.", nil
 	}
 	observer, ok := planner.(aptPolicyObserver)
 	if !ok {
 		return nil, "Reading the APT rollout policy is unavailable.", nil
 	}
-	policy, err := observer.ReadAPTPolicy(ctx, host.Destination, host.Bastion)
+	policy, err := observer.ReadAPTPolicy(ctx, target.Destination, target.Bastion)
 	if err != nil {
 		return nil, "", err
 	}
@@ -119,7 +124,7 @@ func policyAPTExecution(ctx context.Context, host Host, pkg PlanPackage, fix *AP
 	if fix != nil {
 		archive = fix.Archive
 	} else {
-		archive, err = observer.APTCandidate(ctx, host.Destination, host.Bastion, pkg.Selector, pkg.Candidate, pkg.Architecture)
+		archive, err = observer.APTCandidate(ctx, target.Destination, target.Bastion, pkg.Selector, pkg.Candidate, pkg.Architecture)
 		if errors.Is(err, discovery.ErrAPTCandidate) {
 			return nil, "The exact package archive checksum could not be verified from the cached indexes.", nil
 		}
@@ -136,7 +141,7 @@ func policyAPTExecution(ctx context.Context, host Host, pkg PlanPackage, fix *AP
 		if execution != nil && execution.Service != entry.Service {
 			return nil, "The server's rollout policy specifies more than one service for this upgrade.", nil
 		}
-		execution = &ExecutionSpec{HostKey: host.HostKey, Artifact: archive.SHA256, Service: entry.Service}
+		execution = &ExecutionSpec{HostKey: key, Artifact: archive.SHA256, Service: entry.Service}
 	}
 	if execution == nil {
 		return nil, "The server's rollout policy has no entry matching the package, versions and verified archive.", nil

@@ -13,10 +13,7 @@ import (
 	"github.com/mfuryto/serverupdateops/internal/rolloutwire"
 )
 
-var (
-	errDockerAccessReview = errors.New("review Docker access again before authorizing the group change")
-	errDockerAccessKey    = errors.New("save the server's independently verified Ed25519 public host key in Inventory before reviewing Docker access")
-)
+var errDockerAccessReview = errors.New("review Docker access again before authorizing the group change")
 
 type dockerAccessReview struct {
 	Target app.PlanTarget `json:"target"`
@@ -49,15 +46,19 @@ func (d *dashboard) prepareDockerAccess(w http.ResponseWriter, r *http.Request, 
 			d.operations.mu.Lock()
 			d.operations.dockerAccess = nil
 			d.operations.mu.Unlock()
-			host, err := d.dockerAccessHost(input.Target)
+			host, err := d.reviewedMaintenanceHost(input.Target)
 			if err != nil {
 				return nil, err
 			}
-			observation, err := transport.InspectDockerAccess(ctx, host.Destination, host.Bastion, host.HostKey)
+			key, err := app.EffectiveHostKey(ctx, host, transport)
 			if err != nil {
 				return nil, err
 			}
-			review := dockerAccessReview{Target: input.Target, DockerAccess: observation, hostKey: host.HostKey}
+			observation, err := transport.InspectDockerAccess(ctx, host.Destination, host.Bastion, key)
+			if err != nil {
+				return nil, err
+			}
+			review := dockerAccessReview{Target: input.Target, DockerAccess: observation, hostKey: key}
 			if observation.State == "eligible" {
 				var nonce [32]byte
 				rand.Read(nonce[:])
@@ -92,14 +93,18 @@ func (d *dashboard) prepareDockerAccess(w http.ResponseWriter, r *http.Request, 
 		if review == nil || review.Reference != input.Reference || !time.Now().Before(review.Expires) {
 			return nil, errDockerAccessReview
 		}
-		host, err := d.dockerAccessHost(review.Target)
+		host, err := d.reviewedMaintenanceHost(review.Target)
 		if err != nil {
 			return nil, err
 		}
-		if host.HostKey != review.hostKey {
+		key, err := app.EffectiveHostKey(ctx, host, transport)
+		if err != nil {
+			return nil, err
+		}
+		if key != review.hostKey {
 			return nil, app.ErrHostEdited
 		}
-		observed, err := transport.GrantDockerAccess(ctx, host.Destination, host.Bastion, host.HostKey, review.DockerAccess)
+		observed, err := transport.GrantDockerAccess(ctx, host.Destination, host.Bastion, key, review.DockerAccess)
 		if err != nil {
 			return nil, err
 		}
@@ -107,16 +112,13 @@ func (d *dashboard) prepareDockerAccess(w http.ResponseWriter, r *http.Request, 
 	}, true
 }
 
-func (d *dashboard) dockerAccessHost(target app.PlanTarget) (app.Host, error) {
+func (d *dashboard) reviewedMaintenanceHost(target app.PlanTarget) (app.Host, error) {
 	host, err := d.app.Host(target.HostID)
 	if err != nil {
 		return app.Host{}, err
 	}
 	if host.Destination != target.Destination || host.Bastion != target.Bastion {
 		return app.Host{}, app.ErrHostEdited
-	}
-	if host.HostKey == "" {
-		return app.Host{}, errDockerAccessKey
 	}
 	return host, nil
 }

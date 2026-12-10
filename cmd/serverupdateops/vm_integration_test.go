@@ -152,15 +152,10 @@ func TestCloudVMProbe(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			enrolled := host
-			enrolled.HostKey = execution.HostKey
-			if err := a.UpdateHost(host, enrolled); err != nil {
-				t.Fatal(err)
-			}
 			target := app.PlanTarget{HostID: host.ID, Destination: host.Destination, Bastion: host.Bastion}
 			executable, err := a.CreateAssistedAPTPlan(ctx, target, "serverupdateops-rollout-fixture:amd64", true, ssh)
 			if err != nil || executable.Plan.Execution == nil || *executable.Plan.Execution != *execution {
-				t.Fatalf("resolve executable plan from protected policy and authenticated APT metadata: %+v (%v)", executable, err)
+				t.Fatalf("resolve executable plan from known_hosts, protected policy and authenticated APT metadata: %+v (%v)", executable, err)
 			}
 			updates, err := ssh.ListAPTUpdates(passwordContext, "fixture-vm", "")
 			if err != nil {

@@ -69,6 +69,7 @@ func TestOpenSSHDiscovery(t *testing.T) {
 	authorized := write("authorized_keys", "restrict "+clientPublic+"\n")
 	script := write("facts.sh", `#!/bin/sh
 case "$SSH_ORIGINAL_COMMAND" in
+  true) exit 0 ;;
   *'serverupdateops-linux-baseline-v1'*'/proc/sys/fs/protected_hardlinks'*)
     printf 'serverupdateops-linux-baseline-v1\nfs.protected_hardlinks\t1\nfs.protected_symlinks\t0\nkernel.dmesg_restrict\tpermission_denied\nend\n'
     exit 0
@@ -169,6 +170,19 @@ ForceCommand /bin/sh %s
 			if !strings.Contains(got, `"os_id":"`+tc.expected+`"`) || !strings.Contains(got, `"uptime_seconds":42`) {
 				t.Fatalf("unexpected discovery output: %s", got)
 			}
+			if pinned, err := clientConfig(clientKey, trusted, "").KnownHostKey(t.Context(), tc.address, ""); err != nil || pinned != hostPublic {
+				t.Fatalf("reuse trusted SSH key on a nonstandard port: %q (%v)", pinned, err)
+			}
+			revoked := write("revoked_hosts", hostEntry+" "+hostPublic+"\n@revoked "+hostEntry+" "+hostPublic+"\n")
+			for _, file := range []string{wrong, empty, revoked} {
+				if pinned, err := clientConfig(clientKey, file, "").KnownHostKey(t.Context(), tc.address, ""); err == nil || pinned != "" {
+					t.Fatalf("reused a key from %s: %q (%v)", filepath.Base(file), pinned, err)
+				}
+			}
+			custom := clientConfig(clientKey, trusted, "KnownHostsCommand /bin/true\n")
+			if pinned, err := custom.KnownHostKey(t.Context(), tc.address, ""); err == nil || pinned != "" {
+				t.Fatalf("overrode a custom known-hosts trust provider: %q (%v)", pinned, err)
+			}
 			for _, failure := range []struct{ key, known, diagnostic string }{
 				{clientKey, wrong, "SSH host key changed"},
 				{clientKey, empty, "SSH host key could not be verified"},
@@ -199,6 +213,12 @@ MaxSessions 0
 `, jump.Addr().(*net.TCPAddr).Port)
 				call(discovery.SSH{}, 0, "add", "--bastion", "synthetic-jump", "via-jump", tc.address)
 				both := write("route_hosts", hostEntry+" "+hostPublic+"\nsynthetic-jump "+unrelatedPublic+"\n")
+				if output, err := exec.Command("ssh-keygen", "-H", "-f", both).CombinedOutput(); err != nil {
+					t.Fatalf("hash fixture known_hosts: %v: %s", err, output)
+				}
+				if pinned, err := clientConfig(clientKey, both, extra).KnownHostKey(t.Context(), tc.address, "synthetic-jump"); err != nil || pinned != hostPublic {
+					t.Fatalf("reuse target key from hashed known_hosts through a bastion: %q (%v)", pinned, err)
+				}
 				if result := call(clientConfig(clientKey, both, extra), 0, "discover", "via-jump"); !strings.Contains(result, `"os_id":"ubuntu"`) {
 					t.Fatalf("unexpected routed result: %s", result)
 				}

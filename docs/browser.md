@@ -37,9 +37,10 @@ sudo. File presence does not verify its contents, permissions or sudo
 authorization. See [APT helper enrollment](apt-helper-installation.md) and
 [rollout authorization](update-plans.md) for the target administrator's setup.
 
-Save the independently verified Ed25519 host key once under **Inventory →
-Edit server → Verified SSH key for updates**. **Package updates → Plan update**
-then simulates the selected upgrade and reads the protected rollout policy over
+ServerUpdateOps reuses an Ed25519 key authenticated by the local OpenSSH
+client. Leave **Inventory → Edit server → Verified SSH key for updates** blank
+to use the configured known-hosts files. **Available updates → Plan update**
+simulates the selected upgrade and reads the protected rollout policy over
 the pinned connection. The plan uses the service from the policy when its
 package, architecture, versions and archive checksum match the cached APT
 metadata. The policy must be readable by the SSH account. When setup is
@@ -48,7 +49,7 @@ incomplete, the review shows a simulation-only plan and explains why.
 Approve an eligible plan, then use **Review this rollout** to preview that
 update. Approval and execution still use the separate maintenance code. The
 helper checks the policy and staged archive again before applying the update.
-Docker plans also use the saved host key when present.
+Docker plans use the same host key selection.
 
 The user service uses the systemd user manager's environment. If your
 OpenSSH agent is available only in the terminal, run
@@ -148,7 +149,7 @@ reporting success. A helper installation does not authorize a package update.
 
 For a system Docker socket denied to the registered SSH account, open
 **Docker access on the target → Check Docker access**. This uses the verified
-Ed25519 host key saved under **Inventory → Edit server**. The access check
+Ed25519 host key from OpenSSH or Inventory. The access check
 shows the login account and offers a separate grant only when the account
 and Docker group are local and the root-owned socket is writable by that
 group.
@@ -197,7 +198,7 @@ approved Compose workflow.
 ### Replace a standalone Docker container
 
 For an eligible standalone container, take the candidate to **Plan Docker
-update**. Enter the independently verified Ed25519 SSH host public key.
+update**. The reviewed plan records the verified Ed25519 server key.
 Review the current container, configuration fingerprint and candidate
 platform digest, approve the full plan digest with the maintenance code,
 then separately confirm **Replace container**. The plan expires after

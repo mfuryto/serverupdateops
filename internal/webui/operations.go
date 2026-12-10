@@ -479,7 +479,7 @@ var updateErrors = []error{
 	discovery.ErrDockerAccessSudo,
 	discovery.ErrDockerAccessCheck,
 	errDockerAccessReview,
-	errDockerAccessKey,
+	discovery.ErrKnownHostKey,
 	discovery.ErrDockerLimit,
 	discovery.ErrDockerStale,
 	app.ErrDockerPlatform,

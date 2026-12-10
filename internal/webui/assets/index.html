@@ -197,7 +197,7 @@
             <p id="docker-images-status" class="muted" role="status" hidden></p>
             <details id="docker-access-panel">
               <summary>Docker access on the target</summary>
-              <p>Use the selected server's verified SSH key from Inventory. To add the SSH account to the local <code>docker</code> group, the target's sudo policy must authorize the change.</p>
+              <p>The check uses the server's verified SSH key from OpenSSH or Inventory. The target's sudo policy must authorize joining the local <code>docker</code> group.</p>
               <button id="review-docker-access" class="secondary" type="button">Check Docker access</button>
               <p id="docker-access-status" role="status" hidden></p>
               <button id="grant-docker-access" class="danger" type="button" hidden>Review and grant Docker access</button>
@@ -229,13 +229,6 @@
               <button id="docker-to-compose" class="secondary" type="button" hidden>Plan Compose update</button>
               <button id="prepare-docker-rollout" class="secondary" type="button" hidden>Plan Docker update</button>
             </div>
-            <form id="docker-update-form" class="operation-form" hidden>
-              <p id="docker-update-target" class="wide muted"></p>
-              <label class="wide">Verified SSH host public key
-                <input name="host-key" maxlength="128" required placeholder="ssh-ed25519 AAAA…">
-              </label>
-              <button type="submit" class="primary">Create Docker update plan</button>
-            </form>
             <div id="docker-rollout-review" hidden></div>
             <div id="docker-rollout-actions" class="action-row" hidden>
               <button id="approve-docker-rollout" type="button" class="primary">Approve Docker plan</button>
@@ -305,7 +298,7 @@
             <p class="muted">Select an enrolled server and a signed helper bundle. The server verifies its signature and sequence before replacing the helper.</p>
             <form id="apt-helper-form" class="operation-form">
               <label class="wide">Signed helper bundle <input name="bundle" type="file" accept=".json,application/json" required></label>
-              <label class="wide">Verified SSH host public key <input name="host-key" maxlength="128" placeholder="ssh-ed25519 AAAA…" required></label>
+              <label class="wide">Verified SSH host public key (optional) <input name="host-key" maxlength="128" placeholder="Use OpenSSH or Inventory"></label>
               <button type="submit" class="secondary">Review helper installation</button>
             </form>
           </section>
@@ -391,7 +384,7 @@
         <summary>Verified SSH key for updates</summary>
         <label for="new-host-key">Server's Ed25519 public host key</label>
         <input id="new-host-key" maxlength="128" autocomplete="off" spellcheck="false" placeholder="ssh-ed25519 AAAA…">
-        <small class="muted">Verify this key independently once per server. It is the server's public key, separate from your login key.</small>
+        <small class="muted">Leave this blank to reuse an Ed25519 host key already verified by OpenSSH. An explicit key must be independently verified.</small>
       </details>
 
       <p id="add-host-status" class="notice" role="status" hidden></p>

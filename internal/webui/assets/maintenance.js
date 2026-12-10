@@ -140,7 +140,6 @@ export function initializeMaintenance(request, showAssessment) {
     show("docker-to-compose", false);
     show("prepare-docker-rollout", false);
     show("docker-plan-prerequisite", false);
-    show("docker-update-form", false);
   }
 
   function drawDockerInventory() {
@@ -281,19 +280,8 @@ export function initializeMaintenance(request, showAssessment) {
   });
 
   $("prepare-docker-rollout").addEventListener("click", () => {
-    if (!dockerCandidate || busy) return;
-    if (host?.host_key && sameRoute(dockerCandidate.target, host)) {
-      run("docker-plan", {...dockerCandidate, host_key: host.host_key}, undefined, [host.id]);
-      return;
-    }
-    $("docker-update-form").reset();
-    setText("docker-update-target", dockerSelection.container.name + " · " + dockerCandidate.image);
-    show("docker-update-form", true);
-    form("docker-update-form").namedItem("host-key").focus();
-  });
-  submit("docker-update-form", (fields) => {
-    if (!dockerCandidate || !sameRoute(dockerCandidate.target, host)) return;
-    run("docker-plan", {...dockerCandidate, host_key: value(fields, "host-key")}, undefined, [host.id]);
+    if (busy || !dockerCandidate || !sameRoute(dockerCandidate.target, host)) return;
+    run("docker-plan", dockerCandidate, undefined, [host.id]);
   });
 
   function drawDockerRecord(record) {

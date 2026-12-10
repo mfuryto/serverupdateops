@@ -2,7 +2,10 @@ package webui
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"sync"
+	"time"
 
 	"github.com/mfuryto/serverupdateops/internal/app"
 	"github.com/mfuryto/serverupdateops/internal/discovery"
@@ -33,6 +36,19 @@ type dockerUpdateCheck struct {
 	app.DockerUpdateCheck
 	DigestImage string `json:"digest_image,omitempty"`
 	Tracked     bool   `json:"tracked"`
+	Status      string `json:"status"`
+}
+
+type dockerScanEntry struct {
+	Status string             `json:"status"`
+	Error  string             `json:"error,omitempty"`
+	Issuer bool               `json:"issuer,omitempty"`
+	Check  *dockerUpdateCheck `json:"check,omitempty"`
+}
+
+type dockerUpdateScan struct {
+	dockerUpdateInventory
+	Checks map[string]dockerScanEntry `json:"checks"`
 }
 
 func (d *dashboard) prepareDockerUpdates(w http.ResponseWriter, r *http.Request, action string, passwords *operationPasswords) (updateAction, bool) {
@@ -53,7 +69,13 @@ func (d *dashboard) prepareDockerUpdates(w http.ResponseWriter, r *http.Request,
 	}
 	var ref registry.Reference
 	var resolver registry.Resolver
-	if action == "docker-check-update" {
+	if action == "docker-check-all" {
+		if input.Container != "" || input.Image != "" || input.TokenOrigin != "" {
+			http.Error(w, "Check all uses the server's tracked images and default registry trust.", http.StatusBadRequest)
+			return nil, false
+		}
+		resolver = d.registryFor("")
+	} else if action == "docker-check-update" {
 		if !rolloutwire.ValidDigest(input.Container) || input.Image != "" {
 			http.Error(w, "Select a container to check its tracked image.", http.StatusBadRequest)
 			return nil, false
@@ -91,20 +113,24 @@ func (d *dashboard) prepareDockerUpdates(w http.ResponseWriter, r *http.Request,
 			}
 			observer = client
 		}
+		if action == "docker-check-all" {
+			snapshot, err := observer.InspectDocker(ctx, host.Destination, host.Bastion)
+			if err != nil {
+				return nil, err
+			}
+			inventory, err := d.dockerRows(input.Target, snapshot)
+			if err != nil {
+				return nil, err
+			}
+			inventory.Agent = agent
+			return checkAllDockerUpdates(ctx, inventory, snapshot, resolver), nil
+		}
 		if action == "docker-check-update" {
 			check, err := app.CheckDockerUpdate(ctx, host, input.Container, observer, resolver)
 			if err != nil {
 				return nil, err
 			}
-			result := dockerUpdateCheck{Target: input.Target, DockerUpdateCheck: check, Tracked: true}
-			if check.Comparison != nil {
-				ref, err := registry.ParseReference(check.Comparison.RegistryReference)
-				if err != nil {
-					return nil, err
-				}
-				result.DigestImage = ref.Registry + "/" + ref.Repository + "@" + check.Comparison.Registry.ManifestDigest
-			}
-			return result, nil
+			return newDockerUpdateCheck(input.Target, check)
 		}
 		if action == "docker-find-tags" {
 			lister, ok := resolver.(registry.TagLister)
@@ -138,6 +164,10 @@ func (d *dashboard) dockerUpdateInventory(ctx context.Context, target app.PlanTa
 	if err != nil {
 		return dockerUpdateInventory{}, err
 	}
+	return d.dockerRows(target, snapshot)
+}
+
+func (d *dashboard) dockerRows(target app.PlanTarget, snapshot discovery.DockerSnapshot) (dockerUpdateInventory, error) {
 	registered, err := d.app.ComposeProjects()
 	if err != nil {
 		return dockerUpdateInventory{}, err
@@ -154,4 +184,88 @@ func (d *dashboard) dockerUpdateInventory(ctx context.Context, target app.PlanTa
 		rows = append(rows, dockerUpdateRow{container, suggested, projects[container.ComposeProject]})
 	}
 	return dockerUpdateInventory{Target: target, Images: rows}, nil
+}
+
+func newDockerUpdateCheck(target app.PlanTarget, check app.DockerUpdateCheck) (dockerUpdateCheck, error) {
+	result := dockerUpdateCheck{Target: target, DockerUpdateCheck: check, Tracked: true, Status: dockerScanStatus(check)}
+	if check.Comparison != nil {
+		ref, err := registry.ParseReference(check.Comparison.RegistryReference)
+		if err != nil {
+			return dockerUpdateCheck{}, err
+		}
+		result.DigestImage = ref.Registry + "/" + ref.Repository + "@" + check.Comparison.Registry.ManifestDigest
+	}
+	return result, nil
+}
+
+func checkAllDockerUpdates(ctx context.Context, inventory dockerUpdateInventory, snapshot discovery.DockerSnapshot, resolver registry.Resolver) dockerUpdateScan {
+	const workers = 4
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	at := time.Now().UTC()
+	rows := inventory.Images
+	results := make([]dockerScanEntry, len(rows))
+	jobs := make(chan int, len(rows))
+	for i := range rows {
+		jobs <- i
+	}
+	close(jobs)
+	var group sync.WaitGroup
+	for range min(workers, len(rows)) {
+		group.Go(func() {
+			for i := range jobs {
+				row := rows[i]
+				if row.Suggested == "" {
+					results[i] = dockerScanEntry{Status: "untracked"}
+					continue
+				}
+				if ctx.Err() != nil {
+					results[i] = dockerScanEntry{Status: "timed_out"}
+					continue
+				}
+				checkCtx, stop := context.WithTimeout(ctx, 35*time.Second)
+				check, err := app.CheckObservedDockerUpdate(checkCtx, inventory.Target.HostID, snapshot, row.Container, at, resolver)
+				timedOut := errors.Is(checkCtx.Err(), context.DeadlineExceeded)
+				stop()
+				if timedOut {
+					results[i] = dockerScanEntry{Status: "timed_out"}
+				} else if err != nil {
+					results[i] = dockerScanEntry{Status: "failed", Error: updateError(err), Issuer: errors.Is(err, registry.ErrTokenOrigin)}
+				} else if result, err := newDockerUpdateCheck(inventory.Target, check); err != nil {
+					results[i] = dockerScanEntry{Status: "failed", Error: updateError(err)}
+				} else {
+					results[i] = dockerScanEntry{Status: result.Status, Check: &result}
+				}
+			}
+		})
+	}
+	group.Wait()
+	scan := dockerUpdateScan{dockerUpdateInventory: inventory, Checks: make(map[string]dockerScanEntry, len(rows))}
+	for i, row := range rows {
+		scan.Checks[row.Container.ID] = results[i]
+	}
+	return scan
+}
+
+func dockerScanStatus(check app.DockerUpdateCheck) string {
+	if check.Tags != nil && check.Tags.PinnedImage != "" {
+		return "available"
+	}
+	compared := check.Comparison
+	if compared == nil {
+		return "unverified"
+	}
+	if compared.ManifestComparison == "different" && compared.ConfigComparison == "different" {
+		return "available"
+	}
+	if compared.ConfigComparison != "match" {
+		return "unverified"
+	}
+	if check.TagSearch == "limited" || check.TagSearch == "unavailable" {
+		return "partial"
+	}
+	if ref, err := registry.ParseReference(compared.RegistryReference); err == nil && registry.ValidDigest(ref.Selector) {
+		return "pinned"
+	}
+	return "current"
 }

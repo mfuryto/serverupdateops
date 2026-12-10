@@ -36,6 +36,11 @@ func CheckDockerUpdate(ctx context.Context, host Host, container string, transpo
 	if err != nil || observed.ID != container {
 		return DockerUpdateCheck{}, ErrDockerContainer
 	}
+	return CheckObservedDockerUpdate(ctx, host.ID, snapshot, observed, at, resolver)
+}
+
+// CheckObservedDockerUpdate compares a container from an already collected snapshot.
+func CheckObservedDockerUpdate(ctx context.Context, hostID string, snapshot discovery.DockerSnapshot, observed discovery.DockerContainer, at time.Time, resolver registry.Resolver) (DockerUpdateCheck, error) {
 	current, err := DockerTrackingReference(observed.ImageReference, observed.TrackingImage)
 	if err != nil {
 		return DockerUpdateCheck{}, err
@@ -63,7 +68,7 @@ func CheckDockerUpdate(ctx context.Context, host Host, container string, transpo
 			}
 		}
 	}
-	compared, err := compareContainer(ctx, host.ID, current, ref, snapshot, observed, at, resolver)
+	compared, err := compareContainer(ctx, hostID, current, ref, snapshot, observed, at, resolver)
 	if err != nil {
 		return result, err
 	}

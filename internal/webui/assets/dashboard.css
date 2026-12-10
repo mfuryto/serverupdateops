@@ -84,6 +84,7 @@ dialog { width: min(30rem, calc(100% - 2rem)); max-height: calc(100% - 2rem); bo
 dialog::backdrop { background: #14263980; }
 dialog > p { margin: .45rem 0 1rem; }
 dialog form, .host-options { display: grid; gap: .5rem; }
+.host-agent-close { justify-items: end; margin-top: 1rem; }
 dialog details { margin: .4rem 0; }
 dialog summary { cursor: pointer; font-weight: 650; }
 .host-options { margin-top: .6rem; }

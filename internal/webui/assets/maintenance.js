@@ -9,6 +9,7 @@ export function initializeMaintenance(request, showAssessment) {
   const setText = (id, text) => { $(id).textContent = text; };
   const dialog = $("maintenance-dialog");
   const confirmation = $("maintenance-confirmation");
+  const hostAgentDialog = $("host-agent-dialog");
   let workflow = "apt";
   let updateView = "packages";
   const kind = () => workflow;
@@ -43,6 +44,7 @@ export function initializeMaintenance(request, showAssessment) {
   let aptProgress;
   let aptAgentReport;
   const selectedAPT = new Set();
+  const maxAPTSelections = 512;
   const selectedCompose = new Set();
   let composeProject = "";
   let composeStackResult;
@@ -132,13 +134,14 @@ export function initializeMaintenance(request, showAssessment) {
     const all = $("apt-select-all");
     all.checked = count > 0 && count === rows.length;
     all.indeterminate = count > 0 && count < rows.length;
-    all.disabled = busy || rows.length === 0 || rows.length > 256;
-    setText("apt-selected-count", count + " selected" + (rows.length > 256 ? " · Select up to 256 packages." : ""));
-    $("agent-apt-upgrade").disabled = busy || !agentReady || count === 0 || count > 256;
+    all.disabled = busy || rows.length === 0 || rows.length > maxAPTSelections;
+    setText("apt-selected-count", count + " selected" + (rows.length > maxAPTSelections
+      ? " · Select up to " + maxAPTSelections + " packages." : ""));
+    $("agent-apt-upgrade").disabled = busy || !agentReady || count === 0 || count > maxAPTSelections;
   }
 
   $("apt-select-all").addEventListener("change", (event) => {
-    if (busy || !sameRoute(updates?.target, host) || updates.updates.length > 256) return;
+    if (busy || !sameRoute(updates?.target, host) || updates.updates.length > maxAPTSelections) return;
     selectedAPT.clear();
     if (event.currentTarget.checked) for (const row of updates.updates) selectedAPT.add(aptKey(row));
     drawAPTUpdates();
@@ -210,6 +213,7 @@ export function initializeMaintenance(request, showAssessment) {
 
   function drawAPTAgentReport() {
     const report = sameRoute(aptAgentReport?.target, host) ? aptAgentReport : undefined;
+    drawAPTRequiredUpdates(aptAgentAction ? undefined : report);
     show("apt-agent-result", Boolean(aptAgentAction || report));
     const list = $("apt-agent-installed-list");
     list.replaceChildren();
@@ -284,6 +288,37 @@ export function initializeMaintenance(request, showAssessment) {
       list.append(row);
     }
   }
+
+  function requiredAPTSelection(report) {
+    const scope = report?.receipt?.scope;
+    if (report?.advisory_fix || scope?.plan_changed || !scope?.additional?.length || !sameRoute(updates?.target, host)) return [];
+    const selected = [...scope.selected, ...scope.additional];
+    const available = new Set(updates.updates.map(aptKey));
+    return selected.length <= maxAPTSelections && selected.every((pkg) => available.has(aptKey(pkg))) ? selected : [];
+  }
+
+  function drawAPTRequiredUpdates(report) {
+    const additional = report?.receipt?.scope?.additional || [];
+    show("apt-required-updates", additional.length > 0);
+    const button = $("review-apt-required");
+    button.disabled = busy;
+    show("review-apt-required", requiredAPTSelection(report).length > 0);
+    setText("apt-required-summary", additional.length + (additional.length === 1 ? " additional update required by APT" : " additional updates required by APT"));
+    $("apt-required-list").replaceChildren(...additional.map((pkg) => element("li",
+      pkg.package + ":" + pkg.architecture + " → " + pkg.candidate)));
+  }
+
+  $("review-apt-required").addEventListener("click", () => {
+    if (busy || !agentReady || !sameRoute(aptAgentReport?.target, host)) return;
+    const selection = requiredAPTSelection(aptAgentReport);
+    if (!selection.length) return;
+    selectedAPT.clear();
+    for (const pkg of selection) selectedAPT.add(aptKey(pkg));
+    $("apt-override-phasing").checked = Boolean(aptAgentReport.receipt.override_phasing);
+    $("apt-updates-filter").value = "";
+    drawAPTUpdates();
+    $("agent-apt-upgrade").focus();
+  });
 
   function advisoryResult(verification) {
     const text = {
@@ -840,7 +875,8 @@ export function initializeMaintenance(request, showAssessment) {
   }
 
   function drawHostAgent() {
-    show("host-agent-panel", Boolean(host));
+    show("open-host-agent", Boolean(host));
+    $("open-host-agent").disabled = busy || !host;
     show("install-host-agent", Boolean(host));
     show("reenroll-host-agent", Boolean(host?.registration && !agentReady));
     setText("install-host-agent", agentReady ? "Update agent" : "Install agent");
@@ -852,8 +888,12 @@ export function initializeMaintenance(request, showAssessment) {
     drawAPTSelection();
     $("agent-apt-refresh").disabled = busy || !agentReady;
     $("agent-latest").disabled = busy || !agentReady;
-    setText("host-agent-status", agentReady ? "Enrolled for updates" : "Install once to enable updates from the browser.");
+    setText("host-agent-status", host ? host.id + " · " + (agentReady ? "Enrolled for updates" : "Agent not enrolled") : "");
   }
+
+  $("open-host-agent").addEventListener("click", () => {
+    if (host && !busy) hostAgentDialog.showModal();
+  });
 
   function startAgentAction(action, fields, title, effect) {
     if (!host || busy) return;
@@ -866,13 +906,15 @@ export function initializeMaintenance(request, showAssessment) {
   }
 
   $("install-host-agent").addEventListener("click", () => {
-    if (!host) return;
+    if (!host || busy) return;
+    hostAgentDialog.close();
     startAgentAction("agent-install", {}, agentReady ? "Update host agent" : "Install host agent",
       "Use administrator sudo on " + host.id + " (" + host.destination +
       ") to install the current agent and authorize its fixed update command.");
   });
   $("reenroll-host-agent").addEventListener("click", () => {
     if (!host?.registration || busy) return;
+    hostAgentDialog.close();
     const route = host.destination + (host.bastion ? " via " + host.bastion : "");
     ask("agent-reenroll", {target: targetOf(host)}, host.id, "Re-enroll existing agent",
       "Replace the existing agent controller key on " + route + " for the same SSH account. The previous controller key will stop working.",
@@ -883,7 +925,7 @@ export function initializeMaintenance(request, showAssessment) {
     const selected = aptSelection().map(({package: name, architecture, candidate}) => ({
       package: name, architecture, candidate,
     }));
-    if (!selected.length || selected.length > 256) return;
+    if (!selected.length || selected.length > maxAPTSelections) return;
     if ($("apt-override-phasing").checked) {
       ask("agent-apt-upgrade-selected", {target: targetOf(host), selected}, undefined,
         "Approve phased update override", "Install the selected versions on " + host.id + " (" + host.destination +
@@ -897,8 +939,14 @@ export function initializeMaintenance(request, showAssessment) {
     startAgentAction("agent-apt-refresh", {}, "Refresh package lists",
       "Refresh the configured APT sources on " + host.id + ".");
   });
-  $("agent-latest").addEventListener("click", () => {
-    if (host) run("agent-latest", {target: targetOf(host)}, [host.id]);
+  $("agent-latest").addEventListener("click", async () => {
+    if (!host || busy) return;
+    const selected = host;
+    hostAgentDialog.close();
+    const job = await run("agent-latest", {target: targetOf(host)}, [host.id]);
+    if (job?.result && !job.error && host === selected && !$("maintenance-page").hidden && !hostAgentDialog.open) {
+      hostAgentDialog.showModal();
+    }
   });
 
   function drawAgentResult(result) {
@@ -1262,7 +1310,8 @@ export function initializeMaintenance(request, showAssessment) {
         }
       }
       if (result) drawAgentResult(result);
-      message(job.error);
+      const installed = (job.action === "agent-install" || job.action === "agent-reenroll") && result?.state === "ready";
+      message(job.error || (installed ? result.detail || "Host agent is ready." : ""));
       return;
     }
     if (result && job.action.startsWith(kind() + "-")) {
@@ -1326,6 +1375,7 @@ export function initializeMaintenance(request, showAssessment) {
       selectedAPT.clear();
       $("apt-override-phasing").checked = false;
       drawAPTUpdates();
+      drawAPTAgentReport();
       message("");
     } else if (job.action === "apt-fix-check" && result) {
       showFix(result);

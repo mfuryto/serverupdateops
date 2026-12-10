@@ -266,16 +266,20 @@ Architecture: amd64
 Maintainer: Synthetic fixture <fixture@example.invalid>
 Description: ServerUpdateOps dependency fixture
 DATA
-for followup_version in 1.0 2.0; do
-  mkdir -p "$fixture/followup-$followup_version/DEBIAN"
-  chmod 0755 "$fixture/followup-$followup_version" "$fixture/followup-$followup_version/DEBIAN"
-  sed -e 's/serverupdateops-agent-dependency/serverupdateops-agent-followup/' \
-    -e "s/^Version:.*/Version: $followup_version/" "$fixture/dependency-package/DEBIAN/control" > "$fixture/followup-$followup_version/DEBIAN/control"
+for followup_part in followup followup-lib; do
+  for followup_version in 1.0 2.0; do
+    directory="$fixture/$followup_part-$followup_version"
+    mkdir -p "$directory/DEBIAN"
+    chmod 0755 "$directory" "$directory/DEBIAN"
+    sed -e "s/serverupdateops-agent-dependency/serverupdateops-agent-$followup_part/" \
+      -e "s/^Version:.*/Version: $followup_version/" "$fixture/dependency-package/DEBIAN/control" > "$directory/DEBIAN/control"
+  done
+  dpkg-deb --root-owner-group --build "$fixture/$followup_part-1.0" "$fixture/$followup_part-before.deb"
+  mv "$fixture/$followup_part-2.0" "$fixture/$followup_part-package"
 done
-dpkg-deb --root-owner-group --build "$fixture/followup-1.0" "$fixture/followup-before.deb"
-mv "$fixture/followup-2.0" "$fixture/followup-package"
+printf '%s\n' 'Depends: serverupdateops-agent-followup-lib (>= 2.0)' >> "$fixture/followup-package/DEBIAN/control"
 : > "$agent_repo/$agent_packages"
-for part in selected dependency followup; do
+for part in selected dependency followup followup-lib; do
   archive="$fixture/$part.deb"
   dpkg-deb --root-owner-group --build "$fixture/$part-package" "$archive"
   {
@@ -313,7 +317,7 @@ if [ -e /etc/apt/sources.list ]; then mv /etc/apt/sources.list /etc/apt/serverup
 printf '%s\n' 'deb [arch=amd64 signed-by=$fixture_root/fixture.asc] file:$fixture_root/agent $agent_suite main' > /etc/apt/sources.list.d/agent.list
 printf '%s\n' 'APT::Machine-ID "0123456789abcdef0123456789abcdef";' > /etc/apt/apt.conf.d/99-serverupdateops-fixture
 dpkg -i '$fixture_root/rollout-1.0.deb'
-dpkg -i '$fixture_root/followup-before.deb'
+dpkg -i '$fixture_root/followup-before.deb' '$fixture_root/followup-lib-before.deb'
 DATA
 
 cat > "$fixture/user-data" <<DATA
@@ -355,6 +359,8 @@ seed_file() {
   seed_file "$fixture/dependency.deb" "$fixture_root/agent/pool/dependency.deb"
   seed_file "$fixture/followup.deb" "$fixture_root/agent/pool/followup.deb"
   seed_file "$fixture/followup-before.deb" "$fixture_root/followup-before.deb"
+  seed_file "$fixture/followup-lib.deb" "$fixture_root/agent/pool/followup-lib.deb"
+  seed_file "$fixture/followup-lib-before.deb" "$fixture_root/followup-lib-before.deb"
   seed_file "$fixture/rollout-1.0.deb" "$fixture_root/rollout-1.0.deb"
   printf 'services: {}\n' > "$fixture/compose.yaml"
   seed_file "$fixture/compose.yaml" "$fixture_root/compose.yaml"

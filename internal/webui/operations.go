@@ -567,6 +567,7 @@ var updateErrors = []error{
 	app.ErrAgentNotEnrolled,
 	errAPTAgentReport,
 	errAgentSelectionProtocol,
+	errAgentLargeSelectionProtocol,
 	errAgentOverrideProtocol,
 	errAgentFixProtocol,
 	errAgentCandidateDrift,

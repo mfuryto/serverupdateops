@@ -32,11 +32,18 @@ type aptChange struct {
 }
 
 type aptResult struct {
-	State           string       `json:"state"`
-	Packages        []aptChange  `json:"packages,omitempty"`
-	ServiceCheck    string       `json:"service_check,omitempty"`
-	Skipped         []aptSkipped `json:"skipped,omitempty"`
-	OverridePhasing bool         `json:"override_phasing,omitempty"`
+	State           string          `json:"state"`
+	Packages        []aptChange     `json:"packages,omitempty"`
+	ServiceCheck    string          `json:"service_check,omitempty"`
+	Skipped         []aptSkipped    `json:"skipped,omitempty"`
+	OverridePhasing bool            `json:"override_phasing,omitempty"`
+	Scope           *aptScopeReview `json:"scope,omitempty"`
+}
+
+type aptScopeReview struct {
+	Selected    []agentwire.APTSelection `json:"selected"`
+	Additional  []agentwire.APTSelection `json:"additional,omitempty"`
+	PlanChanged bool                     `json:"plan_changed,omitempty"`
 }
 
 type aptSkipped struct {
@@ -55,7 +62,18 @@ var aptArchitecture = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 var aptScope = errors.New("APT simulation includes an unapproved package change or a change that could not be verified")
 
 func readAPTPlan(output string) ([]aptChange, error) {
-	return readAPTChanges(output, false, 256)
+	return readAPTChanges(output, false, agentwire.LegacyMaxAPTSelections)
+}
+
+// Budget separately for the selected upgrades and the new dependencies APT
+// may have to install. The exact simulation still validates both categories.
+const maxSelectedAPTChanges = 2 * agentwire.MaxAPTSelections
+
+func readExactAPTPlan(output string, selected bool) ([]aptChange, error) {
+	if !selected {
+		return readAPTPlan(output)
+	}
+	return readAPTChanges(output, true, maxSelectedAPTChanges)
 }
 
 func readAPTChanges(output string, allowNew bool, limit int) ([]aptChange, error) {
@@ -179,13 +197,19 @@ func runAPTWorkflow(ctx context.Context, upgrade bool, selected []agentwire.APTS
 	if err != nil {
 		return aptResult{}, errors.New("APT could not simulate the exact candidate versions")
 	}
-	checked, err := readAPTChanges(last, selected != nil, 256)
+	checked, err := readExactAPTPlan(last, selected != nil)
 	if err != nil {
 		return aptResult{}, fmt.Errorf("APT stopped before installation while checking the exact package versions: %w", err)
 	}
-	if !matchesAPTPlan(plan, checked) {
+	additional, changed := aptPlanDrift(plan, checked)
+	if changed || len(additional) != 0 {
 		if selected != nil {
-			return aptResult{}, errors.New("The selected upgrades affect other installed packages or the plan changed. Check available updates and review the selection")
+			message := "APT requires additional upgrades to installed packages. Review the required updates before retrying"
+			if changed {
+				message = "The approved package versions or installed baseline changed during simulation. Check available updates and review the selection"
+			}
+			return aptResult{State: "blocked_scope", Skipped: skipped, OverridePhasing: overridePhasing,
+				Scope: &aptScopeReview{Selected: aptPlanSelections(plan), Additional: aptPlanSelections(additional), PlanChanged: changed}}, errors.New(message)
 		}
 		return aptResult{}, aptScope
 	}
@@ -241,7 +265,7 @@ func runAPTWorkflow(ctx context.Context, upgrade bool, selected []agentwire.APTS
 }
 
 func validSelection(selected []agentwire.APTSelection) bool {
-	if len(selected) < 1 || len(selected) > 256 {
+	if len(selected) < 1 || len(selected) > agentwire.MaxAPTSelections {
 		return false
 	}
 	seen := map[[2]string]bool{}
@@ -317,14 +341,44 @@ func findAPTSelection(changes []aptChange, pkg agentwire.APTSelection) (aptChang
 	return aptChange{}, false
 }
 
-func matchesAPTPlan(plan, checked []aptChange) bool {
-	actual := make([]aptChange, 0, len(checked))
-	for _, change := range checked {
-		if change.Before != "" {
-			actual = append(actual, change)
-		}
+func aptChangeKey(change aptChange) [2]string {
+	name := strings.TrimSuffix(change.Package, ":"+change.Architecture)
+	return [2]string{name, change.Architecture}
+}
+
+func aptPlanSelections(plan []aptChange) []agentwire.APTSelection {
+	selections := make([]agentwire.APTSelection, 0, len(plan))
+	for _, change := range plan {
+		selections = append(selections, agentwire.APTSelection{Package: aptChangeKey(change)[0], Architecture: change.Architecture, Candidate: change.After})
 	}
-	return slices.Equal(plan, actual)
+	return selections
+}
+
+func aptPlanDrift(plan, checked []aptChange) (additional []aptChange, changed bool) {
+	approved := make(map[[2]string]aptChange, len(plan))
+	for _, change := range plan {
+		approved[aptChangeKey(change)] = change
+	}
+	changed = len(approved) != len(plan)
+	seen := make(map[[2]string]bool, len(checked))
+	for _, change := range checked {
+		key := aptChangeKey(change)
+		if seen[key] {
+			changed = true
+		}
+		seen[key] = true
+		if change.Before == "" {
+			continue
+		}
+		original, accepted := approved[key]
+		if !accepted {
+			additional = append(additional, change)
+			continue
+		}
+		changed = changed || original.Before != change.Before || original.After != change.After
+		delete(approved, key)
+	}
+	return additional, changed || len(approved) > 0
 }
 
 func failedUnits(output string) map[string]bool {

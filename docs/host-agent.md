@@ -1,8 +1,9 @@
 # Host agent
 
 The standalone dashboard can optionally enroll a Debian or Ubuntu server with
-systemd. Select the host in **Updates**, choose **Install agent** and confirm
-with the target administrator's sudo credentials.
+systemd. Select the host, open **Host agent** at the top of **Updates**, then
+choose **Install agent** and confirm with the target administrator's sudo
+credentials.
 The dashboard detects the target's Linux CPU and userspace bit width over
 SSH. It supports `amd64`, `arm64` and 32-bit ARMv6 or later. A matching client
 can supply its own static executable. For other architectures, put static
@@ -28,11 +29,15 @@ configure OpenSSH key or certificate authentication on the client.
 After signing in to the dashboard, choose the update action to start it.
 
 - In **APT packages**, check available updates and select individual packages
-  or use **Select all candidates**. **Update selected packages** refreshes
+  or use **Select all candidates** for up to 512 packages per operation.
+  **Update selected packages** refreshes
   configured sources, simulates the selected exact versions, applies the
   eligible upgrades and verifies installed versions and dpkg audit. APT may
   install required new dependencies. Removals, changes to held packages and
-  upgrades to unselected installed packages are blocked. The receipt shows
+  upgrades to unselected installed packages are blocked. If the simulation
+  requires other installed packages to be upgraded, the result lists their
+  exact versions. Use **Include required updates in selection** to review a
+  new selection before starting another update. The receipt shows
   why APT skipped selected packages and reports newly failed systemd units
   when that evidence is available. The dashboard refreshes the candidate
   list and keeps the date and versions from the last verified installation.

@@ -3,6 +3,7 @@ package webui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -42,13 +43,13 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 	}{operationPasswords: passwords}
 	limit := int64(4096)
 	if action == "agent-apt-upgrade-selected" {
-		limit += 256 * 480
+		limit += agentwire.MaxAPTSelections * 480
 	}
 	if !readOperationJSON(w, r, limit, &input) {
 		return nil, false
 	}
-	if action == "agent-apt-upgrade-selected" && (len(input.Selected) == 0 || len(input.Selected) > 256) {
-		http.Error(w, "Select between 1 and 256 package updates.", http.StatusBadRequest)
+	if action == "agent-apt-upgrade-selected" && (len(input.Selected) == 0 || len(input.Selected) > agentwire.MaxAPTSelections) {
+		http.Error(w, fmt.Sprintf("Select between 1 and %d package updates.", agentwire.MaxAPTSelections), http.StatusBadRequest)
 		return nil, false
 	}
 	if input.ApprovePhasingOverride && action != "agent-apt-upgrade-selected" {
@@ -127,7 +128,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 		case "agent-install", "agent-reenroll", "agent-state":
 			var version string
 			err := client.Call(ctx, "ping", nil, &version)
-			if (err != nil || version != agentwire.ProtocolV9) && install {
+			if (err != nil || version != agentwire.ProtocolV10) && install {
 				bootstrap := ssh.InstallHostAgent
 				if reenroll {
 					bootstrap = ssh.ReenrollHostAgent
@@ -140,7 +141,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			if err != nil {
 				return nil, err
 			}
-			if !supportedAgent(version) || (install && version != agentwire.ProtocolV9) {
+			if !supportedAgent(version) || (install && version != agentwire.ProtocolV10) {
 				return nil, discovery.ErrAgentUnavailable
 			}
 			if install && !enrolled.Installed {
@@ -172,7 +173,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			if err := client.Call(ctx, "ping", nil, &protocol); err != nil {
 				return nil, err
 			}
-			if protocol != agentwire.ProtocolV8 && protocol != agentwire.ProtocolV9 {
+			if protocol != agentwire.ProtocolV8 && protocol != agentwire.ProtocolV9 && protocol != agentwire.ProtocolV10 {
 				return nil, errAgentFixProtocol
 			}
 			pinned, err := ssh.PinHostKey(key)
@@ -212,6 +213,9 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			if !supportedAgent(protocol) || protocol == agentwire.ProtocolV1 {
 				return nil, errAgentSelectionProtocol
 			}
+			if len(input.Selected) > agentwire.LegacyMaxAPTSelections && protocol != agentwire.ProtocolV10 {
+				return nil, errAgentLargeSelectionProtocol
+			}
 			command := agentwire.APTUpgradeSelected
 			if input.ApprovePhasingOverride {
 				if protocol == agentwire.ProtocolV2 {
@@ -239,7 +243,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 func supportedAgent(protocol string) bool {
 	switch protocol {
 	case agentwire.ProtocolV1, agentwire.ProtocolV2, agentwire.ProtocolV3, agentwire.ProtocolV4,
-		agentwire.ProtocolV5, agentwire.ProtocolV6, agentwire.ProtocolV7, agentwire.ProtocolV8, agentwire.ProtocolV9:
+		agentwire.ProtocolV5, agentwire.ProtocolV6, agentwire.ProtocolV7, agentwire.ProtocolV8, agentwire.ProtocolV9, agentwire.ProtocolV10:
 		return true
 	default:
 		return false
@@ -247,6 +251,7 @@ func supportedAgent(protocol string) bool {
 }
 
 var errAgentSelectionProtocol = errors.New("Choose Update agent before upgrading selected packages on this server.")
+var errAgentLargeSelectionProtocol = fmt.Errorf("Choose Update agent before installing more than %d selected packages on this server.", agentwire.LegacyMaxAPTSelections)
 var errAgentOverrideProtocol = errors.New("Choose Update agent before overriding phased updates on this server.")
 var errAgentFixProtocol = errors.New("Choose Update agent before applying an advisory fix from this screen.")
 

@@ -40,6 +40,7 @@ export function initializeMaintenance(request, showAssessment) {
   let helperSetup;
   let agentReady = false;
   let aptAgentAction = "";
+  let aptProgress;
   let aptAgentReport;
   const selectedAPT = new Set();
   let dockerIssuer = "";
@@ -196,13 +197,25 @@ export function initializeMaintenance(request, showAssessment) {
     show("apt-agent-result", Boolean(aptAgentAction || report));
     const list = $("apt-agent-installed-list");
     list.replaceChildren();
+    show("apt-agent-progress", Boolean(aptAgentAction));
     if (aptAgentAction || !report) {
       show("apt-agent-installed", false);
       show("apt-agent-installed-at", false);
       show("apt-agent-result-detail", false);
-      setText("apt-agent-result-status", aptAgentAction !== "agent-apt-refresh"
-        ? "APT is refreshing sources, installing eligible updates, and verifying installed versions."
-        : "APT is refreshing package lists.");
+      const stage = {
+        connecting: "Connecting to the host agent…",
+        agent_running: "APT is running on the server…",
+        refreshing: "Refreshing package lists from configured sources…",
+        checking: "Checking the selected versions and simulating the changes…",
+        installing: "Downloading and installing packages…",
+        verifying: "Verifying installed versions and checking for newly failed services…",
+        reloading: "Checking for remaining package updates…",
+      }[aptProgress?.stage] || "Waiting for the update to start…";
+      if ($("apt-agent-result-status").textContent !== stage) setText("apt-agent-result-status", stage);
+      const since = Date.parse(aptProgress?.started_at);
+      const seconds = Math.max(0, Math.floor((Date.now() - since) / 1000));
+      setText("apt-agent-elapsed", Number.isFinite(seconds)
+        ? Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0") + " elapsed" : "");
       return;
     }
 
@@ -1177,9 +1190,19 @@ export function initializeMaintenance(request, showAssessment) {
 
   async function watch(job) {
     while (job.running) {
+      if (sameRoute(job.apt_progress?.target, host)) {
+        aptAgentAction = job.action;
+        aptProgress = job.apt_progress;
+        drawAPTAgentReport();
+      }
       const id = job.id;
       await new Promise((resolve) => setTimeout(resolve, 800));
-      job = await request("/api/maintenance/operation");
+      try {
+        job = await request("/api/maintenance/operation");
+      } catch (error) {
+        if (!aptAgentAction) throw error;
+        throw new Error("Live status was interrupted. The update may still be running. Open Last operation or check Last agent update.");
+      }
       if (job.id !== id) {
         throw new Error("The last operation changed in another tab. Check rollout history or open the reference again.");
       }
@@ -1214,6 +1237,7 @@ export function initializeMaintenance(request, showAssessment) {
     } finally {
       if (aptAgentAction === action) {
         aptAgentAction = "";
+        aptProgress = undefined;
         drawAPTAgentReport();
       }
       setBusy(false);
@@ -1229,10 +1253,7 @@ export function initializeMaintenance(request, showAssessment) {
       const scope = job.action.split("-")[0];
       show("last-update-operation", Boolean(job.id));
       if (job.id && (job.running || openCompleted)) {
-        if (job.running && (job.action === "agent-apt-upgrade" || job.action === "agent-apt-upgrade-selected" || job.action === "agent-apt-refresh")) {
-          aptAgentAction = job.action;
-          drawAPTAgentReport();
-        }
+        if (job.running && sameRoute(job.apt_progress?.target, host)) selectWorkflow("apt", "packages");
         if (scope !== "agent") selectWorkflow(scope, viewForAction(job.action));
         if (job.running) message("Operation in progress…");
         await watch(job);
@@ -1244,6 +1265,7 @@ export function initializeMaintenance(request, showAssessment) {
     } finally {
       if (aptAgentAction) {
         aptAgentAction = "";
+        aptProgress = undefined;
         selectedAPT.clear();
         drawAPTAgentReport();
       }
@@ -1525,6 +1547,7 @@ export function initializeMaintenance(request, showAssessment) {
         selectedAPT.clear();
         $("apt-override-phasing").checked = false;
         aptAgentAction = "";
+        aptProgress = undefined;
         agentReady = false;
         show("agent-result", false);
         clearDockerReview();

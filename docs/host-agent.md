@@ -30,6 +30,9 @@ After signing in to the dashboard, choose the update action to start it.
   why APT skipped selected packages and reports newly failed systemd units
   when that evidence is available. The dashboard refreshes the candidate
   list and keeps the date and versions from the last verified installation.
+  The progress indicator shows elapsed time and the last stage reported by
+  the agent. Choose **Update agent** to get stage details from an older host
+  agent. The installation receipt confirms the result.
   To include upgrades waiting for phased rollout, select **Include updates
   waiting for phased rollout** and approve the displayed package versions.
   The exception applies to that operation. The receipt records it.

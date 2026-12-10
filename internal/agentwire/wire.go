@@ -26,10 +26,29 @@ const (
 	ProtocolV4 = "serverupdateops-agent-v4"
 	ProtocolV5 = "serverupdateops-agent-v5"
 	ProtocolV6 = "serverupdateops-agent-v6"
+	ProtocolV7 = "serverupdateops-agent-v7"
 
 	APTUpgradeSelected        = "apt-upgrade-selected"
 	APTUpgradeOverridePhasing = "apt-upgrade-override-phasing"
 )
+
+type APTStage string
+
+const (
+	APTRefreshing APTStage = "refreshing"
+	APTChecking   APTStage = "checking"
+	APTInstalling APTStage = "installing"
+	APTVerifying  APTStage = "verifying"
+)
+
+func (stage APTStage) Valid() bool {
+	switch stage {
+	case APTRefreshing, APTChecking, APTInstalling, APTVerifying:
+		return true
+	default:
+		return false
+	}
+}
 
 type APTSelection struct {
 	Package      string `json:"package"`

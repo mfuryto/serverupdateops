@@ -63,6 +63,7 @@ func (d *dashboard) recordAgentAPT(ctx context.Context, target app.PlanTarget, c
 	if err != nil {
 		report.Error = updateError(err)
 	}
+	reportAPTProgress(ctx, target, "reloading")
 	updates, checkErr := readAPTUpdates(ctx, target, client)
 	if checkErr != nil {
 		report.CheckError = updateError(checkErr)

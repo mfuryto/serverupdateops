@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -251,7 +252,7 @@ func verifyVMHostAgent(t *testing.T, ctx, passwordContext context.Context, ssh d
 	if err := ssh.InstallHostAgentBinary(passwordContext, destination, "", key, secret, file); err != nil {
 		t.Fatalf("update host agent using existing enrollment: %v", err)
 	}
-	if err := client.Call(ctx, "ping", nil, &protocol); err != nil || protocol != agentwire.ProtocolV6 {
+	if err := client.Call(ctx, "ping", nil, &protocol); err != nil || protocol != agentwire.ProtocolV7 {
 		t.Fatalf("updated host agent protocol: %q (%v)", protocol, err)
 	}
 	wrong := client
@@ -294,7 +295,7 @@ func verifyVMHostAgent(t *testing.T, ctx, passwordContext context.Context, ssh d
 		t.Fatal("old enrollment key still works after re-enrollment")
 	}
 	client = next
-	if err := client.Call(ctx, "ping", nil, &protocol); err != nil || protocol != agentwire.ProtocolV6 {
+	if err := client.Call(ctx, "ping", nil, &protocol); err != nil || protocol != agentwire.ProtocolV7 {
 		t.Fatalf("new enrollment did not authenticate: %q (%v)", protocol, err)
 	}
 	t.Log("verified re-enrollment requires sudo and idle agent state, and rotates the controller key")
@@ -321,12 +322,18 @@ func verifyVMHostAgent(t *testing.T, ctx, passwordContext context.Context, ssh d
 		t.Fatalf("agent did not defer the phased package by default: %+v (%v)", result, err)
 	}
 	result = aptReceipt{}
+	var stages []agentwire.APTStage
+	client.APTProgress = func(stage agentwire.APTStage) { stages = append(stages, stage) }
 	if err := client.Call(ctx, agentwire.APTUpgradeOverridePhasing, selection, &result); err != nil || result.State != "verified" || !result.OverridePhasing ||
 		len(result.Packages) != 2 ||
 		result.Packages[0].Package != "serverupdateops-agent-dependency" || result.Packages[0].Before != "" || result.Packages[0].After != "1.0" ||
 		result.Packages[1].Package != "serverupdateops-rollout-fixture" || result.Packages[1].Before != "1.0" || result.Packages[1].After != "2.0" {
 		t.Fatalf("agent did not refresh, apply and verify the signed APT fixture: %+v (%v)", result, err)
 	}
+	if !slices.ContainsFunc(stages, agentwire.APTStage.Valid) {
+		t.Fatalf("agent did not report a live APT stage while applying the fixture: %v", stages)
+	}
+	t.Logf("observed live APT stages: %v", stages)
 	after, err := client.ListAPTUpdates(ctx, destination, "")
 	if err != nil {
 		t.Fatalf("reread the package list after agent upgrade: %v", err)

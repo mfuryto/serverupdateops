@@ -86,7 +86,7 @@ func dispatch(ctx context.Context, store local.Store, req agentwire.Request) age
 		return failure(err.Error())
 	}
 	if !mutate {
-		return execute(ctx, req)
+		return execute(ctx, req, func(agentwire.APTStage) {})
 	}
 	record := job{Request: req, Response: agentwire.Response{State: "running"}, Started: time.Now().UTC()}
 	start := false
@@ -171,7 +171,13 @@ func Worker(ctx context.Context, id string) error {
 		}
 		ctx, cancel := context.WithTimeout(ctx, 26*time.Minute)
 		defer cancel()
-		record.Response = execute(ctx, record.Request)
+		report := func(stage agentwire.APTStage) {
+			data, _ := json.Marshal(stage)
+			record.Response.Data = data
+			// A status write must not interrupt an authorized package operation.
+			_ = store.WithLock(false, func(tx local.Tx) error { return writeJob(tx, record) })
+		}
+		record.Response = execute(ctx, record.Request, report)
 		return store.WithLock(false, func(tx local.Tx) error { return writeJob(tx, record) })
 	})
 }
@@ -264,21 +270,21 @@ func requestKind(req agentwire.Request) (bool, error) {
 	}
 }
 
-func execute(ctx context.Context, req agentwire.Request) agentwire.Response {
+func execute(ctx context.Context, req agentwire.Request, report func(agentwire.APTStage)) agentwire.Response {
 	transport := discovery.LocalAgentDocker()
 	var result any
 	var err error
 	switch req.Action {
 	case "ping":
-		return success(agentwire.ProtocolV6)
+		return success(agentwire.ProtocolV7)
 	case "apt-refresh", "apt-upgrade":
-		result, err = runAPT(ctx, req.Action == "apt-upgrade")
+		result, err = runAPTWorkflow(ctx, req.Action == "apt-upgrade", nil, false, report)
 	case agentwire.APTUpgradeSelected, agentwire.APTUpgradeOverridePhasing:
 		var selected []agentwire.APTSelection
 		if agentwire.Decode(req.Data, &selected) != nil || !validSelection(selected) {
 			return failure(agentwire.ErrRequest.Error())
 		}
-		result, err = runAPTWorkflow(ctx, true, selected, req.Action == agentwire.APTUpgradeOverridePhasing)
+		result, err = runAPTWorkflow(ctx, true, selected, req.Action == agentwire.APTUpgradeOverridePhasing, report)
 	case "docker-inventory":
 		snapshot, inspectErr := transport.InspectDocker(ctx, "", "")
 		for i := range snapshot.Containers {

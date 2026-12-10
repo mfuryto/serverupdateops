@@ -81,6 +81,10 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 		return nil, false
 	}
 	return func(ctx context.Context) (any, error) {
+		aptAction := action == "agent-apt-refresh" || action == "agent-apt-upgrade" || action == "agent-apt-upgrade-selected"
+		if aptAction {
+			reportAPTProgress(ctx, input.Target, "connecting")
+		}
 		host, err := d.reviewedMaintenanceHost(input.Target)
 		if err != nil {
 			return nil, err
@@ -97,12 +101,21 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			return nil, err
 		}
 		client := discovery.AgentClient{SSH: ssh, Destination: host.Destination, Bastion: host.Bastion, HostKey: key, Key: enrolled.Key}
+		if aptAction {
+			client.APTProgress = func(stage agentwire.APTStage) {
+				if stage == "" {
+					reportAPTProgress(ctx, input.Target, "agent_running")
+					return
+				}
+				reportAPTProgress(ctx, input.Target, string(stage))
+			}
+		}
 		result := agentUpdateResult{Target: input.Target}
 		switch action {
 		case "agent-install", "agent-reenroll", "agent-state":
 			var version string
 			err := client.Call(ctx, "ping", nil, &version)
-			if (err != nil || version != agentwire.ProtocolV6) && install {
+			if (err != nil || version != agentwire.ProtocolV7) && install {
 				bootstrap := ssh.InstallHostAgent
 				if reenroll {
 					bootstrap = ssh.ReenrollHostAgent
@@ -115,9 +128,9 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			if err != nil {
 				return nil, err
 			}
-			if version != agentwire.ProtocolV6 && (install ||
+			if version != agentwire.ProtocolV7 && (install ||
 				(version != agentwire.ProtocolV1 && version != agentwire.ProtocolV2 && version != agentwire.ProtocolV3 &&
-					version != agentwire.ProtocolV4 && version != agentwire.ProtocolV5)) {
+					version != agentwire.ProtocolV4 && version != agentwire.ProtocolV5 && version != agentwire.ProtocolV6)) {
 				return nil, discovery.ErrAgentUnavailable
 			}
 			if install && !enrolled.Installed {
@@ -139,12 +152,12 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			if err := client.Call(ctx, "ping", nil, &protocol); err != nil {
 				return nil, err
 			}
-			if protocol != agentwire.ProtocolV2 && protocol != agentwire.ProtocolV3 && protocol != agentwire.ProtocolV4 && protocol != agentwire.ProtocolV5 && protocol != agentwire.ProtocolV6 {
+			if protocol != agentwire.ProtocolV2 && protocol != agentwire.ProtocolV3 && protocol != agentwire.ProtocolV4 && protocol != agentwire.ProtocolV5 && protocol != agentwire.ProtocolV6 && protocol != agentwire.ProtocolV7 {
 				return nil, errAgentSelectionProtocol
 			}
 			command := agentwire.APTUpgradeSelected
 			if input.ApprovePhasingOverride {
-				if protocol != agentwire.ProtocolV3 && protocol != agentwire.ProtocolV4 && protocol != agentwire.ProtocolV5 && protocol != agentwire.ProtocolV6 {
+				if protocol == agentwire.ProtocolV2 {
 					return nil, errAgentOverrideProtocol
 				}
 				command = agentwire.APTUpgradeOverridePhasing

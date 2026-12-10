@@ -119,13 +119,9 @@ func readAPTChanges(output string, allowNew bool, limit int) ([]aptChange, error
 	return result, nil
 }
 
-func runAPT(ctx context.Context, upgrade bool) (aptResult, error) {
-	return runAPTWorkflow(ctx, upgrade, nil, false)
-}
-
 const includePhasedUpdates = "APT::Get::Always-Include-Phased-Updates=true"
 
-func runAPTWorkflow(ctx context.Context, upgrade bool, selected []agentwire.APTSelection, overridePhasing bool) (aptResult, error) {
+func runAPTWorkflow(ctx context.Context, upgrade bool, selected []agentwire.APTSelection, overridePhasing bool, report func(agentwire.APTStage)) (aptResult, error) {
 	flags := []string{"-o", "APT::Get::AllowUnauthenticated=false", "-o", "Acquire::AllowInsecureRepositories=false",
 		"-o", "Acquire::AllowDowngradeToInsecureRepositories=false", "-o", "DPkg::Lock::Timeout=30",
 		"-o", "APT::Ignore-Hold=false", "-o", "APT::Get::allow-change-held-packages=false",
@@ -133,12 +129,14 @@ func runAPTWorkflow(ctx context.Context, upgrade bool, selected []agentwire.APTS
 	apt := func(args ...string) (string, error) {
 		return commandOutput(ctx, "/usr/bin/apt-get", append(append([]string(nil), flags...), args...)...)
 	}
+	report(agentwire.APTRefreshing)
 	if _, err := apt("-o", "APT::Update::Error-Mode=any", "update"); err != nil {
 		return aptResult{}, errors.New("APT could not refresh all package sources. Check the server's configured repositories and connectivity")
 	}
 	if !upgrade {
 		return aptResult{State: "refreshed"}, nil
 	}
+	report(agentwire.APTChecking)
 	if output, err := commandOutput(ctx, "/usr/bin/dpkg", "--audit"); err != nil || strings.TrimSpace(output) != "" {
 		return aptResult{}, errors.New("APT upgrade blocked by the existing dpkg state")
 	}
@@ -191,9 +189,11 @@ func runAPTWorkflow(ctx context.Context, upgrade bool, selected []agentwire.APTS
 		return aptResult{}, aptScope
 	}
 	before, beforeErr := commandOutput(ctx, "/usr/bin/systemctl", "--failed", "--plain", "--no-legend", "--no-pager")
+	report(agentwire.APTInstalling)
 	if _, err := apt(append([]string{"-y"}, args...)...); err != nil {
 		return aptResult{}, errors.New("APT did not complete. Inspect dpkg and the server's APT history before retrying")
 	}
+	report(agentwire.APTVerifying)
 	for _, change := range checked {
 		output, err := commandOutput(ctx, "/usr/bin/dpkg-query", "-W", "-f=${Status}\t${Version}", "--", change.Package)
 		if err != nil || output != "install ok installed\t"+change.After {

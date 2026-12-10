@@ -252,7 +252,7 @@ func verifyVMHostAgent(t *testing.T, ctx, passwordContext context.Context, ssh d
 	if err := ssh.InstallHostAgentBinary(passwordContext, destination, "", key, secret, file); err != nil {
 		t.Fatalf("update host agent using existing enrollment: %v", err)
 	}
-	if err := client.Call(ctx, "ping", nil, &protocol); err != nil || protocol != agentwire.ProtocolV8 {
+	if err := client.Call(ctx, "ping", nil, &protocol); err != nil || protocol != agentwire.ProtocolV9 {
 		t.Fatalf("updated host agent protocol: %q (%v)", protocol, err)
 	}
 	wrong := client
@@ -295,7 +295,7 @@ func verifyVMHostAgent(t *testing.T, ctx, passwordContext context.Context, ssh d
 		t.Fatal("old enrollment key still works after re-enrollment")
 	}
 	client = next
-	if err := client.Call(ctx, "ping", nil, &protocol); err != nil || protocol != agentwire.ProtocolV8 {
+	if err := client.Call(ctx, "ping", nil, &protocol); err != nil || protocol != agentwire.ProtocolV9 {
 		t.Fatalf("new enrollment did not authenticate: %q (%v)", protocol, err)
 	}
 	t.Log("verified re-enrollment requires sudo and idle agent state, and rotates the controller key")
@@ -353,16 +353,23 @@ func verifyVMHostAgent(t *testing.T, ctx, passwordContext context.Context, ssh d
 		t.Fatalf("agent did not report a live APT stage while applying the fixture: %v", stages)
 	}
 	t.Logf("observed live APT stages: %v", stages)
+	result = aptReceipt{}
+	followup := []agentwire.APTSelection{{Package: "serverupdateops-agent-followup", Architecture: "amd64", Candidate: "2.0"}}
+	if err := client.Call(ctx, agentwire.APTUpgradeSelected, followup, &result); err != nil || result.State != "verified" ||
+		len(result.Packages) != 1 || result.Packages[0].Package != followup[0].Package ||
+		result.Packages[0].Before != "1.0" || result.Packages[0].After != "2.0" {
+		t.Fatalf("the next APT selection did not produce its own verified receipt: %+v (%v)", result, err)
+	}
 	after, err := client.ListAPTUpdates(ctx, destination, "")
 	if err != nil {
 		t.Fatalf("reread the package list after agent upgrade: %v", err)
 	}
 	for _, candidate := range after.Updates {
-		if candidate.Package == "serverupdateops-rollout-fixture" {
+		if candidate.Package == "serverupdateops-rollout-fixture" || candidate.Package == followup[0].Package {
 			t.Fatalf("verified upgrade is still listed as available: %+v", candidate)
 		}
 	}
-	t.Log("verified sudo enrollment, agent authentication, and signed APT refresh and upgrade with a durable result")
+	t.Log("verified two consecutive signed APT updates with separate durable receipts")
 }
 
 func verifyVMDockerAccess(t *testing.T, ctx, passwordContext context.Context, ssh discovery.SSH) {

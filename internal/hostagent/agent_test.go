@@ -38,3 +38,40 @@ func TestAgentDoesNotRelaunchRecordedOrConcurrentMutation(t *testing.T) {
 		t.Fatalf("concurrent mutation was not blocked: %+v", reply)
 	}
 }
+
+func TestNextWorkerWaitsForPreviousWorkerToReleaseLock(t *testing.T) {
+	store := local.Store(filepath.Join(t.TempDir(), "agent"))
+	id := strings.Repeat("b", 64)
+	record := job{Request: agentwire.Request{ID: id, Action: "ping"},
+		Response: agentwire.Response{State: "running"}, Started: time.Now()}
+	if err := store.WithLock(true, func(tx local.Tx) error { return writeJob(tx, record) }); err != nil {
+		t.Fatal(err)
+	}
+	result := make(chan error, 1)
+	workerLock := local.Store(filepath.Join(string(store), "worker"))
+	if err := workerLock.WithLock(true, func(local.Tx) error {
+		go func() { result <- runWorker(t.Context(), store, id) }()
+		select {
+		case err := <-result:
+			t.Errorf("next worker exited while the previous worker held the lock: %v", err)
+		case <-time.After(100 * time.Millisecond):
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if t.Failed() {
+		return
+	}
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("next worker did not finish after the previous worker released the lock")
+	}
+	if reply := status(store, id); reply.State != "ok" {
+		t.Fatalf("next worker did not save a completed receipt: %+v", reply)
+	}
+}

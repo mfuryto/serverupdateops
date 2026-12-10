@@ -149,7 +149,10 @@ func Worker(ctx context.Context, id string) error {
 	if os.Geteuid() != 0 || !agentwire.Token(id) {
 		return agentwire.ErrRequest
 	}
-	store := local.Store(agentwire.State)
+	return runWorker(ctx, local.Store(agentwire.State), id)
+}
+
+func runWorker(ctx context.Context, store local.Store, id string) error {
 	var record job
 	if err := store.WithLock(false, func(tx local.Tx) error {
 		var err error
@@ -161,8 +164,9 @@ func Worker(ctx context.Context, id string) error {
 	if record.Response.State != "running" {
 		return agentwire.ErrRequest
 	}
-	// Serialize workers even if systemd was asked to start the same job twice.
-	return local.Store(filepath.Join(agentwire.State, "worker")).TryLock(true, func(local.Tx) error {
+	// A new job can be accepted just after the previous receipt is saved,
+	// while its worker is still releasing this lock. Wait for the handoff.
+	return local.Store(filepath.Join(string(store), "worker")).WithLock(true, func(local.Tx) error {
 		if err := store.WithLock(false, func(tx local.Tx) error {
 			var err error
 			record, err = readJob(tx, id)
@@ -277,7 +281,7 @@ func execute(ctx context.Context, req agentwire.Request, report func(agentwire.A
 	var err error
 	switch req.Action {
 	case "ping":
-		return success(agentwire.ProtocolV8)
+		return success(agentwire.ProtocolV9)
 	case "apt-refresh", "apt-upgrade":
 		result, err = runAPTWorkflow(ctx, req.Action == "apt-upgrade", nil, false, report)
 	case agentwire.APTUpgradeSelected, agentwire.APTUpgradeOverridePhasing:

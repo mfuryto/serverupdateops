@@ -266,8 +266,16 @@ Architecture: amd64
 Maintainer: Synthetic fixture <fixture@example.invalid>
 Description: ServerUpdateOps dependency fixture
 DATA
+for version in 1.0 2.0; do
+  mkdir -p "$fixture/followup-$version/DEBIAN"
+  chmod 0755 "$fixture/followup-$version" "$fixture/followup-$version/DEBIAN"
+  sed -e 's/serverupdateops-agent-dependency/serverupdateops-agent-followup/' \
+    -e "s/^Version:.*/Version: $version/" "$fixture/dependency-package/DEBIAN/control" > "$fixture/followup-$version/DEBIAN/control"
+done
+dpkg-deb --root-owner-group --build "$fixture/followup-1.0" "$fixture/followup-before.deb"
+mv "$fixture/followup-2.0" "$fixture/followup-package"
 : > "$agent_repo/$agent_packages"
-for part in selected dependency; do
+for part in selected dependency followup; do
   archive="$fixture/$part.deb"
   dpkg-deb --root-owner-group --build "$fixture/$part-package" "$archive"
   {
@@ -305,6 +313,7 @@ if [ -e /etc/apt/sources.list ]; then mv /etc/apt/sources.list /etc/apt/serverup
 printf '%s\n' 'deb [arch=amd64 signed-by=$fixture_root/fixture.asc] file:$fixture_root/agent $agent_suite main' > /etc/apt/sources.list.d/agent.list
 printf '%s\n' 'APT::Machine-ID "0123456789abcdef0123456789abcdef";' > /etc/apt/apt.conf.d/99-serverupdateops-fixture
 dpkg -i '$fixture_root/rollout-1.0.deb'
+dpkg -i '$fixture_root/followup-before.deb'
 DATA
 
 cat > "$fixture/user-data" <<DATA
@@ -344,6 +353,8 @@ seed_file() {
   seed_file "$agent_repo/InRelease" "$fixture_root/agent/dists/$agent_suite/InRelease"
   seed_file "$fixture/selected.deb" "$fixture_root/agent/pool/selected.deb"
   seed_file "$fixture/dependency.deb" "$fixture_root/agent/pool/dependency.deb"
+  seed_file "$fixture/followup.deb" "$fixture_root/agent/pool/followup.deb"
+  seed_file "$fixture/followup-before.deb" "$fixture_root/followup-before.deb"
   seed_file "$fixture/rollout-1.0.deb" "$fixture_root/rollout-1.0.deb"
   printf 'services: {}\n' > "$fixture/compose.yaml"
   seed_file "$fixture/compose.yaml" "$fixture_root/compose.yaml"

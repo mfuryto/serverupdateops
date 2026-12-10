@@ -270,7 +270,7 @@ func execute(ctx context.Context, req agentwire.Request) agentwire.Response {
 	var err error
 	switch req.Action {
 	case "ping":
-		return success(agentwire.ProtocolV5)
+		return success(agentwire.ProtocolV6)
 	case "apt-refresh", "apt-upgrade":
 		result, err = runAPT(ctx, req.Action == "apt-upgrade")
 	case agentwire.APTUpgradeSelected, agentwire.APTUpgradeOverridePhasing:

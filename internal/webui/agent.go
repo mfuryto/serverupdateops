@@ -102,7 +102,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 		case "agent-install", "agent-reenroll", "agent-state":
 			var version string
 			err := client.Call(ctx, "ping", nil, &version)
-			if (err != nil || version != agentwire.ProtocolV5) && install {
+			if (err != nil || version != agentwire.ProtocolV6) && install {
 				bootstrap := ssh.InstallHostAgent
 				if reenroll {
 					bootstrap = ssh.ReenrollHostAgent
@@ -115,8 +115,9 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			if err != nil {
 				return nil, err
 			}
-			if version != agentwire.ProtocolV5 && (install ||
-				(version != agentwire.ProtocolV1 && version != agentwire.ProtocolV2 && version != agentwire.ProtocolV3 && version != agentwire.ProtocolV4)) {
+			if version != agentwire.ProtocolV6 && (install ||
+				(version != agentwire.ProtocolV1 && version != agentwire.ProtocolV2 && version != agentwire.ProtocolV3 &&
+					version != agentwire.ProtocolV4 && version != agentwire.ProtocolV5)) {
 				return nil, discovery.ErrAgentUnavailable
 			}
 			if install && !enrolled.Installed {
@@ -138,12 +139,12 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			if err := client.Call(ctx, "ping", nil, &protocol); err != nil {
 				return nil, err
 			}
-			if protocol != agentwire.ProtocolV2 && protocol != agentwire.ProtocolV3 && protocol != agentwire.ProtocolV4 && protocol != agentwire.ProtocolV5 {
+			if protocol != agentwire.ProtocolV2 && protocol != agentwire.ProtocolV3 && protocol != agentwire.ProtocolV4 && protocol != agentwire.ProtocolV5 && protocol != agentwire.ProtocolV6 {
 				return nil, errAgentSelectionProtocol
 			}
 			command := agentwire.APTUpgradeSelected
 			if input.ApprovePhasingOverride {
-				if protocol != agentwire.ProtocolV3 && protocol != agentwire.ProtocolV4 && protocol != agentwire.ProtocolV5 {
+				if protocol != agentwire.ProtocolV3 && protocol != agentwire.ProtocolV4 && protocol != agentwire.ProtocolV5 && protocol != agentwire.ProtocolV6 {
 					return nil, errAgentOverrideProtocol
 				}
 				command = agentwire.APTUpgradeOverridePhasing

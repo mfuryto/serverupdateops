@@ -4,6 +4,7 @@ umask 077
 
 case "${1:-}" in
   debian)
+    os=debian
     base=https://cloud.debian.org/images/cloud/bookworm/latest
     image=debian-12-genericcloud-amd64.qcow2
     manifest=SHA512SUMS
@@ -16,6 +17,7 @@ case "${1:-}" in
     distribution=bookworm-security
     ;;
   ubuntu)
+    os=ubuntu
     base=https://cloud-images.ubuntu.com/releases/noble/release
     image=ubuntu-24.04-server-cloudimg-amd64.img
     manifest=SHA256SUMS
@@ -27,7 +29,20 @@ case "${1:-}" in
     codename=noble
     distribution=noble-security
     ;;
-  *) printf 'Usage: %s debian|ubuntu\n' "$0" >&2; exit 2 ;;
+  jammy)
+    os=ubuntu
+    base=https://cloud-images.ubuntu.com/releases/jammy/release
+    image=ubuntu-22.04-server-cloudimg-amd64.img
+    manifest=SHA256SUMS
+    checksum=sha256sum
+    version=22.04
+    origin=Ubuntu
+    label=Ubuntu
+    suite=jammy-security
+    codename=jammy
+    distribution=jammy-security
+    ;;
+  *) printf 'Usage: %s debian|ubuntu|jammy\n' "$0" >&2; exit 2 ;;
 esac
 
 fixture=$(mktemp -d)
@@ -376,7 +391,7 @@ qemu-system-x86_64 -accel "$accel" -m 2048 -smp 2 -nodefaults \
   -device virtio-net-pci,netdev=net,mac=52:54:00:12:34:56 \
   > "$fixture/qemu.log" 2>&1 &
 qemu_pid=$!
-if ! SERVERUPDATEOPS_VM_CONFIG="$fixture/ssh_config" SERVERUPDATEOPS_VM_OS="$1" \
+if ! SERVERUPDATEOPS_VM_CONFIG="$fixture/ssh_config" SERVERUPDATEOPS_VM_OS="$os" \
   SERVERUPDATEOPS_VM_VERSION="$version" SERVERUPDATEOPS_VM_HOST_KEY="$host_public" \
   SERVERUPDATEOPS_VM_QUALIFICATION="$fixture/qualification.tar.gz" \
   SERVERUPDATEOPS_VM_AGENT="$fixture/host-agent" SERVERUPDATEOPS_VM_AGENT_PREVIOUS="$fixture/host-agent-v1" \

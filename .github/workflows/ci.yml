@@ -74,7 +74,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        distro: [debian, ubuntu]
+        distro: [debian, ubuntu, jammy]
     env:
       GOTOOLCHAIN: local
     steps:

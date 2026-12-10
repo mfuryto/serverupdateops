@@ -42,3 +42,28 @@ func TestSelectedAPTPlanAllowsNewDependenciesOnly(t *testing.T) {
 		t.Fatal("accepted package removal")
 	}
 }
+
+func TestAPTPlanAcceptsIntermediateDependencyNotes(t *testing.T) {
+	const output = "2 upgraded, 0 newly installed, 0 to remove and 50 not upgraded.\n" +
+		"Inst fixture-lib [1.0] (2.0 Ubuntu:22.04/jammy-updates [amd64]) [fixture-app:amd64 ]\n" +
+		"Inst fixture-app [1.0] (2.0 Ubuntu:22.04/jammy-updates [amd64])\n" +
+		"Conf fixture-lib (2.0 Ubuntu:22.04/jammy-updates [amd64]) [fixture-app:amd64 ]\n" +
+		"Conf fixture-app (2.0 Ubuntu:22.04/jammy-updates [amd64])\n"
+	changes, err := readAPTChanges(output, true, 256)
+	if err != nil || len(changes) != 2 {
+		t.Fatalf("APT dependency notes hid a complete plan: %+v (%v)", changes, err)
+	}
+	for _, invalid := range []string{
+		strings.Replace(output, "Conf fixture-app (2.0 Ubuntu:22.04/jammy-updates [amd64])", "Conf fixture-app broken", 1),
+		strings.Replace(output, "Conf fixture-app (2.0", "Conf fixture-app (3.0", 1),
+		strings.Replace(output, "Conf fixture-app (2.0 Ubuntu:22.04/jammy-updates [amd64])",
+			"Conf fixture-app (2.0 Ubuntu:22.04/jammy-updates [arm64])", 1),
+	} {
+		if _, err := readAPTChanges(invalid, true, 256); err == nil {
+			t.Fatalf("accepted an unverifiable configuration: %s", invalid)
+		}
+	}
+	if matchesAPTPlan(changes[:1], changes) {
+		t.Fatal("accepted an unselected installed upgrade")
+	}
+}

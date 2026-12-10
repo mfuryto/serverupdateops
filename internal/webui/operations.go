@@ -35,9 +35,10 @@ type operation struct {
 }
 
 type operations struct {
-	mu   sync.Mutex
-	last operation
-	done chan struct{}
+	mu           sync.Mutex
+	last         operation
+	done         chan struct{}
+	dockerAccess *dockerAccessReview
 }
 
 func (o *operations) current() operation {
@@ -115,6 +116,7 @@ func (d *dashboard) maintenance(w http.ResponseWriter, r *http.Request, action s
 		}
 		return
 	case "vendor-detect", "vendor-refresh", "apt-helper-install", "apt-helper-setup", "apt-list-updates", "apt-fix-check", "apt-fix-plan", "docker-inventory", "docker-compare", "docker-find-tags", "docker-plan", "docker-approve",
+		"docker-access-review", "docker-access-grant",
 		"docker-start", "docker-reconcile", "docker-show", "apt-plan", "apt-show", "apt-approve", "apt-preview", "apt-start",
 		"apt-status", "apt-reconcile", "apt-continue", "compose-register", "compose-plan", "compose-show",
 		"compose-approve", "compose-start", "compose-status", "compose-reconcile", "compose-rollback":
@@ -137,7 +139,7 @@ func (d *dashboard) maintenance(w http.ResponseWriter, r *http.Request, action s
 		return
 	}
 	switch action {
-	case "docker-approve", "docker-start", "apt-approve", "apt-start", "apt-continue", "apt-helper-install", "compose-register", "compose-plan",
+	case "docker-approve", "docker-start", "docker-access-grant", "apt-approve", "apt-start", "apt-continue", "apt-helper-install", "compose-register", "compose-plan",
 		"compose-approve", "compose-start", "compose-rollback":
 		headers := r.Header.Values("X-ServerUpdateOps-Maintenance")
 		if d.maintenanceCode == "" || len(headers) != 1 ||
@@ -210,6 +212,8 @@ func (d *dashboard) prepareAction(w http.ResponseWriter, r *http.Request, action
 		return d.prepareAPTFix(w, r, action, passwords)
 	case "docker-inventory", "docker-compare", "docker-find-tags":
 		return d.prepareDockerUpdates(w, r, action, passwords)
+	case "docker-access-review", "docker-access-grant":
+		return d.prepareDockerAccess(w, r, action, passwords)
 	case "docker-plan", "docker-approve", "docker-start", "docker-reconcile", "docker-show":
 		return d.prepareDockerRollout(w, r, action, passwords)
 	}
@@ -470,6 +474,12 @@ var updateErrors = []error{
 	discovery.ErrPackage,
 	discovery.ErrDockerClient,
 	discovery.ErrDockerDaemon,
+	discovery.ErrDockerAccessSetup,
+	discovery.ErrDockerAccessDrift,
+	discovery.ErrDockerAccessSudo,
+	discovery.ErrDockerAccessCheck,
+	errDockerAccessReview,
+	errDockerAccessKey,
 	discovery.ErrDockerLimit,
 	discovery.ErrDockerStale,
 	app.ErrDockerPlatform,

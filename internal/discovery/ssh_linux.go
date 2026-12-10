@@ -81,7 +81,7 @@ func (s SSH) runSSH(ctx context.Context, destination, bastion, command, input st
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	args := s.arguments(binary, destination, bastion, command, input != "")
+	args := s.arguments(binary, destination, bastion, command, input != "" || elevation != nil)
 	password := routePassword(ctx, destination, bastion)
 	env := append(os.Environ(), "LC_ALL=C")
 	if len(password.SSH) != 0 {

@@ -195,10 +195,12 @@
             <h2>Docker images used by containers</h2>
             <button id="list-docker-images" class="primary" type="button">Load container images</button>
             <p id="docker-images-status" class="muted" role="status" hidden></p>
-            <details>
+            <details id="docker-access-panel">
               <summary>Docker access on the target</summary>
-              <p>From the registered SSH account on the target, run <code>docker --host unix:///var/run/docker.sock version</code> without sudo. Both Client and Server should be shown.</p>
-              <p>A target administrator must authorize access. Access to the system Docker socket grants root-equivalent privileges.</p>
+              <p>Use the selected server's verified SSH key from Inventory. To add the SSH account to the local <code>docker</code> group, the target's sudo policy must authorize the change.</p>
+              <button id="review-docker-access" class="secondary" type="button">Check Docker access</button>
+              <p id="docker-access-status" role="status" hidden></p>
+              <button id="grant-docker-access" class="danger" type="button" hidden>Review and grant Docker access</button>
             </details>
             <div id="docker-images-view" class="table-scroll" tabindex="0" aria-label="Docker container images" hidden>
               <table>
@@ -418,7 +420,7 @@
     <p id="password-help" class="muted">Check the exact SSH route for each password. Leave a field blank to use the configured authentication for that server.</p>
     <form id="password-form" autocomplete="off">
       <div id="password-routes"></div>
-      <label class="password-choice"><input id="remember-passwords" type="checkbox"> Remember these passwords in this tab for 10 minutes</label>
+      <label id="remember-password-option" class="password-choice"><input id="remember-passwords" type="checkbox"> Remember these passwords in this tab for 10 minutes</label>
       <p id="password-status" class="notice" role="status" hidden></p>
       <div class="dialog-actions">
         <button id="add-password-route" class="secondary" type="button">Add another server</button>

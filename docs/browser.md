@@ -146,6 +146,30 @@ reporting success. A helper installation does not authorize a package update.
 
 ## Check Docker images
 
+For a system Docker socket denied to the registered SSH account, open
+**Docker access on the target → Check Docker access**. This uses the verified
+Ed25519 host key saved under **Inventory → Edit server**. The access check
+shows the login account and offers a separate grant only when the account
+and Docker group are local and the root-owned socket is writable by that
+group.
+
+**Review and grant Docker access** shows the destination and account. Confirm
+the exact reference and enter the maintenance code, then supply the sudo
+password if the target requires it. The review is valid for five minutes and
+can authorize one attempt. The target's sudo policy must already authorize
+the fixed command. For a local operator named `maintenance`, the narrow rule is:
+
+```sudoers
+maintenance ALL=(root) PASSWD: /usr/sbin/usermod -aG docker -- maintenance
+```
+
+The command appends membership in the existing `docker` group. Membership
+grants root-equivalent privileges. Only authorize accounts intended to have
+that access. The dashboard checks the account again before issuing the command
+and verifies group membership and Docker access without sudo in a fresh SSH
+session. If verification is uncertain, check access again. Docker rollout
+plans retain their separate approval.
+
 Open **Updates → Docker images** and choose **Load container images**. This
 lists the configured images of running and stopped containers, including
 standalone Docker containers. Select **Check image**, review the registry

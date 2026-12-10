@@ -144,6 +144,12 @@ export function initializeMaintenance(request, showAssessment) {
     show("docker-plan-prerequisite", false);
   }
 
+  function clearDockerReview() {
+    dockerRecord = undefined;
+    show("docker-rollout-review", false);
+    show("docker-rollout-actions", false);
+  }
+
   function drawDockerInventory() {
     const active = sameRoute(dockerInventory?.target, host);
     const list = $("docker-images-list");
@@ -169,6 +175,7 @@ export function initializeMaintenance(request, showAssessment) {
       button.addEventListener("click", () => {
         dockerSelection = entry;
         clearDockerComparison();
+        clearDockerReview();
         const fields = form("docker-compare-form");
         fields.namedItem("image").value = entry.suggested || "";
         fields.namedItem("token-origin").value = "";
@@ -366,6 +373,7 @@ export function initializeMaintenance(request, showAssessment) {
     dockerAccessNeeded = false;
     dockerAccess = undefined;
     clearDockerComparison();
+    clearDockerReview();
     run("docker-inventory", {target: targetOf(host)}, undefined, [host.id]);
   });
 
@@ -1073,12 +1081,10 @@ export function initializeMaintenance(request, showAssessment) {
         updates = undefined;
         dockerInventory = undefined;
         dockerSelection = undefined;
-        dockerRecord = undefined;
         dockerAccess = undefined;
         dockerAccessNeeded = false;
         helperSetup = undefined;
-        show("docker-rollout-review", false);
-        show("docker-rollout-actions", false);
+        clearDockerReview();
         $("docker-history").replaceChildren();
         clearDockerComparison();
         resetReviews();

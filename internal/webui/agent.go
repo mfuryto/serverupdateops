@@ -23,10 +23,11 @@ type agentUpdateResult struct {
 func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action string, passwords *operationPasswords) (updateAction, bool) {
 	input := struct {
 		*operationPasswords
-		Target      app.PlanTarget           `json:"target"`
-		Container   string                   `json:"container,omitempty"`
-		TokenOrigin string                   `json:"token_origin,omitempty"`
-		Selected    []agentwire.APTSelection `json:"selected,omitempty"`
+		Target                 app.PlanTarget           `json:"target"`
+		Container              string                   `json:"container,omitempty"`
+		TokenOrigin            string                   `json:"token_origin,omitempty"`
+		Selected               []agentwire.APTSelection `json:"selected,omitempty"`
+		ApprovePhasingOverride bool                     `json:"approve_phasing_override,omitempty"`
 	}{operationPasswords: passwords}
 	limit := int64(4096)
 	if action == "agent-apt-upgrade-selected" {
@@ -37,6 +38,10 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 	}
 	if action == "agent-apt-upgrade-selected" && (len(input.Selected) == 0 || len(input.Selected) > 256) {
 		http.Error(w, "Select between 1 and 256 package updates.", http.StatusBadRequest)
+		return nil, false
+	}
+	if input.ApprovePhasingOverride && action != "agent-apt-upgrade-selected" {
+		http.Error(w, "Phasing override requires a selected package update.", http.StatusBadRequest)
 		return nil, false
 	}
 	ssh, ok := d.transport.(discovery.SSH)
@@ -77,7 +82,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 		case "agent-install", "agent-state":
 			var version string
 			err := client.Call(ctx, "ping", nil, &version)
-			if (err != nil || version != agentwire.ProtocolV2) && action == "agent-install" {
+			if (err != nil || version != agentwire.ProtocolV3) && action == "agent-install" {
 				if err := ssh.InstallHostAgent(ctx, host.Destination, host.Bastion, key, enrolled.Key); err != nil {
 					return nil, err
 				}
@@ -86,7 +91,8 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			if err != nil {
 				return nil, err
 			}
-			if version != agentwire.ProtocolV2 && (action == "agent-install" || version != agentwire.ProtocolV1) {
+			if version != agentwire.ProtocolV3 && (action == "agent-install" ||
+				(version != agentwire.ProtocolV1 && version != agentwire.ProtocolV2)) {
 				return nil, discovery.ErrAgentUnavailable
 			}
 			if action == "agent-install" && !enrolled.Installed {
@@ -105,10 +111,17 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			if err := client.Call(ctx, "ping", nil, &protocol); err != nil {
 				return nil, err
 			}
-			if protocol != agentwire.ProtocolV2 {
+			if protocol != agentwire.ProtocolV2 && protocol != agentwire.ProtocolV3 {
 				return nil, errAgentSelectionProtocol
 			}
-			return d.runAgentAPTSelection(ctx, input.Target, client, input.Selected)
+			command := agentwire.APTUpgradeSelected
+			if input.ApprovePhasingOverride {
+				if protocol != agentwire.ProtocolV3 {
+					return nil, errAgentOverrideProtocol
+				}
+				command = agentwire.APTUpgradeOverridePhasing
+			}
+			return d.recordAgentAPT(ctx, input.Target, client, "apt-upgrade", command, input.Selected)
 		case "agent-image-update":
 			return d.runAgentImageUpdate(ctx, host, input.Target, input.Container, client, resolver)
 		default:
@@ -118,6 +131,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 }
 
 var errAgentSelectionProtocol = errors.New("Choose Update agent before upgrading selected packages on this server.")
+var errAgentOverrideProtocol = errors.New("Choose Update agent before overriding phased updates on this server.")
 
 func (d *dashboard) lastAgentUpdate(ctx context.Context, target app.PlanTarget, client discovery.AgentClient) (agentUpdateResult, error) {
 	result := agentUpdateResult{Target: target, State: "complete"}

@@ -229,8 +229,9 @@ DATA
 done
 
 # After the legacy tests, leave only a signed local repository containing
-# the real, inert fixture upgrade. No public upstream is reachable by the guest.
-agent_repo="$fixture/agent/dists/$distribution"
+# the inert, phased fixture upgrade. No public upstream is reachable by the guest.
+agent_suite=agent-fixture
+agent_repo="$fixture/agent/dists/$agent_suite"
 mkdir -p "$agent_repo/main/binary-amd64"
 agent_packages=main/binary-amd64/Packages
 cp -a "$fixture/package-2.0" "$fixture/selected-package"
@@ -250,10 +251,12 @@ for part in selected dependency; do
   dpkg-deb --root-owner-group --build "$fixture/$part-package" "$archive"
   {
     cat "$fixture/$part-package/DEBIAN/control"
+    if [[ "$part" == selected ]]; then printf '%s\n' 'Phased-Update-Percentage: 0'; fi
     printf 'Filename: pool/%s.deb\nSize: %s\nSHA256: %s\n\n' "$part" "$(wc -c < "$archive")" "$(sha256sum "$archive" | cut -d' ' -f1)"
   } >> "$agent_repo/$agent_packages"
 done
-sed '/^SHA256:$/,$d' "$fixture/fresh/dists/$distribution/Release" > "$agent_repo/Release"
+sed -e '/^SHA256:$/,$d' -e "s/^Suite:.*/Suite: $agent_suite/" -e "s/^Codename:.*/Codename: $agent_suite/" \
+  "$fixture/fresh/dists/$distribution/Release" > "$agent_repo/Release"
 agent_packages_sha=$(sha256sum "$agent_repo/$agent_packages" | cut -d' ' -f1)
 agent_packages_size=$(wc -c < "$agent_repo/$agent_packages")
 printf 'SHA256:\n %s %s %s\n' "$agent_packages_sha" "$agent_packages_size" "$agent_packages" >> "$agent_repo/Release"
@@ -264,7 +267,8 @@ set -eu
 mv /etc/apt/sources.list.d /etc/apt/serverupdateops-fixture-sources
 mkdir /etc/apt/sources.list.d
 if [ -e /etc/apt/sources.list ]; then mv /etc/apt/sources.list /etc/apt/serverupdateops-fixture.list; fi
-printf '%s\n' 'deb [arch=amd64 signed-by=$fixture_root/fixture.asc] file:$fixture_root/agent $distribution main' > /etc/apt/sources.list.d/agent.list
+printf '%s\n' 'deb [arch=amd64 signed-by=$fixture_root/fixture.asc] file:$fixture_root/agent $agent_suite main' > /etc/apt/sources.list.d/agent.list
+printf '%s\n' 'APT::Machine-ID "0123456789abcdef0123456789abcdef";' > /etc/apt/apt.conf.d/99-serverupdateops-fixture
 dpkg -i '$fixture_root/rollout-1.0.deb'
 DATA
 
@@ -301,8 +305,8 @@ seed_file() {
   seed_file "$fixture/docker.socket" /etc/systemd/system/serverupdateops-docker.socket
   seed_file "$fixture/docker@.service" /etc/systemd/system/serverupdateops-docker@.service
   seed_file "$fixture/agent-setup" /usr/libexec/serverupdateops-agent-test-fixture 0755
-  seed_file "$agent_repo/$agent_packages" "$fixture_root/agent/dists/$distribution/$agent_packages"
-  seed_file "$agent_repo/InRelease" "$fixture_root/agent/dists/$distribution/InRelease"
+  seed_file "$agent_repo/$agent_packages" "$fixture_root/agent/dists/$agent_suite/$agent_packages"
+  seed_file "$agent_repo/InRelease" "$fixture_root/agent/dists/$agent_suite/InRelease"
   seed_file "$fixture/selected.deb" "$fixture_root/agent/pool/selected.deb"
   seed_file "$fixture/dependency.deb" "$fixture_root/agent/pool/dependency.deb"
   seed_file "$fixture/rollout-1.0.deb" "$fixture_root/rollout-1.0.deb"

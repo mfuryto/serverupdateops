@@ -106,6 +106,8 @@ export function initializeMaintenance(request, showAssessment) {
     const rows = sameRoute(updates?.target, host) ? updates.updates : [];
     const count = aptSelection().length;
     show("apt-selection", agentReady && rows.length > 0);
+    show("apt-phasing-choice", agentReady && rows.length > 0);
+    $("apt-override-phasing").disabled = busy || !agentReady;
     show("apt-package-selection", agentReady);
     show("apt-package-action", !agentReady);
     const all = $("apt-select-all");
@@ -222,6 +224,7 @@ export function initializeMaintenance(request, showAssessment) {
     }
     const detail = [
       report.error,
+      receipt?.override_phasing ? "Phased rollout was overridden for this selection." : "",
       ...(receipt?.skipped || []).map((pkg) => pkg.package + " (" + pkg.architecture + "): " + ({
         held: "held on the server.",
         phased: "waiting for phased rollout.",
@@ -607,11 +610,17 @@ export function initializeMaintenance(request, showAssessment) {
   });
   $("agent-apt-upgrade").addEventListener("click", () => {
     if (!host) return;
-    const selected = aptSelection();
-    if (!selected.length || selected.length > 256) return;
-    startAgentAction("agent-apt-upgrade-selected", {selected: selected.map(({package: name, architecture, candidate}) => ({
+    const selected = aptSelection().map(({package: name, architecture, candidate}) => ({
       package: name, architecture, candidate,
-    }))}, "Update selected packages", "");
+    }));
+    if (!selected.length || selected.length > 256) return;
+    if ($("apt-override-phasing").checked) {
+      ask("agent-apt-upgrade-selected", {target: targetOf(host), selected}, undefined,
+        "Approve phased update override", "Install the selected versions on " + host.id + " (" + host.destination +
+        ") even if APT is still phasing them in. Phasing limits exposure to regressions.", false, [host.id]);
+      return;
+    }
+    run("agent-apt-upgrade-selected", {target: targetOf(host), selected}, [host.id]);
   });
   $("agent-apt-refresh").addEventListener("click", () => {
     if (!host) return;
@@ -910,6 +919,7 @@ export function initializeMaintenance(request, showAssessment) {
         if (job.action !== "agent-apt-refresh") aptAgentReport = result;
         updates = result.updates;
         selectedAPT.clear();
+        $("apt-override-phasing").checked = false;
         drawAPTUpdates();
       }
       if (job.action === "agent-apt-refresh") {
@@ -971,6 +981,7 @@ export function initializeMaintenance(request, showAssessment) {
     } else if (job.action === "apt-list-updates" && result) {
       updates = result;
       selectedAPT.clear();
+      $("apt-override-phasing").checked = false;
       drawAPTUpdates();
       message("");
     } else if (job.action === "apt-fix-check" && result) {
@@ -1094,8 +1105,9 @@ export function initializeMaintenance(request, showAssessment) {
 
   function ask(action, input, reference, title, effect, issuer = false, targets) {
     if (busy) return;
-    const acknowledge = ["docker-access-grant", "docker-approve", "docker-start"].includes(action);
-    pending = {action, input, reference, issuer, targets, acknowledge};
+    const phasedUpdate = action === "agent-apt-upgrade-selected";
+    const acknowledge = phasedUpdate || ["docker-access-grant", "docker-approve", "docker-start"].includes(action);
+    pending = {action, input, reference, issuer, targets, acknowledge, phasedUpdate};
     confirmation.reset();
     setText("confirmation-title", title);
     setText("confirmation-effect", effect);
@@ -1105,9 +1117,13 @@ export function initializeMaintenance(request, showAssessment) {
     confirmation.elements.namedItem("confirm").required = Boolean(reference) && !acknowledge;
     show("confirmation-acknowledgement", acknowledge);
     confirmation.elements.namedItem("acknowledge").required = acknowledge;
-    setText("confirmation-acknowledgement-text", action === "docker-access-grant"
-      ? "Grant root-equivalent Docker access to this account."
-      : "I have reviewed this exact container update.");
+    setText("confirmation-acknowledgement-text", phasedUpdate
+      ? "I approve overriding phased rollout for these exact package versions."
+      : action === "docker-access-grant" ? "Grant root-equivalent Docker access to this account."
+        : "I have reviewed this exact container update.");
+    $("confirmation-apt-packages").replaceChildren(...(phasedUpdate ? input.selected.map((pkg) =>
+      element("li", pkg.package + ":" + pkg.architecture + " → " + pkg.candidate)) : []));
+    show("confirmation-apt-packages", phasedUpdate);
     show("confirmation-issuer", issuer);
     dialog.showModal();
     $("confirmation-title").focus();
@@ -1121,7 +1137,7 @@ export function initializeMaintenance(request, showAssessment) {
   });
   submit("maintenance-confirmation", async (fields) => {
     if (!pending) return;
-    const {action, input, reference, issuer, targets, acknowledge} = pending;
+    const {action, input, reference, issuer, targets, acknowledge, phasedUpdate} = pending;
     if (acknowledge && !fields.namedItem("acknowledge").checked) return;
     const confirm = acknowledge ? reference : value(fields, "confirm");
     if (reference && confirm !== reference) {
@@ -1132,6 +1148,10 @@ export function initializeMaintenance(request, showAssessment) {
       return;
     }
     if (reference) input.confirm = confirm;
+    if (phasedUpdate) {
+      input.approve_phasing_override = true;
+      $("apt-override-phasing").checked = false;
+    }
     if (issuer) input.token_origin = value(fields, "token-origin");
     pending = undefined;
     dialog.close();
@@ -1333,6 +1353,7 @@ export function initializeMaintenance(request, showAssessment) {
         helperSetup = undefined;
         aptAgentReport = undefined;
         selectedAPT.clear();
+        $("apt-override-phasing").checked = false;
         aptAgentAction = "";
         agentReady = false;
         show("agent-result", false);

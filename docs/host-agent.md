@@ -30,6 +30,9 @@ After signing in to the dashboard, choose the update action to start it.
   why APT skipped selected packages and reports newly failed systemd units
   when that evidence is available. The dashboard refreshes the candidate
   list and keeps the date and versions from the last verified installation.
+  To include upgrades waiting for phased rollout, select **Include updates
+  waiting for phased rollout** and approve the displayed package versions.
+  The exception applies to that operation. The receipt records it.
 - **Docker images** and **Compose images** list containers through the
   agent. Choose **Update container** or **Update Compose service** on a
   healthy running workload. The controller selects the tracked image,

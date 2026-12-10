@@ -250,7 +250,7 @@ func verifyVMHostAgent(t *testing.T, ctx, passwordContext context.Context, ssh d
 	if err := ssh.InstallHostAgentBinary(passwordContext, destination, "", key, secret, file); err != nil {
 		t.Fatalf("update host agent using existing enrollment: %v", err)
 	}
-	if err := client.Call(ctx, "ping", nil, &protocol); err != nil || protocol != agentwire.ProtocolV2 {
+	if err := client.Call(ctx, "ping", nil, &protocol); err != nil || protocol != agentwire.ProtocolV3 {
 		t.Fatalf("updated host agent protocol: %q (%v)", protocol, err)
 	}
 	wrong := client
@@ -263,7 +263,7 @@ func verifyVMHostAgent(t *testing.T, ctx, passwordContext context.Context, ssh d
 	if output, err := sandboxed.CombinedOutput(); err != nil {
 		t.Fatalf("prepare isolated agent upgrade fixture: %v (%s)", err, output)
 	}
-	var result struct {
+	type aptReceipt struct {
 		State    string `json:"state"`
 		Packages []struct {
 			Package      string `json:"package"`
@@ -272,9 +272,20 @@ func verifyVMHostAgent(t *testing.T, ctx, passwordContext context.Context, ssh d
 			Architecture string `json:"architecture"`
 		} `json:"packages"`
 		ServiceCheck string `json:"service_check"`
+		Skipped      []struct {
+			agentwire.APTSelection
+			Reason string `json:"reason"`
+		} `json:"skipped"`
+		OverridePhasing bool `json:"override_phasing"`
 	}
+	var result aptReceipt
 	selection := []agentwire.APTSelection{{Package: "serverupdateops-rollout-fixture", Architecture: "amd64", Candidate: "2.0"}}
-	if err := client.Call(ctx, "apt-upgrade-selected", selection, &result); err != nil || result.State != "verified" ||
+	if err := client.Call(ctx, agentwire.APTUpgradeSelected, selection, &result); err != nil || result.State != "current" ||
+		len(result.Packages) != 0 || len(result.Skipped) != 1 || result.Skipped[0].Reason != "phased" || result.OverridePhasing {
+		t.Fatalf("agent did not defer the phased package by default: %+v (%v)", result, err)
+	}
+	result = aptReceipt{}
+	if err := client.Call(ctx, agentwire.APTUpgradeOverridePhasing, selection, &result); err != nil || result.State != "verified" || !result.OverridePhasing ||
 		len(result.Packages) != 2 ||
 		result.Packages[0].Package != "serverupdateops-agent-dependency" || result.Packages[0].Before != "" || result.Packages[0].After != "1.0" ||
 		result.Packages[1].Package != "serverupdateops-rollout-fixture" || result.Packages[1].Before != "1.0" || result.Packages[1].After != "2.0" {

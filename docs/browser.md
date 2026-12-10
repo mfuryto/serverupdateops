@@ -90,6 +90,11 @@ and enroll each SSH host key through a trusted channel as described in the
 to configure a nondefault port, key or certificate. Assessments run with an
 ordinary SSH user's permissions.
 
+If **Assessment** reports missing or stale vendor data, use **Fetch vendor
+data and reassess**. The dashboard detects the release, refreshes that
+release's feed on the workstation and reruns the assessment. Kernel settings
+that the SSH account cannot read remain unverified.
+
 ### Use passwords for one operation
 
 Enable **Use passwords for remote actions** in Inventory. Select a server and

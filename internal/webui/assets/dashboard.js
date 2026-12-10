@@ -293,6 +293,7 @@ import { initializeMaintenance } from "/maintenance.js";
     byID("assess").disabled = busy || !selected;
     byID("delete-host").disabled = busy;
     byID("test-ssh").disabled = busy || !selected;
+    byID("fetch-assessment-vendor").disabled = busy || !selected;
     for (const button of byID("findings").querySelectorAll("button")) button.disabled = busy;
     drawInventory();
   }
@@ -576,6 +577,11 @@ import { initializeMaintenance } from "/maintenance.js";
   }
 
   byID("finding-filter").addEventListener("input", drawFindings);
+  byID("fetch-assessment-vendor").addEventListener("click", () => {
+    if (busy || !selected) return;
+    openMaintenance(false);
+    maintenance.refreshVendorFromAssessment();
+  });
 
   function drawReport(report) {
     const packages = report.packages;
@@ -587,7 +593,7 @@ import { initializeMaintenance } from "/maintenance.js";
     let packageNotice = report.package_error || "";
     if (packages && !covered) {
       packageNotice = packages.coverage === "unavailable"
-        ? "No cached vendor data for this release. Fetch data under Updates, then reassess."
+        ? "No vendor data for this release is cached on this workstation. Package findings are unavailable."
         : "This distribution or release is outside the available advisory coverage.";
     } else if (covered) {
       const messages = [];
@@ -599,6 +605,8 @@ import { initializeMaintenance } from "/maintenance.js";
       text("package-evidence", evidence + date + " · " + matched);
     }
     notice("package-notice", packageNotice);
+    show("fetch-assessment-vendor", Boolean(packages && (packages.coverage === "unavailable" ||
+      (covered && packages.freshness !== "fresh"))));
     show("package-counts", Boolean(packages));
     if (packages) {
       text("installed", number(packages.installed_packages));
@@ -618,7 +626,9 @@ import { initializeMaintenance } from "/maintenance.js";
 
     const configuration = report.configuration;
     text("configuration-evidence", configuration ? configuration.profile + " · Observed " + timestamp(configuration.observed_at) : "");
-    notice("configuration-notice", report.configuration_error || "");
+    const denied = configuration?.checks?.some((check) => check.result === "permission_denied");
+    notice("configuration-notice", report.configuration_error ||
+      (denied ? "The SSH account could not read one or more kernel settings. Their values are unverified. This assessment uses the account's ordinary permissions." : ""));
     show("configuration-view", Boolean(configuration));
     const checks = document.createDocumentFragment();
     for (const check of configuration?.checks || []) {

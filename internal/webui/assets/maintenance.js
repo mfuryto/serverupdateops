@@ -1344,7 +1344,7 @@ export function initializeMaintenance(request, showAssessment) {
   $("refresh-vendor").addEventListener("click", () => {
     if (sameRoute(detected, host) && detected.supported) {
       vendorAssessment = undefined;
-      run("vendor-refresh", {host_id: host.id});
+      run("vendor-refresh", {host_id: host.id, registration: host.registration || undefined});
     }
   });
   $("view-vendor-assessment").addEventListener("click", () => {
@@ -1487,6 +1487,14 @@ export function initializeMaintenance(request, showAssessment) {
 
   return {
     resume,
+    async refreshVendorFromAssessment() {
+      if (!host || busy) return;
+      selectWorkflow("vendor");
+      vendorAssessment = undefined;
+      const selected = host;
+      const job = await run("vendor-refresh", {host_id: selected.id, registration: selected.registration || undefined}, [selected.id]);
+      if (host === selected && job?.result?.assessment && !job.error) showAssessment(job.result.assessment);
+    },
     checkFinding(item) {
       if (!host || busy) return;
       selectWorkflow("apt", "plans");

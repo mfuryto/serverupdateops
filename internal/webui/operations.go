@@ -237,7 +237,8 @@ func (d *dashboard) prepareAction(w http.ResponseWriter, r *http.Request, action
 	if action == "vendor-refresh" {
 		input := struct {
 			*operationPasswords
-			HostID string `json:"host_id"`
+			HostID       string `json:"host_id"`
+			Registration string `json:"registration,omitempty"`
 		}{operationPasswords: passwords}
 		if !readOperationJSON(w, r, 1024, &input) {
 			return nil, false
@@ -247,6 +248,9 @@ func (d *dashboard) prepareAction(w http.ResponseWriter, r *http.Request, action
 			return nil, false
 		}
 		return func(ctx context.Context) (any, error) {
+			if err := d.checkHostRegistration(input.HostID, input.Registration); err != nil {
+				return nil, err
+			}
 			return d.refreshVendor(ctx, input.HostID)
 		}, true
 	}

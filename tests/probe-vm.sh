@@ -98,18 +98,24 @@ git archive "$baseline" | tar -xf - -C "$fixture/previous-source"
   CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "$qualification/previous/" \
     ./cmd/serverupdateops ./cmd/serverupdateops-apt-helper
 )
-candidate=$(tests/build-candidate.sh HEAD "$qualification")
-candidate_name=${candidate##*/}
-cp tests/qualify-guest.sh "$qualification/qualify-guest.sh"
-gpg --homedir "$keyring" --batch --export > "$qualification/qualification.gpg"
-(
-  cd "$qualification"
-  sha256sum previous/serverupdateops previous/serverupdateops-apt-helper \
-    "$candidate_name" > SHA256SUMS
-  gpg --homedir "$keyring" --batch --yes --detach-sign --output SHA256SUMS.sig SHA256SUMS
-  tar -czf "$fixture/qualification.tar.gz" -- previous "$candidate_name" \
-    qualification.gpg qualify-guest.sh SHA256SUMS SHA256SUMS.sig
-)
+qualification_archive=
+# Debian and Noble cover the full distribution lifecycle. Jammy runs the
+# native SSH, signed helper, APT rollout and host agent integration checks.
+if [[ "$1" != jammy ]]; then
+  qualification_archive="$fixture/qualification.tar.gz"
+  candidate=$(tests/build-candidate.sh HEAD "$qualification")
+  candidate_name=${candidate##*/}
+  cp tests/qualify-guest.sh "$qualification/qualify-guest.sh"
+  gpg --homedir "$keyring" --batch --export > "$qualification/qualification.gpg"
+  (
+    cd "$qualification"
+    sha256sum previous/serverupdateops previous/serverupdateops-apt-helper \
+      "$candidate_name" > SHA256SUMS
+    gpg --homedir "$keyring" --batch --yes --detach-sign --output SHA256SUMS.sig SHA256SUMS
+    tar -czf "$qualification_archive" -- previous "$candidate_name" \
+      qualification.gpg qualify-guest.sh SHA256SUMS SHA256SUMS.sig
+  )
+fi
 rollout_package=serverupdateops-rollout-fixture
 rollout_service=serverupdateops-fixture.service
 for revision in 1.0 2.0; do
@@ -393,7 +399,7 @@ qemu-system-x86_64 -accel "$accel" -m 2048 -smp 2 -nodefaults \
 qemu_pid=$!
 if ! SERVERUPDATEOPS_VM_CONFIG="$fixture/ssh_config" SERVERUPDATEOPS_VM_OS="$os" \
   SERVERUPDATEOPS_VM_VERSION="$version" SERVERUPDATEOPS_VM_HOST_KEY="$host_public" \
-  SERVERUPDATEOPS_VM_QUALIFICATION="$fixture/qualification.tar.gz" \
+  SERVERUPDATEOPS_VM_QUALIFICATION="$qualification_archive" \
   SERVERUPDATEOPS_VM_AGENT="$fixture/host-agent" SERVERUPDATEOPS_VM_AGENT_PREVIOUS="$fixture/host-agent-v1" \
   SERVERUPDATEOPS_VM_HELPER_FIRST="$fixture/helper-first.json" SERVERUPDATEOPS_VM_HELPER_UPDATE="$fixture/helper-update.json" \
   SERVERUPDATEOPS_VM_ARTIFACT="$artifact" SERVERUPDATEOPS_VM_PASSWORD="$fixture_password" go test -timeout 20m ./cmd/serverupdateops -run '^TestCloudVMProbe$' -v -count=1; then

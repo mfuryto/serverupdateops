@@ -101,6 +101,15 @@ type AgentComposeFiles struct {
 	Files     []string
 }
 
+func (c AgentClient) ListAPTUpdates(ctx context.Context, destination, bastion string) (APTUpdatesSnapshot, error) {
+	if destination != c.Destination || bastion != c.Bastion || rolloutwire.ValidateHostKey(c.HostKey) != nil {
+		return APTUpdatesSnapshot{}, ErrAgentUnavailable
+	}
+	ssh := c.SSH
+	ssh.hostKey = c.HostKey
+	return ssh.ListAPTUpdates(ctx, destination, bastion)
+}
+
 func (c AgentClient) InspectDocker(ctx context.Context, _, _ string) (DockerSnapshot, error) {
 	var result DockerSnapshot
 	err := c.Call(ctx, "docker-inventory", nil, &result)

@@ -2,7 +2,6 @@ package webui
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -91,12 +90,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 		case "agent-latest":
 			return d.lastAgentUpdate(ctx, input.Target, client)
 		case "agent-apt-refresh", "agent-apt-upgrade":
-			var receipt json.RawMessage
-			if err := client.Call(ctx, strings.TrimPrefix(action, "agent-"), nil, &receipt); err != nil {
-				return nil, err
-			}
-			result.State, result.Receipt = "complete", receipt
-			return result, nil
+			return d.runAgentAPT(ctx, input.Target, client, strings.TrimPrefix(action, "agent-"))
 		case "agent-image-update":
 			return d.runAgentImageUpdate(ctx, host, input.Target, input.Container, client, resolver)
 		default:

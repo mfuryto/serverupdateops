@@ -38,6 +38,8 @@ export function initializeMaintenance(request, showAssessment) {
   let dockerAccessNeeded = false;
   let helperSetup;
   let agentReady = false;
+  let aptAgentAction = "";
+  let aptAgentReport;
   let agentAuthorization;
   let agentAuthorizationTimer;
   window.addEventListener("pagehide", () => {
@@ -139,6 +141,60 @@ export function initializeMaintenance(request, showAssessment) {
       });
       if (!agentReady) action.append(button);
       row.append(action);
+      list.append(row);
+    }
+  }
+
+  function drawAPTAgentReport() {
+    const report = sameRoute(aptAgentReport?.target, host) ? aptAgentReport : undefined;
+    show("apt-agent-result", Boolean(aptAgentAction || report));
+    const list = $("apt-agent-installed-list");
+    list.replaceChildren();
+    if (aptAgentAction || !report) {
+      show("apt-agent-installed", false);
+      show("apt-agent-installed-at", false);
+      show("apt-agent-result-detail", false);
+      setText("apt-agent-result-status", aptAgentAction === "agent-apt-upgrade"
+        ? "APT is refreshing sources, installing eligible updates, and verifying installed versions."
+        : "APT is refreshing package lists.");
+      return;
+    }
+
+    const receipt = report.receipt;
+    const verified = receipt?.state === "verified" || receipt?.state === "packages_verified_with_new_failed_services";
+    const packages = (verified ? receipt?.packages : report.last_verified?.receipt?.packages) || [];
+    const remaining = report.updates?.updates?.length;
+    const finished = new Date(report.finished_at).toLocaleString();
+    const counts = (count) => count + (count === 1 ? " package" : " packages");
+    let status;
+    if (report.error) {
+      status = report.action === "apt-upgrade" ? "APT upgrade could not be confirmed" : "APT refresh could not be confirmed";
+    } else if (verified) {
+      status = counts(packages.length) + " updated and verified";
+    } else if (receipt?.state === "current") {
+      status = "No packages were installed";
+    } else {
+      status = "Upgrade finished without an installation receipt";
+    }
+    const detail = [
+      report.error,
+      remaining && receipt?.state === "current"
+        ? "APT still lists " + counts(remaining) + " with newer candidates. APT did not select them for this upgrade."
+        : remaining ? counts(remaining) + " with newer candidates remain." : "",
+      report.check_error ? "The current candidate list could not be refreshed. " + report.check_error : "",
+      receipt?.service_check === "new_failed_units" ? "One or more systemd units are newly failed." : "",
+    ].filter(Boolean).join(" ");
+    setText("apt-agent-result-status", status + " · " + finished);
+    setText("apt-agent-result-detail", detail);
+    show("apt-agent-result-detail", Boolean(detail));
+    show("apt-agent-installed-at", !verified && Boolean(report.last_verified));
+    if (report.last_verified) {
+      setText("apt-agent-installed-at", "Last verified installation · " + new Date(report.last_verified.verified_at).toLocaleString());
+    }
+    show("apt-agent-installed", packages.length > 0);
+    for (const pkg of packages) {
+      const row = element("tr", "");
+      row.append(element("td", pkg.package), element("td", pkg.before), element("td", pkg.after));
       list.append(row);
     }
   }
@@ -795,6 +851,19 @@ export function initializeMaintenance(request, showAssessment) {
 
   async function display(job) {
     const result = job.result;
+    if (job.action === "agent-apt-upgrade" || job.action === "agent-apt-refresh") {
+      if (sameRoute(result?.target, host)) {
+        if (job.action === "agent-apt-upgrade") aptAgentReport = result;
+        updates = result.updates;
+        drawAPTUpdates();
+      }
+      if (job.action === "agent-apt-refresh") {
+        message(job.error || result?.check_error || "Package lists refreshed.");
+      } else {
+        message(result?.error === job.error ? "" : job.error);
+      }
+      return;
+    }
     if (job.action.startsWith("agent-")) {
       if (result) drawAgentResult(result);
       message(job.error);
@@ -900,6 +969,10 @@ export function initializeMaintenance(request, showAssessment) {
 
   async function run(action, input, code, targets) {
     if (busy) return;
+    if (action === "agent-apt-upgrade" || action === "agent-apt-refresh") {
+      aptAgentAction = action;
+      drawAPTAgentReport();
+    }
     setBusy(true);
     const activity = {
       "agent-install": "Installing and verifying the host agent…",
@@ -916,6 +989,10 @@ export function initializeMaintenance(request, showAssessment) {
       if (action.startsWith("agent-") && error.message === "Enter the separate maintenance code.") agentAuthorization = undefined;
       message(error.message);
     } finally {
+      if (aptAgentAction === action) {
+        aptAgentAction = "";
+        drawAPTAgentReport();
+      }
       setBusy(false);
       detectIfNeeded();
     }
@@ -929,6 +1006,10 @@ export function initializeMaintenance(request, showAssessment) {
       const scope = job.action.split("-")[0];
       show("last-update-operation", Boolean(job.id));
       if (job.id && (job.running || openCompleted)) {
+        if (job.running && (job.action === "agent-apt-upgrade" || job.action === "agent-apt-refresh")) {
+          aptAgentAction = job.action;
+          drawAPTAgentReport();
+        }
         if (scope !== "agent") selectWorkflow(scope, viewForAction(job.action));
         if (job.running) message("Operation in progress…");
         await watch(job);
@@ -938,6 +1019,10 @@ export function initializeMaintenance(request, showAssessment) {
     } catch (error) {
       message(error.message);
     } finally {
+      if (aptAgentAction) {
+        aptAgentAction = "";
+        drawAPTAgentReport();
+      }
       setBusy(false);
       detectIfNeeded();
     }
@@ -1196,6 +1281,8 @@ export function initializeMaintenance(request, showAssessment) {
         dockerAccess = undefined;
         dockerAccessNeeded = false;
         helperSetup = undefined;
+        aptAgentReport = undefined;
+        aptAgentAction = "";
         agentReady = false;
         show("agent-result", false);
         clearDockerReview();
@@ -1217,10 +1304,19 @@ export function initializeMaintenance(request, showAssessment) {
           showUpdateView(updateView);
           drawHostAgent();
           drawAPTUpdates();
+          if (!agentReady) return;
+          return request("/api/maintenance/agent-apt-report", targetOf(selected)).then((report) => {
+            if (selected !== host || aptAgentReport || aptAgentAction || !sameRoute(report?.target, host)) return;
+            aptAgentReport = report;
+            if (!updates && report.updates) updates = report.updates;
+            drawAPTUpdates();
+            drawAPTAgentReport();
+          });
         }).catch((error) => message(error.message));
       }
       showUpdateView(updateView);
       drawHostAgent();
+      drawAPTAgentReport();
       $("check-apt-helper").disabled = busy || !host;
       drawAPTUpdates();
       drawDockerInventory();

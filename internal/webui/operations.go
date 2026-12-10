@@ -120,7 +120,7 @@ func (d *dashboard) maintenance(w http.ResponseWriter, r *http.Request, action s
 		}
 		return
 	case "vendor-detect", "vendor-refresh", "apt-helper-install", "apt-helper-setup", "apt-list-updates", "apt-fix-check", "apt-fix-plan", "docker-inventory", "docker-check-update", "docker-compare", "docker-find-tags", "docker-plan", "docker-approve",
-		"docker-access-review", "docker-access-grant", "agent-state", "agent-install", "agent-latest", "agent-apt-refresh", "agent-apt-upgrade", "agent-image-update",
+		"docker-access-review", "docker-access-grant", "agent-state", "agent-install", "agent-latest", "agent-apt-refresh", "agent-apt-upgrade", "agent-apt-report", "agent-image-update",
 		"docker-start", "docker-reconcile", "docker-show", "apt-plan", "apt-show", "apt-approve", "apt-preview", "apt-start",
 		"apt-status", "apt-reconcile", "apt-continue", "compose-register", "compose-plan", "compose-show",
 		"compose-approve", "compose-start", "compose-status", "compose-reconcile", "compose-rollback":
@@ -136,6 +136,10 @@ func (d *dashboard) maintenance(w http.ResponseWriter, r *http.Request, action s
 		return
 	}
 	if !d.authorize(w, r) {
+		return
+	}
+	if action == "agent-apt-report" {
+		d.aptAgentReport(w, r)
 		return
 	}
 	if action == "vendor-detect" {
@@ -511,6 +515,7 @@ var updateErrors = []error{
 	discovery.ErrAgentBinary,
 	discovery.ErrAgentArchitecture,
 	app.ErrAgentNotEnrolled,
+	errAPTAgentReport,
 	discovery.ErrDockerLimit,
 	discovery.ErrDockerStale,
 	app.ErrDockerPlatform,

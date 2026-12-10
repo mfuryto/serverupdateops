@@ -16,6 +16,7 @@ import (
 	"github.com/mfuryto/serverupdateops/internal/agentwire"
 	"github.com/mfuryto/serverupdateops/internal/discovery"
 	"github.com/mfuryto/serverupdateops/internal/intelligence"
+	"github.com/mfuryto/serverupdateops/internal/rolloutwire"
 )
 
 var systemEnv = []string{
@@ -188,6 +189,23 @@ func runAPTWorkflow(ctx context.Context, upgrade bool, selected []agentwire.APTS
 		}
 		return aptResult{}, aptScope
 	}
+	for _, pkg := range selected {
+		if pkg.ArchiveSHA256 == "" {
+			continue
+		}
+		change, installing := findAPTSelection(checked, pkg)
+		if !installing {
+			continue
+		}
+		selector := pkg.Package
+		if pkg.Architecture != "all" {
+			selector += ":" + pkg.Architecture
+		}
+		archive, err := discovery.LocalAgentDocker().APTCandidate(ctx, "", "", selector, change.After, pkg.Architecture)
+		if err != nil || archive.SHA256 != pkg.ArchiveSHA256 {
+			return aptResult{}, errors.New("The reviewed APT archive could not be verified after refreshing package lists. Check the fix again")
+		}
+	}
 	before, beforeErr := commandOutput(ctx, "/usr/bin/systemctl", "--failed", "--plain", "--no-legend", "--no-pager")
 	report(agentwire.APTInstalling)
 	if _, err := apt(append([]string{"-y"}, args...)...); err != nil {
@@ -230,7 +248,8 @@ func validSelection(selected []agentwire.APTSelection) bool {
 	for _, entry := range selected {
 		key := [2]string{entry.Package, entry.Architecture}
 		if strings.Contains(entry.Package, ":") || discovery.ValidatePackage(entry.Package) != nil ||
-			!aptArchitecture.MatchString(entry.Architecture) || !intelligence.ValidVersion(entry.Candidate) || seen[key] {
+			!aptArchitecture.MatchString(entry.Architecture) || !intelligence.ValidVersion(entry.Candidate) || seen[key] ||
+			(entry.ArchiveSHA256 != "" && !rolloutwire.ValidDigest(entry.ArchiveSHA256)) {
 			return false
 		}
 		seen[key] = true

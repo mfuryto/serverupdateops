@@ -36,6 +36,9 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 		Selected               []agentwire.APTSelection `json:"selected,omitempty"`
 		ApprovePhasingOverride bool                     `json:"approve_phasing_override,omitempty"`
 		Confirm                string                   `json:"confirm,omitempty"`
+		Finding                *app.APTFixRequest       `json:"finding,omitempty"`
+		Reviewed               *app.APTFixCheck         `json:"reviewed,omitempty"`
+		ApproveFix             bool                     `json:"approve_fix,omitempty"`
 	}{operationPasswords: passwords}
 	limit := int64(4096)
 	if action == "agent-apt-upgrade-selected" {
@@ -52,6 +55,11 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 		http.Error(w, "Phasing override requires a selected package update.", http.StatusBadRequest)
 		return nil, false
 	}
+	if action == "agent-apt-fix" && (!input.ApproveFix || input.Finding == nil || input.Reviewed == nil ||
+		input.Finding.Target != input.Target || input.Reviewed.Status != "candidate_fixes") {
+		http.Error(w, "Review and approve the exact candidate for this advisory before updating.", http.StatusForbidden)
+		return nil, false
+	}
 	reenroll := action == "agent-reenroll"
 	if reenroll && (input.Target.Registration == "" || input.Target.HostID == "" || input.Confirm != input.Target.HostID) {
 		http.Error(w, "Select a reused Host ID and confirm the exact ID to re-enroll its agent.", http.StatusBadRequest)
@@ -59,6 +67,10 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 	}
 	install := action == "agent-install" || reenroll
 	var resolver registry.Resolver
+	if action == "agent-compose-readiness" && !rolloutwire.ValidDigest(input.Container) {
+		http.Error(w, "Select an observed Compose container.", http.StatusBadRequest)
+		return nil, false
+	}
 	if action == "agent-image-update" {
 		ref, err := registry.ParseReference(input.Image)
 		if !rolloutwire.ValidDigest(input.Container) || err != nil || !registry.ValidDigest(ref.Selector) {
@@ -81,7 +93,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 		return nil, false
 	}
 	return func(ctx context.Context) (any, error) {
-		aptAction := action == "agent-apt-refresh" || action == "agent-apt-upgrade" || action == "agent-apt-upgrade-selected"
+		aptAction := action == "agent-apt-refresh" || action == "agent-apt-upgrade" || action == "agent-apt-upgrade-selected" || action == "agent-apt-fix"
 		if aptAction {
 			reportAPTProgress(ctx, input.Target, "connecting")
 		}
@@ -115,7 +127,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 		case "agent-install", "agent-reenroll", "agent-state":
 			var version string
 			err := client.Call(ctx, "ping", nil, &version)
-			if (err != nil || version != agentwire.ProtocolV7) && install {
+			if (err != nil || version != agentwire.ProtocolV8) && install {
 				bootstrap := ssh.InstallHostAgent
 				if reenroll {
 					bootstrap = ssh.ReenrollHostAgent
@@ -128,9 +140,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			if err != nil {
 				return nil, err
 			}
-			if version != agentwire.ProtocolV7 && (install ||
-				(version != agentwire.ProtocolV1 && version != agentwire.ProtocolV2 && version != agentwire.ProtocolV3 &&
-					version != agentwire.ProtocolV4 && version != agentwire.ProtocolV5 && version != agentwire.ProtocolV6)) {
+			if !supportedAgent(version) || (install && version != agentwire.ProtocolV8) {
 				return nil, discovery.ErrAgentUnavailable
 			}
 			if install && !enrolled.Installed {
@@ -145,14 +155,61 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			return result, nil
 		case "agent-latest":
 			return d.lastAgentUpdate(ctx, input.Target, client)
+		case "agent-compose-readiness":
+			observed, err := observedAgentContainer(ctx, client, input.Container)
+			if err != nil {
+				return nil, err
+			}
+			if err := d.checkAgentComposeFiles(ctx, client, host, observed); err != nil {
+				return nil, err
+			}
+			result.State = "ready"
+			return result, nil
 		case "agent-apt-refresh", "agent-apt-upgrade":
 			return d.runAgentAPT(ctx, input.Target, client, strings.TrimPrefix(action, "agent-"))
+		case "agent-apt-fix":
+			var protocol string
+			if err := client.Call(ctx, "ping", nil, &protocol); err != nil {
+				return nil, err
+			}
+			if protocol != agentwire.ProtocolV8 {
+				return nil, errAgentFixProtocol
+			}
+			pinned, err := ssh.PinHostKey(key)
+			if err != nil {
+				return nil, err
+			}
+			observer, ok := pinned.(app.APTFixTransport)
+			if !ok {
+				return nil, app.ErrFixUnavailable
+			}
+			check, err := d.app.CheckAPTFix(ctx, *input.Finding, true, observer)
+			if err != nil {
+				return nil, err
+			}
+			if check != *input.Reviewed {
+				return nil, app.ErrFixUnavailable
+			}
+			selection := []agentwire.APTSelection{{Package: input.Finding.Package, Architecture: input.Finding.Architecture,
+				Candidate: check.Candidate, ArchiveSHA256: check.Fix.Archive.SHA256}}
+			return d.recordAgentAPTWithVerification(ctx, input.Target, client, "apt-upgrade", agentwire.APTUpgradeSelected, selection,
+				func() aptAdvisoryVerification {
+					reportAPTProgress(ctx, input.Target, "reassessing")
+					verified, err := d.app.CheckAPTFix(ctx, *input.Finding, true, observer)
+					result := aptAdvisoryVerification{Advisory: input.Finding.Advisory, Status: "still_affected"}
+					if err != nil {
+						result.Status = "unverified"
+					} else if verified.Status == "fixed_version_installed" {
+						result.Status, result.Version = verified.Status, verified.Installed
+					}
+					return result
+				})
 		case "agent-apt-upgrade-selected":
 			var protocol string
 			if err := client.Call(ctx, "ping", nil, &protocol); err != nil {
 				return nil, err
 			}
-			if protocol != agentwire.ProtocolV2 && protocol != agentwire.ProtocolV3 && protocol != agentwire.ProtocolV4 && protocol != agentwire.ProtocolV5 && protocol != agentwire.ProtocolV6 && protocol != agentwire.ProtocolV7 {
+			if !supportedAgent(protocol) || protocol == agentwire.ProtocolV1 {
 				return nil, errAgentSelectionProtocol
 			}
 			command := agentwire.APTUpgradeSelected
@@ -179,8 +236,19 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 	}, true
 }
 
+func supportedAgent(protocol string) bool {
+	switch protocol {
+	case agentwire.ProtocolV1, agentwire.ProtocolV2, agentwire.ProtocolV3, agentwire.ProtocolV4,
+		agentwire.ProtocolV5, agentwire.ProtocolV6, agentwire.ProtocolV7, agentwire.ProtocolV8:
+		return true
+	default:
+		return false
+	}
+}
+
 var errAgentSelectionProtocol = errors.New("Choose Update agent before upgrading selected packages on this server.")
 var errAgentOverrideProtocol = errors.New("Choose Update agent before overriding phased updates on this server.")
+var errAgentFixProtocol = errors.New("Choose Update agent before applying an advisory fix from this screen.")
 
 func (d *dashboard) lastAgentUpdate(ctx context.Context, target app.PlanTarget, client discovery.AgentClient) (agentUpdateResult, error) {
 	result := agentUpdateResult{Target: target, State: "complete"}
@@ -253,19 +321,9 @@ var errAgentImageUnverified = errors.New("The current and candidate image could 
 func (d *dashboard) runAgentImageUpdate(ctx context.Context, host app.Host, target app.PlanTarget, container, reviewedImage string,
 	client discovery.AgentClient, resolver registry.Resolver) (agentUpdateResult, error) {
 	result := agentUpdateResult{Target: target, Image: reviewedImage}
-	selected, err := client.InspectDocker(ctx, host.Destination, host.Bastion)
+	observed, err := observedAgentContainer(ctx, client, container)
 	if err != nil {
 		return result, err
-	}
-	var observed discovery.DockerContainer
-	for _, entry := range selected.Containers {
-		if entry.ID == container {
-			observed = entry
-			break
-		}
-	}
-	if observed.ID == "" {
-		return result, app.ErrDockerContainer
 	}
 	result.Workload = observed.Name
 	if observed.ComposeProject != "" {
@@ -331,6 +389,45 @@ func (d *dashboard) runAgentImageUpdate(ctx context.Context, host app.Host, targ
 		return result, rollbackErr
 	}
 	return result, err
+}
+
+func observedAgentContainer(ctx context.Context, client discovery.AgentClient, id string) (discovery.DockerContainer, error) {
+	snapshot, err := client.InspectDocker(ctx, client.Destination, client.Bastion)
+	if err != nil {
+		return discovery.DockerContainer{}, err
+	}
+	for _, entry := range snapshot.Containers {
+		if entry.ID == id {
+			return entry, nil
+		}
+	}
+	return discovery.DockerContainer{}, app.ErrDockerContainer
+}
+
+func (d *dashboard) checkAgentComposeFiles(ctx context.Context, client discovery.AgentClient, host app.Host, observed discovery.DockerContainer) error {
+	if observed.ComposeProject == "" {
+		return app.ErrDockerContainer
+	}
+	projects, err := d.app.ComposeProjects()
+	if err != nil {
+		return err
+	}
+	directory, names := observed.ComposeDirectory, strings.Split(observed.ComposeFiles, ",")
+	for _, project := range projects.Projects {
+		if project.HostID == host.ID && project.HostRegistration == host.Registration && project.Name == observed.ComposeProject {
+			directory = project.Directory
+			names = make([]string, 0, len(project.Files))
+			for _, file := range project.Files {
+				names = append(names, file.Path)
+			}
+			break
+		}
+	}
+	if directory == "" {
+		return errAgentComposePaths
+	}
+	_, err = client.InspectComposeFiles(ctx, host.Destination, host.Bastion, directory, names)
+	return err
 }
 
 func (d *dashboard) ensureAgentComposeProject(ctx context.Context, host app.Host, observed discovery.DockerContainer, client discovery.AgentClient) error {

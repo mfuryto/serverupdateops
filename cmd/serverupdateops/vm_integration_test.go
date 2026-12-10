@@ -252,7 +252,7 @@ func verifyVMHostAgent(t *testing.T, ctx, passwordContext context.Context, ssh d
 	if err := ssh.InstallHostAgentBinary(passwordContext, destination, "", key, secret, file); err != nil {
 		t.Fatalf("update host agent using existing enrollment: %v", err)
 	}
-	if err := client.Call(ctx, "ping", nil, &protocol); err != nil || protocol != agentwire.ProtocolV7 {
+	if err := client.Call(ctx, "ping", nil, &protocol); err != nil || protocol != agentwire.ProtocolV8 {
 		t.Fatalf("updated host agent protocol: %q (%v)", protocol, err)
 	}
 	wrong := client
@@ -295,10 +295,20 @@ func verifyVMHostAgent(t *testing.T, ctx, passwordContext context.Context, ssh d
 		t.Fatal("old enrollment key still works after re-enrollment")
 	}
 	client = next
-	if err := client.Call(ctx, "ping", nil, &protocol); err != nil || protocol != agentwire.ProtocolV7 {
+	if err := client.Call(ctx, "ping", nil, &protocol); err != nil || protocol != agentwire.ProtocolV8 {
 		t.Fatalf("new enrollment did not authenticate: %q (%v)", protocol, err)
 	}
 	t.Log("verified re-enrollment requires sudo and idle agent state, and rotates the controller key")
+	const project = "/opt/serverupdateops-fixture"
+	if files, err := client.InspectComposeFiles(ctx, destination, "", project, []string{project + "/compose.yaml"}); err != nil || len(files.Files) != 1 {
+		t.Fatalf("read protected Compose project files: %+v (%v)", files, err)
+	}
+	writable := project + "/compose-writable.yaml"
+	if _, err := client.InspectComposeFiles(ctx, destination, "", project, []string{writable}); err == nil ||
+		!strings.Contains(err.Error(), writable+" must be owned by root and writable only by root") {
+		t.Fatalf("group-writable Compose file was not identified and blocked: %v", err)
+	}
+	t.Log("verified protected Compose project files and rejection of a group-writable file")
 	fixture("")
 	type aptReceipt struct {
 		State    string `json:"state"`
@@ -322,6 +332,15 @@ func verifyVMHostAgent(t *testing.T, ctx, passwordContext context.Context, ssh d
 		t.Fatalf("agent did not defer the phased package by default: %+v (%v)", result, err)
 	}
 	result = aptReceipt{}
+	selection[0].ArchiveSHA256 = strings.Repeat("0", 64)
+	if err := client.Call(ctx, agentwire.APTUpgradeOverridePhasing, selection, &result); err == nil ||
+		!strings.Contains(err.Error(), "reviewed APT archive could not be verified") {
+		t.Fatalf("agent accepted a different package archive: %+v (%v)", result, err)
+	}
+	selection[0].ArchiveSHA256 = os.Getenv("SERVERUPDATEOPS_VM_SELECTED_SHA256")
+	if selection[0].ArchiveSHA256 == "" {
+		t.Fatal("disposable VM archive digest fixture is missing")
+	}
 	var stages []agentwire.APTStage
 	client.APTProgress = func(stage agentwire.APTStage) { stages = append(stages, stage) }
 	if err := client.Call(ctx, agentwire.APTUpgradeOverridePhasing, selection, &result); err != nil || result.State != "verified" || !result.OverridePhasing ||

@@ -36,7 +36,7 @@ After signing in to the dashboard, choose the update action to start it.
   To include upgrades waiting for phased rollout, select **Include updates
   waiting for phased rollout** and approve the displayed package versions.
   The exception applies to that operation. The receipt records it.
-- **Docker images** and **Compose images** list containers through the
+- **Docker containers** and **Compose services** list workloads through the
   agent. Choose **Check for updates** to see the tracked image and candidate
   platform digest. Review and approve that digest for the healthy workload
   before the controller starts the rollout. The receipt shows the resulting
@@ -48,7 +48,10 @@ Docker and Compose need the same engine, health checks and tools as the
 standalone rollout workflow. Compose project files and their parent
 directories must be root-owned and protected from group or world writes.
 Labels from the selected container identify the project and files. Projects
-must use trusted environment and referenced configuration. Image lookups
+must use trusted environment and referenced configuration. The dashboard
+checks file access before opening the approval and reports which project
+file or parent directory failed the agent's ownership and mode checks.
+Image lookups
 use the controller's configured registry credentials. Private pulls on
 the target use the agent's root-owned Docker credential configuration.
 

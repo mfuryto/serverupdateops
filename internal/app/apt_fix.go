@@ -84,7 +84,7 @@ func (a App) assessAPTFix(ctx context.Context, request APTFixRequest, securityOn
 			finding = &match
 		}
 	}
-	if finding == nil || finding.Result != "affected" {
+	if finding == nil {
 		return check, evidence, ErrFindingChanged
 	}
 	if report.Freshness != "fresh" {
@@ -93,6 +93,14 @@ func (a App) assessAPTFix(ctx context.Context, request APTFixRequest, securityOn
 	check.Fix = APTFix{Advisory: finding.Advisory.ID, Fixed: finding.Advisory.FixedVersion, Basis: "binary"}
 	if finding.Advisory.BinaryPackage == "" {
 		check.Fix.Basis = "source"
+	}
+	if finding.Result == "installed_version_at_or_above_fix" {
+		check.Status = "fixed_version_installed"
+		check.Installed = finding.Package.BinaryVersion
+		return check, evidence, nil
+	}
+	if finding.Result != "affected" {
+		return check, evidence, ErrFindingChanged
 	}
 	if check.Fix.Fixed == "" {
 		check.Status = "no_fixed_version"

@@ -70,4 +70,13 @@ func TestAPTFixUsesSourceVersionAndBindsArchive(t *testing.T) {
 	if _, err := a.ApprovePlan(t.Context(), plan.Digest, transport); !errors.Is(err, ErrPlanDrift) {
 		t.Fatalf("approval accepted a changed archive: %v", err)
 	}
+	transport.packageObserverFunc = func(context.Context, string, string) (discovery.PackageInventory, error) {
+		return discovery.PackageInventory{Release: release, Packages: []discovery.InstalledPackage{{
+			Binary: "example", Architecture: "amd64", BinaryVersion: "2.0-1+b2", Source: "example-src", SourceVersion: "2.0-1",
+		}}}, nil
+	}
+	verified, err := a.CheckAPTFix(t.Context(), request, true, transport)
+	if err != nil || verified.Status != "fixed_version_installed" || verified.Installed != "2.0-1+b2" {
+		t.Fatalf("fresh assessment did not verify the installed fix: %+v (%v)", verified, err)
+	}
 }

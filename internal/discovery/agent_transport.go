@@ -198,7 +198,7 @@ func (s SSH) runOnAgent(ctx context.Context, script string, input string, limit 
 		return "", ErrAgentUnavailable
 	}
 	switch script {
-	case dockerCommand, dockerUpdateCommand, composeFilesCommand, composeTransactionCommand:
+	case dockerCommand, dockerUpdateCommand, composeFilesCommand, composeTransactionCommand, candidateCommand:
 	default:
 		return "", ErrAgentUnavailable
 	}

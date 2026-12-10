@@ -27,6 +27,7 @@ const (
 	ProtocolV5 = "serverupdateops-agent-v5"
 	ProtocolV6 = "serverupdateops-agent-v6"
 	ProtocolV7 = "serverupdateops-agent-v7"
+	ProtocolV8 = "serverupdateops-agent-v8"
 
 	APTUpgradeSelected        = "apt-upgrade-selected"
 	APTUpgradeOverridePhasing = "apt-upgrade-override-phasing"
@@ -51,9 +52,10 @@ func (stage APTStage) Valid() bool {
 }
 
 type APTSelection struct {
-	Package      string `json:"package"`
-	Architecture string `json:"architecture"`
-	Candidate    string `json:"candidate"`
+	Package       string `json:"package"`
+	Architecture  string `json:"architecture"`
+	Candidate     string `json:"candidate"`
+	ArchiveSHA256 string `json:"archive_sha256,omitempty"`
 }
 
 var ErrRequest = errors.New("invalid or unauthorized agent request")

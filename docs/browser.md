@@ -96,6 +96,15 @@ data and reassess**. The dashboard detects the release, refreshes that
 release's feed on the workstation and reruns the assessment. Kernel settings
 that the SSH account cannot read remain unverified.
 
+Open **Check for fix** on an affected OS package with a vendor fix. With an
+enrolled agent, **Review and install fix** checks the trusted APT candidate
+and lets you approve its exact version. The agent checks the reviewed archive
+after refreshing package lists. The dashboard reports package installation
+and separately rechecks the advisory against the installed package. Without
+an agent, use the APT plan on the same screen. Coverage here is limited to
+Debian and Ubuntu packages recorded by dpkg. Container images and software
+installed outside the OS package database have separate update paths.
+
 ### Use passwords for one operation
 
 Enable **Use passwords for remote actions** in Inventory. Select a server and
@@ -178,18 +187,18 @@ and verifies group membership and Docker access without sudo in a fresh SSH
 session. After a verified grant, the dashboard loads containers over SSH.
 If verification is uncertain, try **Load containers** again to check access.
 
-**Check for updates** uses the container's tracked image. For numeric tags it
+Individual container checks use the tracked image. For numeric tags the check
 looks for newer compatible tags in the same major release with the same prefix
 and precision (for example, `v1.2.3` to `v1.3.0`). It checks the current tag's
 platform digest when it finds no newer candidate or when the tag is floating.
 Open the advanced controls to compare another reference or set a trusted
 registry token issuer. The result reports any limits on the tag search.
-**Check all for updates** checks every Docker and Compose container on the
-selected host using their tracked references. Select **Review candidate** to
-see the exact digest and use the workload's regular approval flow. A failed or
-incomplete check is shown next to the affected container.
-The list starts with running containers. Use **All states** for inactive
-containers or **Updates available** for confirmed candidates. Images known
+**Check for updates** checks Docker and Compose containers on the selected
+host. Standalone containers appear under **Docker containers** and Compose
+containers under **Compose services**. Use **Updates available** to limit the
+table to confirmed candidates. Select **Review update** to review the exact
+digest and approve a replacement. A failed or incomplete check is shown next
+to the affected container. Images known
 only by a local ID have no tracked registry reference. For a reference with
 both a tag and digest, the check looks for updates to that tag and uses the
 running platform manifest as the baseline where Docker provides it.

@@ -32,14 +32,21 @@ func readAPTUpdates(ctx context.Context, target app.PlanTarget, transport aptUpd
 }
 
 type aptAgentReport struct {
-	Target       app.PlanTarget        `json:"target"`
-	Action       string                `json:"action"`
-	Finished     time.Time             `json:"finished_at"`
-	Receipt      json.RawMessage       `json:"receipt,omitempty"`
-	Error        string                `json:"error,omitempty"`
-	Updates      *aptUpdatesReport     `json:"updates,omitempty"`
-	CheckError   string                `json:"check_error,omitempty"`
-	LastVerified *aptAgentVerification `json:"last_verified,omitempty"`
+	Target       app.PlanTarget           `json:"target"`
+	Action       string                   `json:"action"`
+	Finished     time.Time                `json:"finished_at"`
+	Receipt      json.RawMessage          `json:"receipt,omitempty"`
+	Error        string                   `json:"error,omitempty"`
+	Updates      *aptUpdatesReport        `json:"updates,omitempty"`
+	CheckError   string                   `json:"check_error,omitempty"`
+	LastVerified *aptAgentVerification    `json:"last_verified,omitempty"`
+	Advisory     *aptAdvisoryVerification `json:"advisory_verification,omitempty"`
+}
+
+type aptAdvisoryVerification struct {
+	Advisory string `json:"advisory"`
+	Status   string `json:"status"`
+	Version  string `json:"installed_version,omitempty"`
 }
 
 type aptAgentVerification struct {
@@ -57,11 +64,18 @@ func (d *dashboard) runAgentAPT(ctx context.Context, target app.PlanTarget, clie
 }
 
 func (d *dashboard) recordAgentAPT(ctx context.Context, target app.PlanTarget, client aptAgentClient, action, command string, input any) (aptAgentReport, error) {
+	return d.recordAgentAPTWithVerification(ctx, target, client, action, command, input, nil)
+}
+
+func (d *dashboard) recordAgentAPTWithVerification(ctx context.Context, target app.PlanTarget, client aptAgentClient, action, command string, input any, verify func() aptAdvisoryVerification) (aptAgentReport, error) {
 	report := aptAgentReport{Target: target, Action: action}
 	err := client.Call(ctx, command, input, &report.Receipt)
 	report.Finished = time.Now().UTC()
 	if err != nil {
 		report.Error = updateError(err)
+	} else if verify != nil {
+		verification := verify()
+		report.Advisory = &verification
 	}
 	reportAPTProgress(ctx, target, "reloading")
 	updates, checkErr := readAPTUpdates(ctx, target, client)

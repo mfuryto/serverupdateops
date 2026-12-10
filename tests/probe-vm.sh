@@ -345,6 +345,9 @@ seed_file() {
   seed_file "$fixture/selected.deb" "$fixture_root/agent/pool/selected.deb"
   seed_file "$fixture/dependency.deb" "$fixture_root/agent/pool/dependency.deb"
   seed_file "$fixture/rollout-1.0.deb" "$fixture_root/rollout-1.0.deb"
+  printf 'services: {}\n' > "$fixture/compose.yaml"
+  seed_file "$fixture/compose.yaml" "$fixture_root/compose.yaml"
+  seed_file "$fixture/compose.yaml" "$fixture_root/compose-writable.yaml"
   seed_file "$fixture/rollout-2.0.deb" "/var/lib/serverupdateops/apt-artifacts/$artifact.deb"
   for repo in fresh stale; do
     for entry in InRelease main/binary-amd64/Packages; do
@@ -352,6 +355,7 @@ seed_file() {
     done
   done
   printf 'runcmd:\n  - [dpkg, -i, %s/rollout-1.0.deb]\n' "$fixture_root"
+  printf '  - [chmod, "0664", %s/compose-writable.yaml]\n' "$fixture_root"
   printf '  - [groupadd, --force, docker]\n  - [systemctl, daemon-reload]\n  - [systemctl, start, serverupdateops-docker.socket]\n'
   printf '  - >-\n    apt-get -o Dir::Etc::sourcelist=%s -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 update && touch /run/serverupdateops-fixture-ready\n' "$sources"
 } >> "$fixture/user-data"
@@ -402,6 +406,7 @@ if ! SERVERUPDATEOPS_VM_CONFIG="$fixture/ssh_config" SERVERUPDATEOPS_VM_OS="$os"
   SERVERUPDATEOPS_VM_QUALIFICATION="$qualification_archive" \
   SERVERUPDATEOPS_VM_AGENT="$fixture/host-agent" SERVERUPDATEOPS_VM_AGENT_PREVIOUS="$fixture/host-agent-v1" \
   SERVERUPDATEOPS_VM_HELPER_FIRST="$fixture/helper-first.json" SERVERUPDATEOPS_VM_HELPER_UPDATE="$fixture/helper-update.json" \
+  SERVERUPDATEOPS_VM_SELECTED_SHA256="$(sha256sum "$fixture/selected.deb" | cut -d' ' -f1)" \
   SERVERUPDATEOPS_VM_ARTIFACT="$artifact" SERVERUPDATEOPS_VM_PASSWORD="$fixture_password" go test -timeout 20m ./cmd/serverupdateops -run '^TestCloudVMProbe$' -v -count=1; then
   cat "$fixture/qemu.log" >&2
   if [[ -f "$fixture/serial.log" ]]; then tail -80 "$fixture/serial.log" >&2; fi

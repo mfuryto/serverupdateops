@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -276,7 +277,7 @@ func execute(ctx context.Context, req agentwire.Request, report func(agentwire.A
 	var err error
 	switch req.Action {
 	case "ping":
-		return success(agentwire.ProtocolV7)
+		return success(agentwire.ProtocolV8)
 	case "apt-refresh", "apt-upgrade":
 		result, err = runAPTWorkflow(ctx, req.Action == "apt-upgrade", nil, false, report)
 	case agentwire.APTUpgradeSelected, agentwire.APTUpgradeOverridePhasing:
@@ -315,8 +316,11 @@ func execute(ctx context.Context, req agentwire.Request, report func(agentwire.A
 		result, err = transport.RunDockerUpdate(ctx, "", "", "", change)
 	case "compose-files":
 		var files discovery.AgentComposeFiles
-		if agentwire.Decode(req.Data, &files) != nil || !trustedCompose(files.Directory, files.Files) {
-			return failure(composeTrustError)
+		if agentwire.Decode(req.Data, &files) != nil {
+			return failure(agentwire.ErrRequest.Error())
+		}
+		if err := checkComposeTrust(files.Directory, files.Files); err != nil {
+			return failure(err.Error())
 		}
 		result, err = transport.InspectComposeFiles(ctx, "", "", files.Directory, files.Files)
 	case "compose-model", "compose-transaction":
@@ -328,8 +332,8 @@ func execute(ctx context.Context, req agentwire.Request, report func(agentwire.A
 		for _, file := range change.Files.Files {
 			names = append(names, file.Path)
 		}
-		if !trustedCompose(change.Files.Directory, names) {
-			return failure(composeTrustError)
+		if err := checkComposeTrust(change.Files.Directory, names); err != nil {
+			return failure(err.Error())
 		}
 		if req.Action == "compose-model" {
 			result, err = transport.InspectComposeModel(ctx, "", "", change)
@@ -345,31 +349,33 @@ func execute(ctx context.Context, req agentwire.Request, report func(agentwire.A
 	return success(result)
 }
 
-const composeTrustError = "Agent Compose updates require root-managed project files and environment in a protected directory"
-
-func trustedCompose(directory string, files []string) bool {
+func checkComposeTrust(directory string, files []string) error {
 	if !discovery.ValidComposePaths(directory, files) || filepath.Clean(directory) != directory {
-		return false
+		return errors.New("Compose needs canonical paths for project files inside the project directory")
 	}
-	for _, file := range append(append([]string(nil), files...), filepath.Join(directory, ".env")) {
+	envFile := filepath.Join(directory, ".env")
+	for _, file := range append(append([]string(nil), files...), envFile) {
 		if filepath.Clean(file) != file {
-			return false
+			return fmt.Errorf("Compose project file %s must use a canonical path", file)
 		}
 		entry, err := os.Lstat(file)
-		if file == filepath.Join(directory, ".env") && errors.Is(err, os.ErrNotExist) {
+		if file == envFile && errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		if err != nil || !entry.Mode().IsRegular() || !rootProtected(entry) {
-			return false
+		if err != nil || !entry.Mode().IsRegular() {
+			return fmt.Errorf("Compose project file %s must exist as a regular file. Symlinks are blocked", file)
+		}
+		if !rootProtected(entry) {
+			return fmt.Errorf("Compose project file %s must be owned by root and writable only by root", file)
 		}
 		for dir := filepath.Dir(file); dir != "/"; dir = filepath.Dir(dir) {
 			entry, err := os.Lstat(dir)
 			if err != nil || !entry.IsDir() || !rootProtected(entry) {
-				return false
+				return fmt.Errorf("Compose directory %s must be a real directory owned by root, without group or world write access", dir)
 			}
 		}
 	}
-	return true
+	return nil
 }
 
 func rootProtected(info os.FileInfo) bool {

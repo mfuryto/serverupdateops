@@ -76,14 +76,14 @@
         <section class="panel" aria-labelledby="findings-title">
           <div class="section-heading report-heading">
             <div>
-              <h2 id="findings-title">Package findings</h2>
+              <h2 id="findings-title">OS package findings</h2>
               <p id="package-evidence" class="muted"></p>
             </div>
           </div>
           <p id="package-notice" class="notice" hidden></p>
           <button id="fetch-assessment-vendor" type="button" class="secondary" hidden>Fetch vendor data and reassess</button>
           <dl id="package-counts" class="metrics" hidden>
-            <div><dt>Installed packages</dt><dd id="installed"></dd></div>
+            <div><dt>Installed OS packages</dt><dd id="installed"></dd></div>
             <div><dt>Affected matches</dt><dd id="affected"></dd></div>
             <div><dt>Unresolved matches</dt><dd id="unresolved"></dd></div>
           </dl>
@@ -131,12 +131,12 @@
         </div>
         <nav id="update-workflows" class="update-workflows" aria-label="Update type">
           <button id="open-apt-updates" type="button" data-workflow="apt" aria-pressed="true">APT packages</button>
-          <button id="open-docker-updates" type="button" data-workflow="docker" aria-pressed="false">Docker images</button>
-          <button id="open-compose-updates" type="button" data-workflow="compose" aria-pressed="false">Compose images</button>
+          <button id="open-docker-updates" type="button" data-workflow="docker" aria-pressed="false">Docker containers</button>
+          <button id="open-compose-updates" type="button" data-workflow="compose" aria-pressed="false">Compose services</button>
           <button id="open-vulnerability-data" type="button" data-workflow="vendor" aria-pressed="false">Vulnerability data</button>
         </nav>
         <nav id="update-views" class="update-views" aria-label="Update steps">
-          <button type="button" data-update-view="packages" data-apt-only aria-pressed="true">Available updates</button>
+          <button type="button" data-update-view="packages" aria-pressed="true">Available updates</button>
           <button type="button" data-update-view="plans" aria-pressed="false">Plans</button>
           <button type="button" data-update-view="rollouts" aria-pressed="false">Rollouts</button>
           <button type="button" data-update-view="helper" data-apt-only aria-pressed="false">APT helper</button>
@@ -163,6 +163,16 @@
               <button id="detect-release" class="secondary" type="button">Detect release again</button>
               <button id="refresh-vendor" class="primary" type="button" disabled>Fetch data and assess</button>
               <button id="view-vendor-assessment" class="secondary" type="button" hidden>View assessment</button>
+            </div>
+          </section>
+
+          <section id="apt-fix-view" class="panel" hidden>
+            <h2>Advisory fix</h2>
+            <p id="apt-fix-status" class="notice" role="status" tabindex="-1"></p>
+            <div class="action-row">
+              <button id="apply-apt-fix" class="primary" type="button" hidden>Review and install fix</button>
+              <button id="recheck-apt-fix" class="secondary" type="button">Check fix again</button>
+              <button id="clear-apt-fix" class="secondary" type="button">Close fix</button>
             </div>
           </section>
 
@@ -213,13 +223,6 @@
           <section id="apt-plan-workflow" class="panel" hidden>
             <h2>Create an APT plan</h2>
             <p class="muted">Choose an update in Package updates, or enter a package here. The server's rollout policy supplies the execution details when available.</p>
-            <div id="apt-fix-view" hidden>
-              <p id="apt-fix-status" class="notice" role="status" tabindex="-1"></p>
-              <div class="action-row">
-                <button id="recheck-apt-fix" class="secondary" type="button">Check fix again</button>
-                <button id="clear-apt-fix" class="secondary" type="button">Choose another package</button>
-              </div>
-            </div>
             <form id="apt-plan-form" class="operation-form">
               <label>Package <input name="package" maxlength="160" placeholder="openssl:amd64" required></label>
               <label class="choice"><input name="security-only" type="checkbox" checked>Require a fresh security source</label>
@@ -239,24 +242,28 @@
           <section id="docker-workflow" class="panel" hidden>
             <h2 id="container-update-heading">Container updates</h2>
             <div class="action-row">
-              <button id="check-all-docker-images" class="primary" type="button">Check all for updates</button>
-              <button id="list-docker-images" class="secondary" type="button">Load containers</button>
-              <label for="docker-container-filter">Show</label>
-              <select id="docker-container-filter">
-                <option value="running">Running</option>
-                <option value="all">All states</option>
-                <option value="updates">Updates available</option>
-              </select>
+              <button id="check-all-docker-images" class="primary" type="button">Check for updates</button>
             </div>
             <p id="docker-images-status" class="muted" role="status" hidden></p>
             <p id="docker-scan-status" class="muted" role="status" hidden></p>
+            <div id="docker-agent-receipt" hidden></div>
             <div id="docker-access-panel" hidden>
               <p id="docker-access-status" role="status"></p>
               <button id="review-docker-access" class="primary" type="button">Set up Docker access</button>
             </div>
+            <div id="docker-filters" class="action-row" hidden>
+              <label for="docker-search">Filter</label>
+              <input id="docker-search" type="search" autocomplete="off">
+              <label for="docker-container-filter">Show</label>
+              <select id="docker-container-filter">
+                <option value="all">All containers</option>
+                <option value="updates">Updates available</option>
+                <option value="running">Running</option>
+              </select>
+            </div>
             <div id="docker-images-view" class="table-scroll" tabindex="0" aria-label="Docker container images" hidden>
               <table>
-                <thead><tr><th scope="col">Container</th><th scope="col">Project / service</th><th scope="col">Image</th><th scope="col">State</th><th scope="col">Updates</th></tr></thead>
+                <thead><tr><th id="docker-workload-column" scope="col">Container</th><th scope="col">Current image</th><th scope="col">Candidate</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
                 <tbody id="docker-images-list"></tbody>
               </table>
             </div>
@@ -276,7 +283,7 @@
               </div>
               </form>
             </details>
-            <div id="docker-comparison" hidden>
+            <div id="docker-comparison" class="review" tabindex="-1" hidden>
               <h3 id="docker-compare-target"></h3>
               <p id="docker-comparison-status" class="notice" role="status"></p>
               <dl id="docker-candidate-evidence" class="review" hidden>
@@ -290,7 +297,6 @@
               <button id="docker-to-compose" class="secondary" type="button" hidden>Plan Compose update</button>
               <button id="prepare-docker-rollout" class="secondary" type="button" hidden>Plan Docker update</button>
             </div>
-            <div id="docker-agent-receipt" hidden></div>
             <div id="docker-rollout-review" hidden></div>
             <div id="docker-rollout-actions" class="action-row" hidden>
               <button id="approve-docker-rollout" type="button" class="primary">Approve Docker plan</button>
@@ -298,7 +304,8 @@
               <button id="reconcile-docker-rollout" type="button" class="secondary">Check rollout status</button>
             </div>
             <details>
-              <summary>Docker update history</summary>
+              <summary>Container tools and history</summary>
+              <button id="list-docker-images" class="secondary" type="button">Load inventory only</button>
               <button id="load-docker-history" class="secondary" type="button">Load history</button>
               <ul id="docker-history" class="history"></ul>
             </details>

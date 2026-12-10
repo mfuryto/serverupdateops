@@ -47,7 +47,8 @@ the target use the agent's root-owned Docker credential configuration.
 
 Updates run in transient systemd units and leave an agent receipt. Closing
 the dashboard does not stop a dispatched unit. **Last agent update** checks
-the current or most recent receipt. An unresolved dispatch blocks more
+the current or most recent receipt and can reconcile an interrupted Docker
+or Compose result with read-only observations. An unresolved dispatch blocks more
 agent writes on that host. Inspect the host before retrying an interrupted
 transaction. The first protocol version supports fresh enrollment and
 idempotent reinstall of the same executable. It does not replace a different

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/mfuryto/serverupdateops/internal/agentwire"
 	"github.com/mfuryto/serverupdateops/internal/app"
 	"github.com/mfuryto/serverupdateops/internal/discovery"
 	"github.com/mfuryto/serverupdateops/internal/registry"
@@ -87,7 +88,9 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			}
 			result.State = "ready"
 			return result, nil
-		case "agent-latest", "agent-apt-refresh", "agent-apt-upgrade":
+		case "agent-latest":
+			return d.lastAgentUpdate(ctx, input.Target, client)
+		case "agent-apt-refresh", "agent-apt-upgrade":
 			var receipt json.RawMessage
 			if err := client.Call(ctx, strings.TrimPrefix(action, "agent-"), nil, &receipt); err != nil {
 				return nil, err
@@ -100,6 +103,50 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			return nil, errors.New("unknown agent action")
 		}
 	}, true
+}
+
+func (d *dashboard) lastAgentUpdate(ctx context.Context, target app.PlanTarget, client discovery.AgentClient) (agentUpdateResult, error) {
+	result := agentUpdateResult{Target: target, State: "complete"}
+	var receipt struct {
+		Result agentwire.Response `json:"result"`
+		ID     string             `json:"id"`
+	}
+	if err := client.Call(ctx, "latest", nil, &receipt); err != nil {
+		return result, err
+	}
+	if receipt.ID == "" {
+		result.Detail = "No agent updates have been recorded on this server."
+		return result, nil
+	}
+	result.Receipt = receipt
+	if receipt.Result.State == "running" {
+		return result, nil
+	}
+	// A browser or SSH connection can disappear after the agent has started.
+	// Restore the controller's record with the existing read-only checks.
+	docker, err := d.app.DockerUpdates()
+	if err != nil {
+		return result, err
+	}
+	for _, previous := range docker {
+		if previous.Plan.Target == target && (previous.State == "dispatching" || previous.State == "unknown") {
+			current, err := d.app.ManageDockerUpdate(ctx, previous.Digest, "reconcile", client)
+			result.State, result.Receipt = current.State, current
+			return result, err
+		}
+	}
+	compose, err := d.app.ComposeRollouts()
+	if err != nil {
+		return result, err
+	}
+	for _, previous := range compose {
+		if previous.Target == target && (previous.State == "dispatching" || previous.State == "unknown") {
+			current, err := d.app.ReconcileComposeRollout(ctx, previous.PlanDigest, client)
+			result.State, result.Receipt = current.State, current
+			return result, err
+		}
+	}
+	return result, nil
 }
 
 func (d *dashboard) hostAgentClient(ctx context.Context, host app.Host) (discovery.AgentClient, error) {
@@ -181,6 +228,16 @@ func (d *dashboard) runAgentImageUpdate(ctx context.Context, host app.Host, targ
 	// the files identified by the exact, already selected service container.
 	_, err = d.app.RegisterCompose(ctx, host.ID, observed.ComposeProject, observed.ComposeDirectory, files, false, client)
 	if errors.Is(err, app.ErrComposeExists) {
+		jobs, readErr := d.app.ComposeRollouts()
+		if readErr != nil {
+			return result, readErr
+		}
+		for _, previous := range jobs {
+			if previous.Target == target && previous.Project == observed.ComposeProject &&
+				(previous.State == "dispatching" || previous.State == "unknown" || previous.State == "unhealthy") {
+				return result, app.ErrComposeRolloutExists
+			}
+		}
 		_, err = d.app.RegisterCompose(ctx, host.ID, observed.ComposeProject, observed.ComposeDirectory, files, true, client)
 	}
 	if err != nil {

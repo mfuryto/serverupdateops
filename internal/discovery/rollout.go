@@ -47,11 +47,11 @@ func (s SSH) RunAPTTransaction(ctx context.Context, destination, bastion string,
 }
 
 func (s SSH) runPrivileged(ctx context.Context, destination, bastion, path, input string) (string, error) {
-	command := "exec /usr/bin/sudo -n -- " + path
+	command := "exec /usr/bin/sudo -n -k -u root -- " + path
 	var exchange *sudoExchange
 	if len(routePassword(ctx, destination, bastion).Sudo) != 0 {
 		prompt := "serverupdateops-sudo-" + hex.EncodeToString(randomChallenge()) + ":"
-		command = "exec /usr/bin/sudo -S -k -p " + prompt + " -- " + path
+		command = "exec /usr/bin/sudo -S -k -u root -p " + prompt + " -- " + path
 		exchange = &sudoExchange{prompt: []byte(prompt), events: make(chan bool, 4)}
 	}
 	return s.runSSH(ctx, destination, bastion, command, input, outputLimit, exchange)

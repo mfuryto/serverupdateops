@@ -88,7 +88,7 @@ func (d *dashboard) prepareComposeStack(w http.ResponseWriter, r *http.Request, 
 		if err := client.Call(ctx, "ping", nil, &protocol); err != nil {
 			return nil, err
 		}
-		if protocol != agentwire.ProtocolV9 {
+		if protocol != agentwire.ProtocolV9 && protocol != agentwire.ProtocolV10 {
 			return nil, errComposeStackProtocol
 		}
 		result, err := d.runComposeStack(ctx, host, input.Project, input.Services, resolvers, client)

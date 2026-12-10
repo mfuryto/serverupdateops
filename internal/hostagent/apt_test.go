@@ -1,9 +1,17 @@
 package hostagent
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/mfuryto/serverupdateops/internal/agentwire"
 )
+
+func matchesAPTPlan(plan, checked []aptChange) bool {
+	additional, changed := aptPlanDrift(plan, checked)
+	return !changed && len(additional) == 0
+}
 
 func TestAPTPlanRejectsUnsupportedChanges(t *testing.T) {
 	good := "1 upgraded, 0 newly installed, 0 to remove and 4 not upgraded.\n" +
@@ -22,6 +30,54 @@ func TestAPTPlanRejectsUnsupportedChanges(t *testing.T) {
 		if _, err := readAPTPlan(change); err == nil {
 			t.Errorf("accepted %q", change)
 		}
+	}
+}
+
+func TestLargeSelectedAPTPlanPreservesExactScope(t *testing.T) {
+	const count = 283
+	selection := make([]agentwire.APTSelection, count)
+	approved := make([]aptChange, count)
+	var rows strings.Builder
+	for i := range selection {
+		pkg := fmt.Sprintf("fixture-%03d", i)
+		selection[i] = agentwire.APTSelection{Package: pkg, Architecture: "arm64", Candidate: "2.0"}
+		approved[i] = aptChange{pkg, "1.0", "2.0", "arm64"}
+		fmt.Fprintf(&rows, "Inst %s [1.0] (2.0 Debian [arm64])\nConf %s (2.0 Debian [arm64])\n", pkg, pkg)
+	}
+	if !validSelection(selection) {
+		t.Fatal("283 selected package updates were rejected")
+	}
+	const dependency = "Inst fixture-dependency (1.0 Debian [all])\nConf fixture-dependency (1.0 Debian [all])\n"
+	output := fmt.Sprintf("%d upgraded, 1 newly installed, 0 to remove and 2 not upgraded.\n%s%s", count, rows.String(), dependency)
+	changes, err := readExactAPTPlan(output, true)
+	if err != nil || len(changes) != count+1 || !matchesAPTPlan(approved, changes) {
+		t.Fatalf("large exact selection and required dependency were rejected: %d changes (%v)", len(changes), err)
+	}
+	if matchesAPTPlan(approved[:count-1], changes) {
+		t.Fatal("accepted an unselected installed package in a large plan")
+	}
+	if _, err := readExactAPTPlan(output+"Remv another [1.0]\n", true); err == nil {
+		t.Fatal("accepted a package removal in a large plan")
+	}
+}
+
+func TestAPTPlanDriftIdentifiesRequiredUpgrades(t *testing.T) {
+	reviewed := []aptChange{{"fixture-app", "1.0", "2.0", "arm64"}}
+	exact := []aptChange{
+		{"fixture-app:arm64", "1.0", "2.0", "arm64"},
+		{"fixture-lib:arm64", "3.0", "4.0", "arm64"},
+		{"new-dependency", "", "1.0", "all"},
+	}
+	additional, changed := aptPlanDrift(reviewed, exact)
+	if changed || len(additional) != 1 || additional[0] != exact[1] {
+		t.Fatalf("expected only the other installed upgrade, got %+v (plan changed %t)", additional, changed)
+	}
+	if got := aptPlanSelections(additional)[0]; got != (agentwire.APTSelection{Package: "fixture-lib", Architecture: "arm64", Candidate: "4.0"}) {
+		t.Fatalf("wrong extra upgrade identity: %+v", got)
+	}
+	exact[0].After = "2.1"
+	if _, changed := aptPlanDrift(reviewed, exact); !changed {
+		t.Fatal("failed to detect an unapproved version change")
 	}
 }
 

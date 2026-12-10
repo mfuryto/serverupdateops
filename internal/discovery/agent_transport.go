@@ -69,6 +69,11 @@ func (c AgentClient) Call(ctx context.Context, action string, input, output any)
 		}
 	}
 	if reply.State != "ok" {
+		if len(reply.Data) != 0 && output != nil && reply.Detail != "" {
+			if err := agentwire.Decode(reply.Data, output); err != nil {
+				return errors.Join(AgentError{reply.Detail}, err)
+			}
+		}
 		if reply.Detail != "" {
 			return AgentError{reply.Detail}
 		}

@@ -127,7 +127,10 @@
             <h1 id="maintenance-title" tabindex="-1">Updates</h1>
             <p id="maintenance-host" class="muted"></p>
           </div>
-          <button id="last-update-operation" class="secondary" type="button" hidden>Last operation</button>
+          <div class="dialog-actions">
+            <button id="open-host-agent" class="secondary" type="button" aria-haspopup="dialog" aria-controls="host-agent-dialog" hidden>Host agent</button>
+            <button id="last-update-operation" class="secondary" type="button" hidden>Last operation</button>
+          </div>
         </div>
         <nav id="update-workflows" class="update-workflows" aria-label="Update type">
           <button id="open-apt-updates" type="button" data-workflow="apt" aria-pressed="true">APT packages</button>
@@ -144,18 +147,6 @@
         <p id="maintenance-status" class="notice" role="status" hidden></p>
 
         <div class="maintenance-panels">
-          <section id="host-agent-panel" class="panel" hidden>
-            <div class="section-heading">
-              <h2>Host agent</h2>
-              <p id="host-agent-status" class="muted" role="status"></p>
-            </div>
-            <div class="action-row">
-              <button id="install-host-agent" class="primary" type="button">Install agent</button>
-              <button id="reenroll-host-agent" class="secondary" type="button" hidden>Re-enroll existing agent</button>
-              <button id="agent-latest" class="secondary" type="button" hidden>Last agent update</button>
-            </div>
-            <div id="agent-result" hidden></div>
-          </section>
           <section id="vendor-workflow" class="panel" hidden>
             <h2>Vulnerability data</h2>
             <p id="detected-vendor-release" class="muted" role="status"></p>
@@ -190,6 +181,11 @@
                 <span id="apt-agent-elapsed" class="muted"></span>
               </div>
               <p id="apt-agent-result-detail" class="muted" hidden></p>
+              <details id="apt-required-updates" hidden>
+                <summary id="apt-required-summary">Additional updates required by APT</summary>
+                <ul id="apt-required-list"></ul>
+                <button id="review-apt-required" class="secondary" type="button" hidden>Include required updates in selection</button>
+              </details>
               <p id="apt-agent-installed-at" class="muted" hidden></p>
               <div id="apt-agent-installed" class="table-scroll" tabindex="0" aria-label="Verified installed packages" hidden>
                 <table>
@@ -516,6 +512,19 @@
       <button class="secondary" type="button" data-field="remove">Remove credentials</button>
     </fieldset>
   </template>
+  <dialog id="host-agent-dialog" aria-labelledby="host-agent-title">
+    <h2 id="host-agent-title">Host agent</h2>
+    <p id="host-agent-status" class="muted" role="status"></p>
+    <div class="action-row">
+      <button id="install-host-agent" class="primary" type="button">Install agent</button>
+      <button id="reenroll-host-agent" class="secondary" type="button" hidden>Re-enroll existing agent</button>
+      <button id="agent-latest" class="secondary" type="button" hidden>Last agent update</button>
+    </div>
+    <div id="agent-result" hidden></div>
+    <form method="dialog" class="host-agent-close">
+      <button class="secondary" type="submit" autofocus>Close</button>
+    </form>
+  </dialog>
   <dialog id="maintenance-dialog" aria-labelledby="confirmation-title">
     <h2 id="confirmation-title" tabindex="-1"></h2>
     <p id="confirmation-effect" class="muted"></p>

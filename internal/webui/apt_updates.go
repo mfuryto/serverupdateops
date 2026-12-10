@@ -41,6 +41,7 @@ type aptAgentReport struct {
 	CheckError   string                   `json:"check_error,omitempty"`
 	LastVerified *aptAgentVerification    `json:"last_verified,omitempty"`
 	Advisory     *aptAdvisoryVerification `json:"advisory_verification,omitempty"`
+	AdvisoryFix  bool                     `json:"advisory_fix,omitempty"`
 }
 
 type aptAdvisoryVerification struct {
@@ -68,7 +69,7 @@ func (d *dashboard) recordAgentAPT(ctx context.Context, target app.PlanTarget, c
 }
 
 func (d *dashboard) recordAgentAPTWithVerification(ctx context.Context, target app.PlanTarget, client aptAgentClient, action, command string, input any, verify func() aptAdvisoryVerification) (aptAgentReport, error) {
-	report := aptAgentReport{Target: target, Action: action}
+	report := aptAgentReport{Target: target, Action: action, AdvisoryFix: verify != nil}
 	err := client.Call(ctx, command, input, &report.Receipt)
 	report.Finished = time.Now().UTC()
 	if err != nil {

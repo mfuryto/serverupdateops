@@ -281,7 +281,7 @@ func execute(ctx context.Context, req agentwire.Request, report func(agentwire.A
 	var err error
 	switch req.Action {
 	case "ping":
-		return success(agentwire.ProtocolV9)
+		return success(agentwire.ProtocolV10)
 	case "apt-refresh", "apt-upgrade":
 		result, err = runAPTWorkflow(ctx, req.Action == "apt-upgrade", nil, false, report)
 	case agentwire.APTUpgradeSelected, agentwire.APTUpgradeOverridePhasing:
@@ -348,7 +348,11 @@ func execute(ctx context.Context, req agentwire.Request, report func(agentwire.A
 		return failure(agentwire.ErrRequest.Error())
 	}
 	if err != nil {
-		return failure(err.Error())
+		reply := failure(err.Error())
+		if apt, ok := result.(aptResult); ok && apt.State == "blocked_scope" {
+			reply.Data = success(apt).Data
+		}
+		return reply
 	}
 	return success(result)
 }

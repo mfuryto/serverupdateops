@@ -27,6 +27,12 @@ type dockerUpdateComparison struct {
 	DigestImage string              `json:"digest_image"`
 }
 
+type dockerUpdateCheck struct {
+	Target app.PlanTarget `json:"target"`
+	app.DockerUpdateCheck
+	DigestImage string `json:"digest_image,omitempty"`
+}
+
 func (d *dashboard) prepareDockerUpdates(w http.ResponseWriter, r *http.Request, action string, passwords *operationPasswords) (updateAction, bool) {
 	input := struct {
 		*operationPasswords
@@ -45,7 +51,16 @@ func (d *dashboard) prepareDockerUpdates(w http.ResponseWriter, r *http.Request,
 	}
 	var ref registry.Reference
 	var resolver registry.Resolver
-	if action == "docker-compare" || action == "docker-find-tags" {
+	if action == "docker-check-update" {
+		if !rolloutwire.ValidDigest(input.Container) || input.Image != "" {
+			http.Error(w, "Select a container to check its tracked image.", http.StatusBadRequest)
+			return nil, false
+		}
+		resolver, ok = d.registryClient(w, input.TokenOrigin)
+		if !ok {
+			return nil, false
+		}
+	} else if action == "docker-compare" || action == "docker-find-tags" {
 		var err error
 		ref, err = registry.ParseReference(input.Image)
 		if err != nil || !rolloutwire.ValidDigest(input.Container) {
@@ -64,6 +79,21 @@ func (d *dashboard) prepareDockerUpdates(w http.ResponseWriter, r *http.Request,
 		}
 		if host.Destination != input.Target.Destination || host.Bastion != input.Target.Bastion {
 			return nil, app.ErrHostEdited
+		}
+		if action == "docker-check-update" {
+			check, err := app.CheckDockerUpdate(ctx, host, input.Container, transport, resolver)
+			if err != nil {
+				return nil, err
+			}
+			result := dockerUpdateCheck{Target: input.Target, DockerUpdateCheck: check}
+			if check.Comparison != nil {
+				ref, err := registry.ParseReference(check.Comparison.RegistryReference)
+				if err != nil {
+					return nil, err
+				}
+				result.DigestImage = ref.Registry + "/" + ref.Repository + "@" + check.Comparison.Registry.ManifestDigest
+			}
+			return result, nil
 		}
 		if action == "docker-find-tags" {
 			lister, ok := resolver.(registry.TagLister)
@@ -86,25 +116,29 @@ func (d *dashboard) prepareDockerUpdates(w http.ResponseWriter, r *http.Request,
 			}
 			return dockerUpdateComparison{input.Target, comparison, ref.Registry + "/" + ref.Repository + "@" + comparison.Registry.ManifestDigest}, nil
 		}
-		snapshot, err := transport.InspectDocker(ctx, host.Destination, host.Bastion)
-		if err != nil {
-			return nil, err
-		}
-		registered, err := d.app.ComposeProjects()
-		if err != nil {
-			return nil, err
-		}
-		projects := make(map[string]bool)
-		for _, project := range registered.Projects {
-			if project.HostID == host.ID {
-				projects[project.Name] = true
-			}
-		}
-		rows := make([]dockerUpdateRow, 0, len(snapshot.Containers))
-		for _, container := range snapshot.Containers {
-			suggested, _ := app.DockerTrackingReference(container.ImageReference, container.TrackingImage)
-			rows = append(rows, dockerUpdateRow{container, suggested, projects[container.ComposeProject]})
-		}
-		return dockerUpdateInventory{input.Target, rows}, nil
+		return d.dockerUpdateInventory(ctx, input.Target, transport)
 	}, true
+}
+
+func (d *dashboard) dockerUpdateInventory(ctx context.Context, target app.PlanTarget, transport app.DockerInspector) (dockerUpdateInventory, error) {
+	snapshot, err := transport.InspectDocker(ctx, target.Destination, target.Bastion)
+	if err != nil {
+		return dockerUpdateInventory{}, err
+	}
+	registered, err := d.app.ComposeProjects()
+	if err != nil {
+		return dockerUpdateInventory{}, err
+	}
+	projects := make(map[string]bool)
+	for _, project := range registered.Projects {
+		if project.HostID == target.HostID {
+			projects[project.Name] = true
+		}
+	}
+	rows := make([]dockerUpdateRow, 0, len(snapshot.Containers))
+	for _, container := range snapshot.Containers {
+		suggested, _ := app.DockerTrackingReference(container.ImageReference, container.TrackingImage)
+		rows = append(rows, dockerUpdateRow{container, suggested, projects[container.ComposeProject]})
+	}
+	return dockerUpdateInventory{target, rows}, nil
 }

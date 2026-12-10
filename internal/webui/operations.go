@@ -27,11 +27,12 @@ type updateTransport interface {
 }
 
 type operation struct {
-	ID      uint64 `json:"id"`
-	Action  string `json:"action"`
-	Running bool   `json:"running"`
-	Result  any    `json:"result,omitempty"`
-	Error   string `json:"error,omitempty"`
+	ID        uint64 `json:"id"`
+	Action    string `json:"action"`
+	Running   bool   `json:"running"`
+	Result    any    `json:"result,omitempty"`
+	Error     string `json:"error,omitempty"`
+	ErrorCode string `json:"error_code,omitempty"`
 }
 
 type operations struct {
@@ -100,6 +101,9 @@ func (d *dashboard) submit(w http.ResponseWriter, action string, run updateActio
 		job.Running, job.Result = false, result
 		if err != nil {
 			job.Error = updateError(err)
+			if errors.Is(err, discovery.ErrDockerSocket) {
+				job.ErrorCode = "docker_socket_denied"
+			}
 		}
 		d.operations.mu.Lock()
 		d.operations.last = job
@@ -115,7 +119,7 @@ func (d *dashboard) maintenance(w http.ResponseWriter, r *http.Request, action s
 			d.maintenanceStatus(w, action)
 		}
 		return
-	case "vendor-detect", "vendor-refresh", "apt-helper-install", "apt-helper-setup", "apt-list-updates", "apt-fix-check", "apt-fix-plan", "docker-inventory", "docker-compare", "docker-find-tags", "docker-plan", "docker-approve",
+	case "vendor-detect", "vendor-refresh", "apt-helper-install", "apt-helper-setup", "apt-list-updates", "apt-fix-check", "apt-fix-plan", "docker-inventory", "docker-check-update", "docker-compare", "docker-find-tags", "docker-plan", "docker-approve",
 		"docker-access-review", "docker-access-grant",
 		"docker-start", "docker-reconcile", "docker-show", "apt-plan", "apt-show", "apt-approve", "apt-preview", "apt-start",
 		"apt-status", "apt-reconcile", "apt-continue", "compose-register", "compose-plan", "compose-show",
@@ -210,7 +214,7 @@ func (d *dashboard) prepareAction(w http.ResponseWriter, r *http.Request, action
 		return d.prepareAPTUpdates(w, r, passwords)
 	case "apt-fix-check", "apt-fix-plan":
 		return d.prepareAPTFix(w, r, action, passwords)
-	case "docker-inventory", "docker-compare", "docker-find-tags":
+	case "docker-inventory", "docker-check-update", "docker-compare", "docker-find-tags":
 		return d.prepareDockerUpdates(w, r, action, passwords)
 	case "docker-access-review", "docker-access-grant":
 		return d.prepareDockerAccess(w, r, action, passwords)

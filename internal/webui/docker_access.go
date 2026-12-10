@@ -18,9 +18,11 @@ var errDockerAccessReview = errors.New("review Docker access again before author
 type dockerAccessReview struct {
 	Target app.PlanTarget `json:"target"`
 	discovery.DockerAccess
-	Reference string    `json:"reference,omitempty"`
-	Expires   time.Time `json:"expires_at,omitzero"`
-	hostKey   string
+	Reference      string                 `json:"reference,omitempty"`
+	Expires        time.Time              `json:"expires_at,omitzero"`
+	Inventory      *dockerUpdateInventory `json:"inventory,omitempty"`
+	InventoryError string                 `json:"inventory_error,omitempty"`
+	hostKey        string
 }
 
 type dockerAccessTransport interface {
@@ -108,7 +110,16 @@ func (d *dashboard) prepareDockerAccess(w http.ResponseWriter, r *http.Request, 
 		if err != nil {
 			return nil, err
 		}
-		return dockerAccessReview{Target: review.Target, DockerAccess: observed}, nil
+		result := dockerAccessReview{Target: review.Target, DockerAccess: observed}
+		if inspector, ok := transport.(app.DockerInspector); ok {
+			inventory, err := d.dockerUpdateInventory(ctx, review.Target, inspector)
+			if err != nil {
+				result.InventoryError = updateError(err)
+			} else {
+				result.Inventory = &inventory
+			}
+		}
+		return result, nil
 	}, true
 }
 

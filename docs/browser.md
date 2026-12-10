@@ -147,18 +147,17 @@ reporting success. A helper installation does not authorize a package update.
 
 ## Check Docker images
 
-For a system Docker socket denied to the registered SSH account, open
-**Docker access on the target → Check Docker access**. This uses the verified
-Ed25519 host key from OpenSSH or Inventory. The access check
-shows the login account and offers a separate grant only when the account
-and Docker group are local and the root-owned socket is writable by that
-group.
+In **Updates → Docker images**, choose **Load containers**. If the registered
+SSH account lacks access to the system socket, choose **Set up Docker access**.
+The check uses the verified Ed25519 host key from OpenSSH or Inventory. It
+offers the group change only for a local account and a root-owned socket
+writable by the local Docker group.
 
-**Review and grant Docker access** shows the destination and account. Confirm
-the exact reference and enter the maintenance code, then supply the sudo
-password if the target requires it. The review is valid for five minutes and
-can authorize one attempt. The target's sudo policy must already authorize
-the fixed command. For a local operator named `maintenance`, the narrow rule is:
+Review the destination and account, acknowledge the access change and enter the
+maintenance code. Supply a sudo password if required by the target. The review
+is bound to the exact route and account for five minutes and one attempt. The
+target's sudo policy must authorize the fixed command. For an operator named
+`maintenance`, use this rule.
 
 ```sudoers
 maintenance ALL=(root) PASSWD: /usr/sbin/usermod -aG docker -- maintenance
@@ -168,21 +167,15 @@ The command appends membership in the existing `docker` group. Membership
 grants root-equivalent privileges. Only authorize accounts intended to have
 that access. The dashboard checks the account again before issuing the command
 and verifies group membership and Docker access without sudo in a fresh SSH
-session. If verification is uncertain, check access again. Docker rollout
-plans retain their separate approval.
+session. After a verified grant, the dashboard loads containers over SSH.
+If verification is uncertain, try **Load containers** again to check access.
 
-Open **Updates → Docker images** and choose **Load container images**. This
-lists the configured images of running and stopped containers, including
-standalone Docker containers. Select **Check image**, review the registry
-reference, and choose **Compare registry image**. The comparison resolves the
-reference for the container image's OS and architecture and reports whether
-its verified platform manifest digest differs. You can enter another tag to
-compare it explicitly. A different digest means the reference changed for that
-platform. Choose **Find newer tags** to discover a candidate automatically
-within the current major release. Discovery compares stable numerical tags
-of the same precision and prefix (for example, `v1.2.3` to `v1.3.0`).
-Floating, prerelease and variant tags can still be compared explicitly.
-The result indicates if the search reached a registry or platform limit.
+**Check for updates** uses the container's tracked image. For numeric tags it
+looks for newer compatible tags in the same major release with the same prefix
+and precision (for example, `v1.2.3` to `v1.3.0`). It checks the current tag's
+platform digest when it finds no newer candidate or when the tag is floating.
+Open the advanced controls to compare another reference or set a trusted
+registry token issuer. The result reports any limits on the tag search.
 
 Registry requests only occur when you submit a comparison, tag search or plan. The observer
 requires the registered SSH account to have access to the target's system Docker
@@ -199,8 +192,8 @@ approved Compose workflow.
 
 For an eligible standalone container, take the candidate to **Plan Docker
 update**. The reviewed plan records the verified Ed25519 server key.
-Review the current container, configuration fingerprint and candidate
-platform digest, approve the full plan digest with the maintenance code,
+Review the current container, network and candidate platform digest, approve
+the reviewed plan with the maintenance code,
 then separately confirm **Replace container**. The plan expires after
 30 minutes. Planning rechecks the tag. Deployment uses the approved digest.
 

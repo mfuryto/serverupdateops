@@ -243,14 +243,17 @@ import { initializeMaintenance } from "/maintenance.js";
 
   function drawInventory() {
     const list = byID("hosts");
+    const editControl = byID("host-edit-control").content.firstElementChild;
     list.replaceChildren();
     for (const host of hosts) {
       const item = document.createElement("li");
+      const active = selected?.id === host.id;
+      item.classList.toggle("selected", active);
       const button = document.createElement("button");
+      button.className = "host-select";
       button.type = "button";
       button.disabled = busy;
-      button.setAttribute("aria-pressed", String(selected?.id === host.id));
-      button.setAttribute("aria-haspopup", "dialog");
+      button.setAttribute("aria-pressed", String(active));
       const name = document.createElement("span");
       const destination = document.createElement("span");
       name.className = "host-name";
@@ -259,10 +262,16 @@ import { initializeMaintenance } from "/maintenance.js";
       destination.textContent = route(host);
       button.append(name, destination);
       button.addEventListener("click", () => {
-        if (selected !== host) selectHost(host);
-        openHostForm(host);
+        if (active) return;
+        selectHost(host);
+        list.querySelector('.host-select[aria-pressed="true"]').focus();
       });
-      item.append(button);
+      const edit = editControl.cloneNode(true);
+      edit.disabled = busy;
+      edit.title = "Edit " + host.id;
+      edit.setAttribute("aria-label", edit.title);
+      edit.addEventListener("click", () => openHostForm(host));
+      item.append(button, edit);
       list.append(item);
     }
     text("inventory-count", hosts.length === 1 ? "1 registered host" : number(hosts.length) + " registered hosts");
@@ -408,7 +417,7 @@ import { initializeMaintenance } from "/maintenance.js";
       hosts = [...hosts.filter((host) => host.id !== (previousHost?.id ?? added.id)), added]
         .sort((left, right) => left.id.localeCompare(right.id));
       dialog.close();
-      selectHost(added);
+      if (!previousHost || selected?.id === previousHost.id) selectHost(added);
       notice("inventory-action-status", previousHost ? "Changes saved." : "Server added.");
       byID("host-title").focus();
     } catch (error) {
@@ -461,7 +470,7 @@ import { initializeMaintenance } from "/maintenance.js";
       show("forget-passwords", remembered.size > 0);
       deleteDialog.close();
       dialog.close();
-      selectHost(hosts[0] || null);
+      if (selected?.id === hostToDelete.id) selectHost(hosts[0] || null);
       notice("inventory-action-status", hostToDelete.id + " was removed from the local inventory.");
       removed = true;
     } catch (error) {

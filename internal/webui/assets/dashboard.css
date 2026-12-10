@@ -45,9 +45,13 @@ input, select, textarea { min-width: 0; padding: .6rem .75rem; color: var(--ink)
 .muted { color: var(--muted); }
 .inventory > .muted { margin: .55rem 0 .9rem; font-size: .88rem; }
 .hosts { list-style: none; padding: 0; margin: 0; display: grid; gap: .35rem; }
-.hosts button { width: 100%; text-align: left; padding: .62rem .75rem; border: 1px solid transparent; border-radius: .4rem; background: transparent; color: var(--ink); overflow-wrap: anywhere; }
-.hosts button:hover { background: #f8fbfc; }
-.hosts [aria-pressed="true"] { background: #fff; border-color: #a4c9c5; box-shadow: inset 3px 0 var(--accent); }
+.hosts li { display: grid; grid-template-columns: minmax(0, 1fr) 44px; border: 1px solid var(--line); border-radius: .4rem; }
+.hosts .selected { background: #fff; border-color: #a4c9c5; box-shadow: inset 3px 0 var(--accent); }
+.hosts button { border: 0; border-radius: .35rem; background: transparent; color: var(--ink); }
+.hosts button:hover:not(:disabled) { background: #137bc30d; }
+.hosts button:focus-visible { outline-offset: -3px; }
+.host-select { text-align: left; padding: .62rem .75rem; overflow-wrap: anywhere; }
+.host-edit { display: grid; min-height: 44px; place-items: center; }
 .host-name { display: block; font-weight: 700; }
 .host-destination { display: block; font-size: .82rem; color: var(--muted); }
 .detail { padding: clamp(1rem, 3vw, 2.25rem); max-width: 90rem; width: 100%; }

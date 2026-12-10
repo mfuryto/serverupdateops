@@ -184,6 +184,9 @@
                 <span id="apt-selected-count" class="muted" role="status"></span>
                 <span class="muted">Updates may install required new dependencies.</span>
               </div>
+              <label id="apt-phasing-choice" class="choice" hidden>
+                <input id="apt-override-phasing" type="checkbox"> Include updates waiting for phased rollout
+              </label>
               <label for="apt-updates-filter">Filter packages</label>
               <input id="apt-updates-filter" type="search" autocomplete="off">
               <div class="table-scroll" tabindex="0" aria-label="Available APT updates">
@@ -469,6 +472,7 @@
   <dialog id="maintenance-dialog" aria-labelledby="confirmation-title">
     <h2 id="confirmation-title" tabindex="-1"></h2>
     <p id="confirmation-effect" class="muted"></p>
+    <ul id="confirmation-apt-packages" class="table-scroll" hidden></ul>
     <form id="maintenance-confirmation">
       <div id="confirmation-reference">
         <span class="muted">Reviewed reference</span>

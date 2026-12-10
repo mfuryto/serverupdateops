@@ -103,6 +103,7 @@ dialog summary { cursor: pointer; font-weight: 650; }
 .update-views button:hover:not(:disabled):not([aria-pressed="true"]) { border-color: #9eacbb; }
 #apt-updates-view > input { margin: .55rem .65rem .75rem 0; }
 .operation-form label, #maintenance-confirmation label { display: grid; gap: .35rem; }
+#confirmation-apt-packages { max-height: 35vh; overflow-y: auto; overflow-wrap: anywhere; }
 .operation-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: .75rem; margin: .85rem 0; }
 .operation-form button { justify-self: start; }
 .operation-form .wide { grid-column: 1 / -1; }

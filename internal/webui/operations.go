@@ -507,6 +507,7 @@ var updateErrors = []error{
 	app.ErrAgentNotEnrolled,
 	errAPTAgentReport,
 	errAgentSelectionProtocol,
+	errAgentOverrideProtocol,
 	discovery.ErrDockerLimit,
 	discovery.ErrDockerStale,
 	app.ErrDockerPlatform,

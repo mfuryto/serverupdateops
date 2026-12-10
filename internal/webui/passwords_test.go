@@ -30,6 +30,7 @@ func TestPasswordRequestBoundaries(t *testing.T) {
 		{"no sudo for assessment", checkPath, body(strings.Replace(valid, "ssh_password", "sudo_password", 1)), true, true, http.StatusBadRequest},
 		{"no credential in inventory", "/api/inventory/hosts", `{"id":"different","destination":"new","credentials":[` + valid + `]}`, true, true, http.StatusBadRequest},
 		{"incomplete selected upgrade", "/api/maintenance/agent-apt-upgrade-selected", `{"credentials":[` + valid + `]}`, true, true, http.StatusBadRequest},
+		{"override requires selected upgrade", "/api/maintenance/agent-apt-upgrade", `{"approve_phasing_override":true}`, true, true, http.StatusBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := authenticatedRequest(http.MethodPost, tc.path, tc.payload)

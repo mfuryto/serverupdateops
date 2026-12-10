@@ -31,10 +31,11 @@ type aptChange struct {
 }
 
 type aptResult struct {
-	State        string       `json:"state"`
-	Packages     []aptChange  `json:"packages,omitempty"`
-	ServiceCheck string       `json:"service_check,omitempty"`
-	Skipped      []aptSkipped `json:"skipped,omitempty"`
+	State           string       `json:"state"`
+	Packages        []aptChange  `json:"packages,omitempty"`
+	ServiceCheck    string       `json:"service_check,omitempty"`
+	Skipped         []aptSkipped `json:"skipped,omitempty"`
+	OverridePhasing bool         `json:"override_phasing,omitempty"`
 }
 
 type aptSkipped struct {
@@ -112,14 +113,12 @@ func readAPTChanges(output string, allowNew bool, limit int) ([]aptChange, error
 }
 
 func runAPT(ctx context.Context, upgrade bool) (aptResult, error) {
-	return runAPTWorkflow(ctx, upgrade, nil)
+	return runAPTWorkflow(ctx, upgrade, nil, false)
 }
 
-func runAPTSelected(ctx context.Context, selected []agentwire.APTSelection) (aptResult, error) {
-	return runAPTWorkflow(ctx, true, selected)
-}
+const includePhasedUpdates = "APT::Get::Always-Include-Phased-Updates=true"
 
-func runAPTWorkflow(ctx context.Context, upgrade bool, selected []agentwire.APTSelection) (aptResult, error) {
+func runAPTWorkflow(ctx context.Context, upgrade bool, selected []agentwire.APTSelection, overridePhasing bool) (aptResult, error) {
 	flags := []string{"-o", "APT::Get::AllowUnauthenticated=false", "-o", "Acquire::AllowInsecureRepositories=false",
 		"-o", "Acquire::AllowDowngradeToInsecureRepositories=false", "-o", "DPkg::Lock::Timeout=30",
 		"-o", "APT::Ignore-Hold=false", "-o", "APT::Get::allow-change-held-packages=false",
@@ -149,15 +148,18 @@ func runAPTWorkflow(ctx context.Context, upgrade bool, selected []agentwire.APTS
 		}
 	} else {
 		var err error
-		plan, skipped, err = selectAPTPlan(ctx, apt, selected)
+		plan, skipped, err = selectAPTPlan(ctx, apt, selected, overridePhasing)
 		if err != nil {
 			return aptResult{}, err
 		}
 	}
 	if len(plan) == 0 {
-		return aptResult{State: "current", Skipped: skipped}, nil
+		return aptResult{State: "current", Skipped: skipped, OverridePhasing: overridePhasing}, nil
 	}
 	args := []string{"--no-remove", "-o", "Dpkg::Options::=--force-confold"}
+	if overridePhasing {
+		args = append(args, "-o", includePhasedUpdates)
+	}
 	if selected == nil {
 		args = append(args, "--only-upgrade")
 	} else {
@@ -210,7 +212,7 @@ func runAPTWorkflow(ctx context.Context, upgrade bool, selected []agentwire.APTS
 	if check == "new_failed_units" {
 		state = "packages_verified_with_new_failed_services"
 	}
-	return aptResult{State: state, Packages: checked, ServiceCheck: check, Skipped: skipped}, nil
+	return aptResult{State: state, Packages: checked, ServiceCheck: check, Skipped: skipped, OverridePhasing: overridePhasing}, nil
 }
 
 func validSelection(selected []agentwire.APTSelection) bool {
@@ -229,8 +231,12 @@ func validSelection(selected []agentwire.APTSelection) bool {
 	return true
 }
 
-func selectAPTPlan(ctx context.Context, apt func(...string) (string, error), selected []agentwire.APTSelection) ([]aptChange, []aptSkipped, error) {
-	output, err := apt("--simulate", "--with-new-pkgs", "--no-install-recommends", "--no-remove", "upgrade")
+func selectAPTPlan(ctx context.Context, apt func(...string) (string, error), selected []agentwire.APTSelection, overridePhasing bool) ([]aptChange, []aptSkipped, error) {
+	simulation := []string{"--simulate", "--with-new-pkgs", "--no-install-recommends", "--no-remove", "upgrade"}
+	if overridePhasing {
+		simulation = append([]string{"-o", includePhasedUpdates}, simulation...)
+	}
+	output, err := apt(simulation...)
 	if err != nil {
 		return nil, nil, errors.New("APT could not simulate eligible upgrades with new dependencies")
 	}
@@ -258,9 +264,9 @@ func selectAPTPlan(ctx context.Context, apt func(...string) (string, error), sel
 			skipped = append(skipped, aptSkipped{pkg, "not_selected"})
 		}
 	}
-	if slices.ContainsFunc(skipped, func(entry aptSkipped) bool { return entry.Reason == "not_selected" }) {
-		// This counterfactual is read-only. Its output never feeds the install.
-		output, err := apt("--simulate", "-o", "APT::Get::Always-Include-Phased-Updates=true", "--with-new-pkgs", "--no-install-recommends", "--no-remove", "upgrade")
+	if !overridePhasing && slices.ContainsFunc(skipped, func(entry aptSkipped) bool { return entry.Reason == "not_selected" }) {
+		// Without explicit approval, the additional simulation is only diagnostic.
+		output, err := apt(append([]string{"-o", includePhasedUpdates}, simulation...)...)
 		if err == nil {
 			if phased, err := readAPTChanges(output, true, 4096); err == nil {
 				for i, entry := range skipped {

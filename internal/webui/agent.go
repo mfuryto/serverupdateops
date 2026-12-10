@@ -333,23 +333,13 @@ func (d *dashboard) runAgentImageUpdate(ctx context.Context, host app.Host, targ
 	if err != nil {
 		return result, err
 	}
-	var image, tracking string
-	switch {
-	case check.Tags != nil:
-		image, tracking = check.Tags.PinnedImage, check.Tags.CandidateTag
-	case check.Comparison != nil && check.Comparison.ConfigComparison == "match":
+	image, tracking, err := agentCandidateImage(check)
+	if err != nil {
+		return result, err
+	}
+	if image == "" {
 		result.State = "current"
 		return result, nil
-	case check.Comparison != nil && check.Comparison.ConfigComparison == "different" && check.Comparison.ManifestComparison == "different":
-		tracking = check.Comparison.RegistryReference
-		ref, err := registry.ParseReference(tracking)
-		if err != nil {
-			return result, err
-		}
-		ref.Selector = check.Comparison.Registry.ManifestDigest
-		image = ref.String()
-	default:
-		return result, errAgentImageUnverified
 	}
 	if image != reviewedImage {
 		return result, errAgentCandidateDrift
@@ -379,16 +369,41 @@ func (d *dashboard) runAgentImageUpdate(ctx context.Context, host app.Host, targ
 	if _, err := d.app.ApproveComposePlan(ctx, draft.Digest, client, resolver); err != nil {
 		return result, err
 	}
-	updated, err := d.app.StartComposeRollout(ctx, draft.Digest, client, resolver)
+	updated, err := d.rolloutAgentComposePlan(ctx, draft.Digest, client, resolver)
 	result.State, result.Receipt = updated.State, updated
-	if errors.Is(err, app.ErrComposeRolloutHealth) && updated.State == "unhealthy" {
-		rolled, rollbackErr := d.app.RollbackComposeRollout(ctx, draft.Digest, client)
-		if rolled.PlanDigest != "" {
-			result.State, result.Receipt = rolled.State, rolled
-		}
-		return result, rollbackErr
-	}
 	return result, err
+}
+
+func agentCandidateImage(check app.DockerUpdateCheck) (string, string, error) {
+	if check.Tags != nil {
+		return check.Tags.PinnedImage, check.Tags.CandidateTag, nil
+	}
+	compared := check.Comparison
+	if compared != nil && compared.ConfigComparison == "match" {
+		return "", "", nil
+	}
+	if compared == nil || compared.ConfigComparison != "different" || compared.ManifestComparison != "different" {
+		return "", "", errAgentImageUnverified
+	}
+	tracking := compared.RegistryReference
+	ref, err := registry.ParseReference(tracking)
+	if err != nil {
+		return "", "", err
+	}
+	ref.Selector = compared.Registry.ManifestDigest
+	return ref.String(), tracking, nil
+}
+
+func (d *dashboard) rolloutAgentComposePlan(ctx context.Context, digest string, client app.ComposeExecutionTransport, resolver registry.Resolver) (app.ComposeRollout, error) {
+	updated, err := d.app.StartComposeRollout(ctx, digest, client, resolver)
+	if errors.Is(err, app.ErrComposeRolloutHealth) && updated.State == "unhealthy" {
+		rolled, rollbackErr := d.app.RollbackComposeRollout(ctx, digest, client)
+		if rolled.PlanDigest != "" {
+			return rolled, rollbackErr
+		}
+		return updated, rollbackErr
+	}
+	return updated, err
 }
 
 func observedAgentContainer(ctx context.Context, client discovery.AgentClient, id string) (discovery.DockerContainer, error) {
@@ -430,7 +445,7 @@ func (d *dashboard) checkAgentComposeFiles(ctx context.Context, client discovery
 	return err
 }
 
-func (d *dashboard) ensureAgentComposeProject(ctx context.Context, host app.Host, observed discovery.DockerContainer, client discovery.AgentClient) error {
+func (d *dashboard) ensureAgentComposeProject(ctx context.Context, host app.Host, observed discovery.DockerContainer, client app.ComposeInspector) error {
 	projects, err := d.app.ComposeProjects()
 	if err != nil {
 		return err

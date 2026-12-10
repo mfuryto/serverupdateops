@@ -3,9 +3,15 @@
 The standalone dashboard can optionally enroll a Debian or Ubuntu server with
 systemd. Select the host in **Updates**, choose **Install agent** and confirm
 with the target administrator's sudo credentials.
-The dashboard transfers its own running static Linux executable. If you
-build the client with Go, set CGO_ENABLED=0. The client and
-target must both be amd64 or both arm64. Enrollment requires a verified SSH
+The dashboard detects the target's Linux CPU and userspace bit width over
+SSH. It supports `amd64`, `arm64` and 32-bit ARMv6 or later. A matching client
+can supply its own static executable. For other architectures, put static
+companion binaries built from the same revision in `serverupdateops-agents`
+next to the client executable, named `serverupdateops-linux-amd64`,
+`serverupdateops-linux-arm64` and `serverupdateops-linux-arm`. Build 32-bit
+companions with `GOARM=6` and disable cgo for every architecture. The
+controller checks the architecture and build identity before transfer.
+Enrollment requires a verified SSH
 host key, Python 3, sudo and systemd. The initial install uses existing
 administrator authority. Never grant passwordless sudo for the bootstrap
 interpreter.
@@ -43,6 +49,13 @@ After signing in to the dashboard, choose the update action to start it.
   image and health. Numeric tags stay within the current major
   version. A failed health check can restore the previous image. An image
   rollback cannot reverse a data migration or restore volumes.
+  In **Compose services**, choose one stack and select the updatable services
+  individually or with **Select all updatable**. **Review stack update** lists
+  the exact images in execution order. The controller verifies the selected
+  service plans before dispatching updates. It then updates and verifies one
+  service at a time. A failed or rolled-back service stops the rest of the
+  batch. Verified earlier services keep their new images. Each dispatched
+  service has its own rollout history.
 
 Docker and Compose need the same engine, health checks and tools as the
 standalone rollout workflow. Compose project files and their parent

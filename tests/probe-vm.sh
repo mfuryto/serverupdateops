@@ -266,11 +266,11 @@ Architecture: amd64
 Maintainer: Synthetic fixture <fixture@example.invalid>
 Description: ServerUpdateOps dependency fixture
 DATA
-for version in 1.0 2.0; do
-  mkdir -p "$fixture/followup-$version/DEBIAN"
-  chmod 0755 "$fixture/followup-$version" "$fixture/followup-$version/DEBIAN"
+for followup_version in 1.0 2.0; do
+  mkdir -p "$fixture/followup-$followup_version/DEBIAN"
+  chmod 0755 "$fixture/followup-$followup_version" "$fixture/followup-$followup_version/DEBIAN"
   sed -e 's/serverupdateops-agent-dependency/serverupdateops-agent-followup/' \
-    -e "s/^Version:.*/Version: $version/" "$fixture/dependency-package/DEBIAN/control" > "$fixture/followup-$version/DEBIAN/control"
+    -e "s/^Version:.*/Version: $followup_version/" "$fixture/dependency-package/DEBIAN/control" > "$fixture/followup-$followup_version/DEBIAN/control"
 done
 dpkg-deb --root-owner-group --build "$fixture/followup-1.0" "$fixture/followup-before.deb"
 mv "$fixture/followup-2.0" "$fixture/followup-package"

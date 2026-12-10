@@ -171,12 +171,17 @@ func compareContainer(ctx context.Context, host, image string, ref registry.Refe
 		RegistryReference: image, ConfiguredImage: container.ImageReference, ObservedConfigDigest: container.ImageID,
 		Registry: resolved, ManifestComparison: "unknown", ConfigComparison: "different",
 	}
-	if resolved.ConfigDigest == container.ImageID {
+	if matchesObservedImage(container, resolved) {
 		result.ConfigComparison = "match"
+		result.ObservedConfigDigest = resolved.ConfigDigest
 	}
-	cached := observedManifest(ctx, ref, platform, container, observed, resolved, resolver)
+	cached, config := observedManifest(ctx, ref, platform, container, observed, resolved, resolver)
 	if cached != "" {
 		result.ObservedManifest = cached
+		result.ObservedConfigDigest = config
+		if config == resolved.ConfigDigest {
+			result.ConfigComparison = "match"
+		}
 		result.ManifestComparison = "different"
 		if cached == resolved.ManifestDigest {
 			result.ManifestComparison = "match"
@@ -186,9 +191,16 @@ func compareContainer(ctx context.Context, host, image string, ref registry.Refe
 	return result, nil
 }
 
-func observedManifest(ctx context.Context, ref registry.Reference, platform registry.Platform, container discovery.DockerContainer, image discovery.DockerImage, candidate registry.Resolved, resolver registry.Resolver) string {
+func matchesObservedImage(container discovery.DockerContainer, resolved registry.Resolved) bool {
+	if container.ManifestDigest != "" {
+		return container.ManifestDigest == resolved.ManifestDigest
+	}
+	return container.ImageID == resolved.ConfigDigest
+}
+
+func observedManifest(ctx context.Context, ref registry.Reference, platform registry.Platform, container discovery.DockerContainer, image discovery.DockerImage, candidate registry.Resolved, resolver registry.Resolver) (string, string) {
 	seen := map[string]bool{}
-	var observed string
+	var observed, config string
 	for _, value := range append(append([]string{}, image.RepoDigests...), container.ImageReference) {
 		pinned, err := registry.ParseReference(value)
 		if err != nil || pinned.Registry != ref.Registry || pinned.Repository != ref.Repository {
@@ -210,22 +222,25 @@ func observedManifest(ctx context.Context, ref registry.Reference, platform regi
 		}
 		seen[pinned.Selector] = true
 		if len(seen) > 4 {
-			return ""
+			return "", ""
 		}
 		match := candidate
 		if pinned.Selector != candidate.ReferenceDigest && pinned.Selector != candidate.ManifestDigest {
 			match, err = resolver.Resolve(ctx, pinned, platform)
 		}
 		if err != nil {
-			return ""
+			if container.ManifestDigest == "" {
+				return "", ""
+			}
+			continue
 		}
-		if match.ConfigDigest != container.ImageID {
+		if !matchesObservedImage(container, match) {
 			continue
 		}
 		if observed != "" && observed != match.ManifestDigest {
-			return ""
+			return "", ""
 		}
-		observed = match.ManifestDigest
+		observed, config = match.ManifestDigest, match.ConfigDigest
 	}
-	return observed
+	return observed, config
 }

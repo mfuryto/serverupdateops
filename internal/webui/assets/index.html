@@ -229,6 +229,12 @@
             <div class="action-row">
               <button id="check-all-docker-images" class="primary" type="button">Check all for updates</button>
               <button id="list-docker-images" class="secondary" type="button">Load containers</button>
+              <label for="docker-container-filter">Show</label>
+              <select id="docker-container-filter">
+                <option value="running">Running</option>
+                <option value="all">All states</option>
+                <option value="updates">Updates available</option>
+              </select>
             </div>
             <p id="docker-images-status" class="muted" role="status" hidden></p>
             <p id="docker-scan-status" class="muted" role="status" hidden></p>

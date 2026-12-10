@@ -98,7 +98,7 @@ func (a App) StartComposeRollout(ctx context.Context, digest string, transport C
 		}
 		request := composeRequest(evidence)
 		request.Operation, request.ExpiresAt = "apply", record.Plan.ExpiresAt
-		request.SourceID, request.SourceConfig = evidence.ContainerID, evidence.PreviousConfigDigest
+		request.SourceID, request.SourceConfig = evidence.ContainerID, evidence.sourceImageID()
 		request.Image, request.Config = evidence.CandidateImage, evidence.Candidate.ConfigDigest
 		return a.dispatchCompose(ctx, &job, evidence, request, transport)
 	})
@@ -258,7 +258,7 @@ func (a App) dispatchCompose(ctx context.Context, job *ComposeRollout, evidence 
 func (a App) recordComposeResult(job *ComposeRollout, evidence ComposePlanEvidence, result discovery.ComposeRuntime, transportErr error, reconcile bool) error {
 	registration := composeRegistration(evidence.Project)
 	matches := isComposeImage(result, evidence.CandidateImage, evidence.Candidate.ConfigDigest, registration) && result.ID != evidence.ContainerID
-	unchanged := result.ID == evidence.ContainerID && result.Config == evidence.PreviousConfigDigest &&
+	unchanged := result.ID == evidence.ContainerID && result.Config == evidence.sourceImageID() &&
 		result.State == "running" && result.Health == "healthy"
 	verified := "verified"
 	if job.Operation == "rollback" {
@@ -290,7 +290,8 @@ func (a App) recordComposeResult(job *ComposeRollout, evidence ComposePlanEviden
 }
 
 func isComposeImage(result discovery.ComposeRuntime, image, config, registration string) bool {
-	return planDigestPattern.MatchString(result.ID) && result.Image == image && result.Config == config && result.Registration == registration
+	return planDigestPattern.MatchString(result.ID) && result.Image == image &&
+		discovery.MatchesPinnedDockerImage(image, config, result.Config, result.Manifest) && result.Registration == registration
 }
 
 func unresolvedComposeState(state string) bool {

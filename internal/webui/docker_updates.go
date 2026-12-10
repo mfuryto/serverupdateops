@@ -216,7 +216,11 @@ func checkAllDockerUpdates(ctx context.Context, inventory dockerUpdateInventory,
 			for i := range jobs {
 				row := rows[i]
 				if row.Suggested == "" {
-					results[i] = dockerScanEntry{Status: "untracked"}
+					status := "untracked"
+					if registry.ValidDigest(row.Container.ImageReference) {
+						status = "local"
+					}
+					results[i] = dockerScanEntry{Status: status}
 					continue
 				}
 				if ctx.Err() != nil {

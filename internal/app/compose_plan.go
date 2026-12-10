@@ -40,6 +40,7 @@ type ComposePlanEvidence struct {
 	ContainerID          string            `json:"container_id"`
 	PreviousImage        string            `json:"previous_image"`
 	PreviousConfigDigest string            `json:"previous_config_digest"`
+	PreviousImageID      string            `json:"previous_image_id,omitempty"`
 	CandidateImage       string            `json:"candidate_image"`
 	Candidate            registry.Resolved `json:"candidate"`
 	ModelSHA256          string            `json:"model_sha256,omitempty"`
@@ -118,7 +119,7 @@ func (a App) collectComposePlanEvidence(ctx context.Context, id, project, contai
 	if !registry.ValidDigest(comparison.ObservedManifest) {
 		return ComposePlanEvidence{}, ErrComposeBaseline
 	}
-	if comparison.ObservedManifest == resolved.ManifestDigest || baseline.ImageID == resolved.ConfigDigest {
+	if comparison.ObservedManifest == resolved.ManifestDigest || comparison.ObservedConfigDigest == resolved.ConfigDigest {
 		return ComposePlanEvidence{}, ErrComposeNoChange
 	}
 	host := observation.host
@@ -126,8 +127,11 @@ func (a App) collectComposePlanEvidence(ctx context.Context, id, project, contai
 	evidence := ComposePlanEvidence{
 		Target:  PlanTarget{HostID: host.ID, Destination: host.Destination, Bastion: host.Bastion},
 		Project: observation.project, Service: baseline.ComposeService, ContainerID: baseline.ID,
-		PreviousImage: repo + "@" + comparison.ObservedManifest, PreviousConfigDigest: baseline.ImageID,
+		PreviousImage: repo + "@" + comparison.ObservedManifest, PreviousConfigDigest: comparison.ObservedConfigDigest,
 		CandidateImage: repo + "@" + resolved.ManifestDigest, Candidate: resolved,
+	}
+	if baseline.ImageID != comparison.ObservedConfigDigest {
+		evidence.PreviousImageID = baseline.ImageID
 	}
 	if inspector, ok := transport.(ComposeModelInspector); ok && (expected == nil || expected.ModelSHA256 != "") {
 		evidence.ModelSHA256, err = inspector.InspectComposeModel(ctx, host.Destination, host.Bastion, composeRequest(evidence))
@@ -240,6 +244,7 @@ func validComposePlanEvidence(evidence ComposePlanEvidence) bool {
 		evidence.Project.HostID != target.HostID || !validComposeProject(evidence.Project) ||
 		!composeServicePattern.MatchString(evidence.Service) || !planDigestPattern.MatchString(evidence.ContainerID) ||
 		!registry.ValidDigest(evidence.PreviousConfigDigest) || !registry.ValidDigest(evidence.Candidate.ConfigDigest) ||
+		(evidence.PreviousImageID != "" && !registry.ValidDigest(evidence.PreviousImageID)) ||
 		evidence.PreviousConfigDigest == evidence.Candidate.ConfigDigest || evidence.Candidate.Platform.OS != "linux" ||
 		evidence.Candidate.Platform.Architecture == "" ||
 		(evidence.ModelSHA256 != "" && !planDigestPattern.MatchString(evidence.ModelSHA256)) {
@@ -253,6 +258,13 @@ func validComposePlanEvidence(evidence ComposePlanEvidence) bool {
 	return err == nil && candidate.Registry == previous.Registry && candidate.Repository == previous.Repository &&
 		candidate.Selector == evidence.Candidate.ManifestDigest && candidate.Selector == evidence.Candidate.ReferenceDigest &&
 		registry.ValidDigest(candidate.Selector) && candidate.Selector != previous.Selector
+}
+
+func (e ComposePlanEvidence) sourceImageID() string {
+	if e.PreviousImageID != "" {
+		return e.PreviousImageID
+	}
+	return e.PreviousConfigDigest
 }
 
 func composeRegistration(project ComposeProject) string {

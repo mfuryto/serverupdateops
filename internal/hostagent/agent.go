@@ -241,7 +241,7 @@ func failure(detail string) agentwire.Response {
 
 func requestKind(req agentwire.Request) (bool, error) {
 	switch req.Action {
-	case "ping", "docker-inventory", "docker-inventory-v2":
+	case "ping", "docker-inventory", "docker-inventory-v2", "docker-inventory-v3":
 		return false, nil
 	case "apt-refresh", "apt-upgrade", agentwire.APTUpgradeSelected, agentwire.APTUpgradeOverridePhasing:
 		return true, nil
@@ -270,7 +270,7 @@ func execute(ctx context.Context, req agentwire.Request) agentwire.Response {
 	var err error
 	switch req.Action {
 	case "ping":
-		return success(agentwire.ProtocolV4)
+		return success(agentwire.ProtocolV5)
 	case "apt-refresh", "apt-upgrade":
 		result, err = runAPT(ctx, req.Action == "apt-upgrade")
 	case agentwire.APTUpgradeSelected, agentwire.APTUpgradeOverridePhasing:
@@ -280,14 +280,21 @@ func execute(ctx context.Context, req agentwire.Request) agentwire.Response {
 		}
 		result, err = runAPTWorkflow(ctx, true, selected, req.Action == agentwire.APTUpgradeOverridePhasing)
 	case "docker-inventory":
-		result, err = transport.InspectDocker(ctx, "", "")
-	case "docker-inventory-v2":
+		snapshot, inspectErr := transport.InspectDocker(ctx, "", "")
+		for i := range snapshot.Containers {
+			snapshot.Containers[i].ManifestDigest = ""
+		}
+		result, err = snapshot, inspectErr
+	case "docker-inventory-v2", "docker-inventory-v3":
 		snapshot, inspectErr := transport.InspectDocker(ctx, "", "")
 		if inspectErr != nil {
 			return failure(inspectErr.Error())
 		}
 		inventory := discovery.AgentDockerInventory{DockerSnapshot: snapshot, ComposePaths: make(map[string]discovery.AgentComposeFiles)}
-		for _, container := range snapshot.Containers {
+		for i, container := range snapshot.Containers {
+			if req.Action == "docker-inventory-v2" {
+				inventory.Containers[i].ManifestDigest = ""
+			}
 			files := strings.Split(container.ComposeFiles, ",")
 			if container.ComposeProject != "" && container.ComposeDirectory != "" {
 				inventory.ComposePaths[container.ID] = discovery.AgentComposeFiles{Directory: container.ComposeDirectory, Files: files}

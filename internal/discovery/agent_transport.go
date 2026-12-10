@@ -127,8 +127,11 @@ func (c AgentClient) ListAPTUpdates(ctx context.Context, destination, bastion st
 
 func (c AgentClient) InspectDocker(ctx context.Context, _, _ string) (DockerSnapshot, error) {
 	var result AgentDockerInventory
-	err := c.Call(ctx, "docker-inventory-v2", nil, &result)
+	err := c.Call(ctx, "docker-inventory-v3", nil, &result)
 	var agentErr AgentError
+	if errors.As(err, &agentErr) && agentErr.Detail == agentwire.ErrRequest.Error() {
+		err = c.Call(ctx, "docker-inventory-v2", nil, &result)
+	}
 	if errors.As(err, &agentErr) && agentErr.Detail == agentwire.ErrRequest.Error() {
 		err = c.Call(ctx, "docker-inventory", nil, &result.DockerSnapshot)
 		return result.DockerSnapshot, err

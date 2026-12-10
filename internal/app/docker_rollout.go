@@ -97,7 +97,7 @@ func (a App) CreateDockerUpdate(ctx context.Context, target PlanTarget, containe
 			return err
 		}
 		if resolved.ReferenceDigest != ref.Selector || resolved.ManifestDigest != ref.Selector ||
-			!registry.ValidDigest(resolved.ConfigDigest) || resolved.ConfigDigest == baseline.Config ||
+			!registry.ValidDigest(resolved.ConfigDigest) || matchesObservedImage(observed, resolved) ||
 			resolved.Platform.OS != platform.OS || resolved.Platform.Architecture != platform.Architecture ||
 			(platform.Variant != "" && resolved.Platform.Variant != platform.Variant) {
 			return discovery.ErrDockerUpdate
@@ -267,7 +267,8 @@ func (a App) finishDockerUpdate(record *DockerUpdateRecord, result discovery.Doc
 		record.Observation = &result
 	}
 	if healthy && result.ID != p.Baseline.ID && result.Image == p.CandidateRef &&
-		result.Config == p.Candidate.ConfigDigest && result.Plan == record.Digest && result.Retained && (reconcile || result.Outcome == "applied") {
+		discovery.MatchesPinnedDockerImage(p.CandidateRef, p.Candidate.ConfigDigest, result.Config, result.Manifest) &&
+		result.Plan == record.Digest && result.Retained && (reconcile || result.Outcome == "applied") {
 		record.State, outcome = "verified", nil
 	} else if healthy && result.ID == p.Baseline.ID && result.Config == p.Baseline.Config &&
 		result.Image == p.Baseline.Image && (reconcile || result.Outcome == "restored") {

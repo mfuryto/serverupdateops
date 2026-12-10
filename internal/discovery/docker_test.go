@@ -3,11 +3,41 @@ package discovery
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/mfuryto/serverupdateops/internal/agentwire"
 )
+
+func TestLargeDockerInventoryCarriesPlatformManifest(t *testing.T) {
+	records := strings.Split(dockerFixture(), "\n")
+	var output strings.Builder
+	output.WriteString(dockerHeader)
+	const containers = 42
+	manifest := "sha256:" + strings.Repeat("c", 64)
+	line := strings.TrimSuffix(records[2], "}") + `,"manifest_digest":"` + manifest + `"}`
+	for i := 1; i <= containers; i++ {
+		output.WriteString(strings.Replace(line, strings.Repeat("1", 64), fmt.Sprintf("%064x", i), 1))
+		output.WriteByte('\n')
+	}
+	output.WriteString(records[3] + "\nend\n")
+	snapshot, err := parseDocker(output.String())
+	if err != nil || len(snapshot.Containers) != containers || snapshot.Containers[0].ManifestDigest != manifest {
+		t.Fatalf("inventory lost containers or the platform manifest: %d (%v)", len(snapshot.Containers), err)
+	}
+}
+
+func TestManifestEvidenceCannotFallBackToConfigOnMismatch(t *testing.T) {
+	manifest := "sha256:" + strings.Repeat("a", 64)
+	other := "sha256:" + strings.Repeat("b", 64)
+	image := "registry.example/team/web@" + manifest
+	if !MatchesPinnedDockerImage(image, other, manifest, manifest) ||
+		!MatchesPinnedDockerImage(image, other, other, "") ||
+		MatchesPinnedDockerImage(image, other, other, other) {
+		t.Fatal("rollout must require the exact manifest when Docker supplies manifest evidence")
+	}
+}
 
 func TestAgentDockerInventoryRestoresPrivateComposePaths(t *testing.T) {
 	snapshot, err := parseDocker(dockerFixture())
@@ -83,7 +113,7 @@ func TestDockerRejectsPartialAndUnsafeEvidence(t *testing.T) {
 		{strings.Replace(body, "registry.example.invalid/web:stable", "https://user:SECRET-CANARY@registry.example.invalid/web", 1), ErrDockerData},
 		{strings.Replace(body, "image\t{", "image\t{\"metadata_status\":\"verified\",", 1), ErrDockerData},
 		{strings.Replace(body, `"id":"sha256:`+strings.Repeat("a", 64), `"id":"sha256:`+strings.Repeat("c", 64), 1), ErrDockerData},
-		{body + strings.Repeat("a", outputLimit), ErrDockerData},
+		{body + strings.Repeat("a", dockerInventoryBytes), ErrDockerData},
 		{"serverupdateops-docker-v1\nno_client\n", ErrDockerClient},
 		{"serverupdateops-docker-v1\npermission_denied\n", ErrDockerSocket},
 		{"serverupdateops-docker-v1\ndaemon_unavailable\n", ErrDockerDaemon},

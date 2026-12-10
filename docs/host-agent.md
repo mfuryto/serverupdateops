@@ -58,3 +58,10 @@ transaction. Choose **Update agent** to upgrade an earlier agent using the
 same host enrollment and target administrator sudo. The installer checks that
 no maintenance operation is running or unresolved before replacing the
 executable.
+
+After reusing a Host ID for the same server, select **Re-enroll existing
+agent** in **Updates → Host agent**. Confirm the displayed Host ID and
+authorize sudo on the target. The dashboard uses the verified SSH route and
+replaces the old controller key for the same SSH account. An active or
+unresolved agent job blocks re-enrollment. The dashboard verifies the new
+key over SSH before showing success.

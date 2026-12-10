@@ -131,7 +131,7 @@ cat > "$fixture/rollout-policy.json" <<DATA
 DATA
 fixture_password=$(openssl rand -hex 24)
 fixture_password_hash=$(printf '%s\n' "$fixture_password" | openssl passwd -6 -stdin)
-printf 'probe ALL=(root) PASSWD: /usr/libexec/serverupdateops-apt-helper "", /usr/libexec/serverupdateops-apt-helper-installer "", /usr/sbin/usermod -aG docker -- probe, /usr/bin/python3\nprobe ALL=(root) NOPASSWD: /usr/libexec/serverupdateops-agent-test-fixture ""\n' > "$fixture/sudoers"
+printf 'probe ALL=(root) PASSWD: /usr/libexec/serverupdateops-apt-helper "", /usr/libexec/serverupdateops-apt-helper-installer "", /usr/sbin/usermod -aG docker -- probe, /usr/bin/python3\nprobe ALL=(root) NOPASSWD: /usr/libexec/serverupdateops-agent-test-fixture "", /usr/libexec/serverupdateops-agent-test-fixture busy, /usr/libexec/serverupdateops-agent-test-fixture idle\n' > "$fixture/sudoers"
 CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$fixture/host-agent" ./cmd/serverupdateops
 mkdir "$fixture/agent-v1-source"
 git archive a74ac3dcdb45f67f39776ccafe0825747b147b48 | tar -xf - -C "$fixture/agent-v1-source"
@@ -264,6 +264,20 @@ gpg --homedir "$keyring" --batch --yes --clearsign --output "$agent_repo/InRelea
 cat > "$fixture/agent-setup" <<DATA
 #!/bin/sh
 set -eu
+state=/var/lib/serverupdateops-agent
+id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+case "\${1:-}" in
+  busy)
+    umask 077
+    test ! -e "\$state/current.json"
+    printf '{"response":{"state":"running"}}\n' > "\$state/\$id.json"
+    printf '"%s"\n' "\$id" > "\$state/current.json"
+    exit ;;
+  idle)
+    test "\$(cat "\$state/current.json")" = '"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"'
+    rm -- "\$state/current.json" "\$state/\$id.json"
+    exit ;;
+esac
 mv /etc/apt/sources.list.d /etc/apt/serverupdateops-fixture-sources
 mkdir /etc/apt/sources.list.d
 if [ -e /etc/apt/sources.list ]; then mv /etc/apt/sources.list /etc/apt/serverupdateops-fixture.list; fi

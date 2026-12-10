@@ -143,6 +143,7 @@
             </div>
             <div class="action-row">
               <button id="install-host-agent" class="primary" type="button">Install agent</button>
+              <button id="reenroll-host-agent" class="secondary" type="button" hidden>Re-enroll existing agent</button>
               <button id="agent-latest" class="secondary" type="button" hidden>Last agent update</button>
             </div>
             <div id="agent-result" hidden></div>
@@ -494,7 +495,7 @@
       <div id="confirmation-reference">
         <span class="muted">Reviewed reference</span>
         <code id="confirmation-digest"></code>
-        <label>Type or paste the full reference
+        <label><span id="confirmation-reference-label">Type or paste the full reference</span>
           <input name="confirm" maxlength="64" autocomplete="off" spellcheck="false">
         </label>
       </div>

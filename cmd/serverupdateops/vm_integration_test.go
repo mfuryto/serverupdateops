@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -258,11 +259,46 @@ func verifyVMHostAgent(t *testing.T, ctx, passwordContext context.Context, ssh d
 	if err := wrong.Call(ctx, "ping", nil, &protocol); err == nil {
 		t.Fatal("host agent accepted a different enrollment key")
 	}
-	sandboxed := exec.CommandContext(ctx, "ssh", "-n", "-F", ssh.ConfigFile, "-o", "StrictHostKeyChecking=yes",
-		"-o", "BatchMode=yes", "--", destination, "sudo -n -- /usr/libexec/serverupdateops-agent-test-fixture")
-	if output, err := sandboxed.CombinedOutput(); err != nil {
-		t.Fatalf("prepare isolated agent upgrade fixture: %v (%s)", err, output)
+	fixture := func(argument string) {
+		t.Helper()
+		command := exec.CommandContext(ctx, "ssh", "-n", "-F", ssh.ConfigFile, "-o", "StrictHostKeyChecking=yes",
+			"-o", "BatchMode=yes", "--", destination, "sudo -n -- /usr/libexec/serverupdateops-agent-test-fixture"+argument)
+		if output, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("prepare isolated agent fixture: %v (%s)", err, output)
+		}
 	}
+	next := client
+	next.Key = strings.Repeat("d", 64)
+	reopen := func() io.Reader {
+		t.Helper()
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	if err := ssh.InstallHostAgentBinary(passwordContext, destination, "", key, next.Key, reopen()); err == nil {
+		t.Fatal("ordinary agent installation replaced the old controller key")
+	}
+	if err := ssh.ReenrollHostAgentBinary(ctx, destination, "", key, next.Key, reopen()); err == nil {
+		t.Fatal("re-enrolled without target sudo")
+	}
+	fixture(" busy")
+	if err := ssh.ReenrollHostAgentBinary(passwordContext, destination, "", key, next.Key, reopen()); !errors.Is(err, discovery.ErrAgentBusy) {
+		t.Fatalf("re-enrolled with an active or unresolved agent job: %v", err)
+	}
+	fixture(" idle")
+	if err := ssh.ReenrollHostAgentBinary(passwordContext, destination, "", key, next.Key, reopen()); err != nil {
+		t.Fatalf("re-enroll over pinned SSH and sudo: %v", err)
+	}
+	if err := client.Call(ctx, "ping", nil, &protocol); err == nil {
+		t.Fatal("old enrollment key still works after re-enrollment")
+	}
+	client = next
+	if err := client.Call(ctx, "ping", nil, &protocol); err != nil || protocol != agentwire.ProtocolV5 {
+		t.Fatalf("new enrollment did not authenticate: %q (%v)", protocol, err)
+	}
+	t.Log("verified re-enrollment requires sudo and idle agent state, and rotates the controller key")
+	fixture("")
 	type aptReceipt struct {
 		State    string `json:"state"`
 		Packages []struct {

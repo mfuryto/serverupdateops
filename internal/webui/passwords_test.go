@@ -31,6 +31,10 @@ func TestPasswordRequestBoundaries(t *testing.T) {
 		{"no credential in inventory", "/api/inventory/hosts", `{"id":"different","destination":"new","credentials":[` + valid + `]}`, true, true, http.StatusBadRequest},
 		{"incomplete selected upgrade", "/api/maintenance/agent-apt-upgrade-selected", `{"credentials":[` + valid + `]}`, true, true, http.StatusBadRequest},
 		{"override requires selected upgrade", "/api/maintenance/agent-apt-upgrade", `{"approve_phasing_override":true}`, true, true, http.StatusBadRequest},
+		{"agent re-enrollment requires reused Host ID", "/api/maintenance/agent-reenroll",
+			`{"target":{"host_id":"fixture","destination":"fixture-target"},"confirm":"fixture"}`, true, true, http.StatusBadRequest},
+		{"agent re-enrollment requires exact confirmation", "/api/maintenance/agent-reenroll",
+			`{"target":{"host_id":"fixture","destination":"fixture-target","registration":"` + strings.Repeat("a", 64) + `"},"confirm":"other"}`, true, true, http.StatusBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := authenticatedRequest(http.MethodPost, tc.path, tc.payload)

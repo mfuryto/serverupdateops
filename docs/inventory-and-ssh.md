@@ -50,6 +50,26 @@ Each host can select its own port, user, known_hosts and identity in OpenSSH
 configuration. Implicit ProxyJump and ProxyCommand settings are disabled for
 managed routes. Multi-hop chains are outside the current route format.
 
+For a bastion reachable from the public internet, define aliases on the
+workstation that runs ServerUpdateOps. Use your existing OpenSSH
+credentials for each alias.
+
+```sshconfig
+Host edge-ssh
+    HostName bastion.example.net
+    User relay
+    Port 2222
+
+Host internal-ssh
+    HostName 192.0.2.10
+    User operator
+```
+
+In the browser inventory, enter `internal-ssh` as **SSH address** and
+`edge-ssh` as **Bastion (jump server)** under **Optional routing and labels**.
+The bastion account must be able to authenticate noninteractively and
+forward to the internal SSH port. **Test SSH** checks the route.
+
 Browser maintenance can use a raw Ed25519 host key from the same OpenSSH
 known-hosts files. Leave the Inventory key field blank to use this behavior.
 OpenSSH must authenticate the server on the registered route before

@@ -165,6 +165,17 @@
               <button id="agent-apt-refresh" class="secondary" type="button" hidden>Refresh package lists</button>
               <button id="list-apt-updates" class="secondary" type="button">Check cached package updates</button>
             </div>
+            <div id="apt-agent-result" class="review" hidden>
+              <p id="apt-agent-result-status" role="status"></p>
+              <p id="apt-agent-result-detail" class="muted" hidden></p>
+              <p id="apt-agent-installed-at" class="muted" hidden></p>
+              <div id="apt-agent-installed" class="table-scroll" tabindex="0" aria-label="Verified installed packages" hidden>
+                <table>
+                  <thead><tr><th scope="col">Package</th><th scope="col">Previous version</th><th scope="col">Verified installed version</th></tr></thead>
+                  <tbody id="apt-agent-installed-list"></tbody>
+                </table>
+              </div>
+            </div>
             <p id="apt-updates-status" class="muted" role="status" hidden></p>
             <p id="apt-updates-evidence" class="muted" hidden></p>
             <div id="apt-updates-view" hidden>

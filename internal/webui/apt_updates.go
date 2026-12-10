@@ -2,12 +2,141 @@ package webui
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/mfuryto/serverupdateops/internal/app"
 	"github.com/mfuryto/serverupdateops/internal/discovery"
+	"github.com/mfuryto/serverupdateops/internal/local"
 )
+
+type aptUpdatesReport struct {
+	Target app.PlanTarget `json:"target"`
+	At     time.Time      `json:"observed_at"`
+	discovery.APTUpdatesSnapshot
+}
+
+type aptUpdateReader interface {
+	ListAPTUpdates(context.Context, string, string) (discovery.APTUpdatesSnapshot, error)
+}
+
+func readAPTUpdates(ctx context.Context, target app.PlanTarget, transport aptUpdateReader) (aptUpdatesReport, error) {
+	updates, err := transport.ListAPTUpdates(ctx, target.Destination, target.Bastion)
+	if err != nil {
+		return aptUpdatesReport{}, err
+	}
+	return aptUpdatesReport{target, time.Now().UTC(), updates}, nil
+}
+
+type aptAgentReport struct {
+	Target       app.PlanTarget        `json:"target"`
+	Action       string                `json:"action"`
+	Finished     time.Time             `json:"finished_at"`
+	Receipt      json.RawMessage       `json:"receipt,omitempty"`
+	Error        string                `json:"error,omitempty"`
+	Updates      *aptUpdatesReport     `json:"updates,omitempty"`
+	CheckError   string                `json:"check_error,omitempty"`
+	LastVerified *aptAgentVerification `json:"last_verified,omitempty"`
+}
+
+type aptAgentVerification struct {
+	At      time.Time       `json:"verified_at"`
+	Receipt json.RawMessage `json:"receipt"`
+}
+
+type aptAgentClient interface {
+	aptUpdateReader
+	Call(context.Context, string, any, any) error
+}
+
+func (d *dashboard) runAgentAPT(ctx context.Context, target app.PlanTarget, client aptAgentClient, action string) (aptAgentReport, error) {
+	report := aptAgentReport{Target: target, Action: action}
+	err := client.Call(ctx, action, nil, &report.Receipt)
+	report.Finished = time.Now().UTC()
+	if err != nil {
+		report.Error = updateError(err)
+	}
+	updates, checkErr := readAPTUpdates(ctx, target, client)
+	if checkErr != nil {
+		report.CheckError = updateError(checkErr)
+	} else {
+		report.Updates = &updates
+	}
+	if action != "apt-upgrade" {
+		return report, err
+	}
+	saveErr := d.app.StateDir.WithLock(true, func(tx local.Tx) error {
+		file := "agent-apt-" + target.HostID + ".json"
+		previous, readErr := tx.ReadLimit(file, local.MaxSnapshotSize)
+		if readErr == nil {
+			var stored aptAgentReport
+			if err := json.Unmarshal(previous, &stored); err != nil {
+				return err
+			}
+			if stored.Target == target {
+				if stored.Finished.After(report.Finished) {
+					return nil
+				}
+				report.LastVerified = stored.LastVerified
+			}
+		} else if !errors.Is(readErr, os.ErrNotExist) {
+			return readErr
+		}
+		var outcome struct {
+			State    string            `json:"state"`
+			Packages []json.RawMessage `json:"packages"`
+		}
+		if err == nil && json.Unmarshal(report.Receipt, &outcome) == nil && len(outcome.Packages) > 0 &&
+			(outcome.State == "verified" || outcome.State == "packages_verified_with_new_failed_services") {
+			report.LastVerified = &aptAgentVerification{report.Finished, report.Receipt}
+		}
+		data, err := json.Marshal(report)
+		if err != nil {
+			return err
+		}
+		return tx.ReplaceLimit(file, data, local.MaxSnapshotSize)
+	})
+	if err == nil && saveErr != nil {
+		err = errAPTAgentReport
+	}
+	return report, err
+}
+
+var errAPTAgentReport = errors.New("The APT result could not be saved in local history.")
+
+func (d *dashboard) aptAgentReport(w http.ResponseWriter, r *http.Request) {
+	var target app.PlanTarget
+	if !readJSON(w, r, 2048, &target) {
+		return
+	}
+	if _, err := d.reviewedMaintenanceHost(target); err != nil {
+		http.Error(w, updateError(err), http.StatusConflict)
+		return
+	}
+	var report *aptAgentReport
+	err := d.app.StateDir.WithLock(false, func(tx local.Tx) error {
+		data, err := tx.ReadLimit("agent-apt-"+target.HostID+".json", local.MaxSnapshotSize)
+		if err != nil {
+			return err
+		}
+		var stored aptAgentReport
+		if err := json.Unmarshal(data, &stored); err != nil {
+			return err
+		}
+		if stored.Target == target {
+			report = &stored
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, local.ErrStoreAbsent) {
+		http.Error(w, "The last APT result could not be read.", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, report)
+}
 
 func (d *dashboard) prepareAPTUpdates(w http.ResponseWriter, r *http.Request, passwords *operationPasswords) (updateAction, bool) {
 	input := struct {
@@ -17,9 +146,7 @@ func (d *dashboard) prepareAPTUpdates(w http.ResponseWriter, r *http.Request, pa
 	if !readOperationJSON(w, r, 2048, &input) {
 		return nil, false
 	}
-	transport, ok := d.transport.(interface {
-		ListAPTUpdates(context.Context, string, string) (discovery.APTUpdatesSnapshot, error)
-	})
+	transport, ok := d.transport.(aptUpdateReader)
 	if !ok {
 		http.Error(w, "APT update listing is unavailable.", http.StatusServiceUnavailable)
 		return nil, false
@@ -32,15 +159,11 @@ func (d *dashboard) prepareAPTUpdates(w http.ResponseWriter, r *http.Request, pa
 		if host.Destination != input.Target.Destination || host.Bastion != input.Target.Bastion {
 			return nil, app.ErrHostEdited
 		}
-		updates, err := transport.ListAPTUpdates(ctx, host.Destination, host.Bastion)
+		report, err := readAPTUpdates(ctx, input.Target, transport)
 		if err != nil {
 			return nil, err
 		}
-		return struct {
-			Target app.PlanTarget `json:"target"`
-			At     time.Time      `json:"observed_at"`
-			discovery.APTUpdatesSnapshot
-		}{input.Target, time.Now().UTC(), updates}, nil
+		return report, nil
 	}, true
 }
 

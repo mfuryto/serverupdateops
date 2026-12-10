@@ -29,6 +29,9 @@ memory for ten minutes and expires when the page is closed.
   versions and dpkg audit. This mode upgrades installed packages without
   adding or removing packages. The result reports newly failed systemd units
   when that evidence is available. It does not reboot or upgrade the OS release.
+  The dashboard rereads candidates after each attempt and shows the dates and
+  versions from the last verified installation even after a later no-op or
+  failed upgrade.
 - **Docker images** and **Compose images** list containers through the
   agent. Choose **Update container** or **Update Compose service** on a
   healthy running workload. The controller selects the tracked image,

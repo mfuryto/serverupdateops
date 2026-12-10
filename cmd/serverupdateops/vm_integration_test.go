@@ -265,6 +265,15 @@ func verifyVMHostAgent(t *testing.T, ctx, passwordContext context.Context, ssh d
 		result.Packages[0].Before != "1.0" || result.Packages[0].After != "2.0" {
 		t.Fatalf("agent did not refresh, apply and verify the signed APT fixture: %+v (%v)", result, err)
 	}
+	after, err := client.ListAPTUpdates(ctx, destination, "")
+	if err != nil {
+		t.Fatalf("reread the package list after agent upgrade: %v", err)
+	}
+	for _, candidate := range after.Updates {
+		if candidate.Package == "serverupdateops-rollout-fixture" {
+			t.Fatalf("verified upgrade is still listed as available: %+v", candidate)
+		}
+	}
 	t.Log("verified sudo enrollment, agent authentication, and signed APT refresh and upgrade with a durable result")
 }
 

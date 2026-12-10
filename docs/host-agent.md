@@ -2,7 +2,7 @@
 
 The standalone dashboard can optionally enroll a Debian or Ubuntu server with
 systemd. Select the host in **Updates**, choose **Install agent** and confirm
-with the maintenance code and the target administrator's sudo credentials.
+with the target administrator's sudo credentials.
 The dashboard transfers its own running static Linux executable. If you
 build the client with Go, set CGO_ENABLED=0. The client and
 target must both be amd64 or both arm64. Enrollment requires a verified SSH
@@ -19,19 +19,17 @@ configure OpenSSH key or certificate authentication on the client.
 
 ## Start an update
 
-After enrollment, authorize maintenance once in the open dashboard tab.
-An update button is the explicit start action. The authorization is kept in
-memory for ten minutes and expires when the page is closed.
+After signing in to the dashboard, choose the update action to start it.
 
-- **APT packages** offers **Refresh package lists** and **Update APT
-  packages**. Update refreshes the configured sources, simulates the native
-  upgrade, confirms the exact candidate set, applies it and checks installed
-  versions and dpkg audit. This mode upgrades installed packages without
-  adding or removing packages. The result reports newly failed systemd units
-  when that evidence is available. It does not reboot or upgrade the OS release.
-  The dashboard rereads candidates after each attempt and shows the dates and
-  versions from the last verified installation even after a later no-op or
-  failed upgrade.
+- In **APT packages**, check available updates and select individual packages
+  or use **Select all candidates**. **Update selected packages** refreshes
+  configured sources, simulates the selected exact versions, applies the
+  eligible upgrades and verifies installed versions and dpkg audit. APT may
+  install required new dependencies. Removals, changes to held packages and
+  upgrades to unselected installed packages are blocked. The receipt shows
+  why APT skipped selected packages and reports newly failed systemd units
+  when that evidence is available. The dashboard refreshes the candidate
+  list and keeps the date and versions from the last verified installation.
 - **Docker images** and **Compose images** list containers through the
   agent. Choose **Update container** or **Update Compose service** on a
   healthy running workload. The controller selects the tracked image,
@@ -53,6 +51,7 @@ the dashboard does not stop a dispatched unit. **Last agent update** checks
 the current or most recent receipt and can reconcile an interrupted Docker
 or Compose result with read-only observations. An unresolved dispatch blocks more
 agent writes on that host. Inspect the host before retrying an interrupted
-transaction. The first protocol version supports fresh enrollment and
-idempotent reinstall of the same executable. It does not replace a different
-existing agent binary or enrollment.
+transaction. Choose **Update agent** to upgrade an earlier agent using the
+same host enrollment and target administrator sudo. The installer checks that
+no maintenance operation is running or unresolved before replacing the
+executable.

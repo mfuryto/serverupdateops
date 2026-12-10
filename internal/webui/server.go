@@ -37,33 +37,31 @@ type readOnlyTransport interface {
 }
 
 type dashboard struct {
-	app             app.App
-	transport       readOnlyTransport
-	host            string
-	code            string
-	maintenanceCode string
-	running         chan struct{}
-	operations      operations
-	ctx             context.Context
-	vendorFetch     func(context.Context, string, string) (app.VendorIntelligenceStatus, error)
-	registryFor     func(string) registry.Resolver
+	app         app.App
+	transport   readOnlyTransport
+	host        string
+	code        string
+	running     chan struct{}
+	operations  operations
+	ctx         context.Context
+	vendorFetch func(context.Context, string, string) (app.VendorIntelligenceStatus, error)
+	registryFor func(string) registry.Resolver
 }
 
 // Serve listens on loopback. A managed-service publisher stores credentials
 // outside the log. Interactive sessions print them to the operator terminal.
-func Serve(ctx context.Context, a app.App, transport readOnlyTransport, output io.Writer, port int, publishCodes func(string, string) error) error {
+func Serve(ctx context.Context, a app.App, transport readOnlyTransport, output io.Writer, port int, publishCode func(string) error) error {
 	listener, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	if err != nil {
 		return err
 	}
 	defer listener.Close()
 
-	var accessSecret, maintenanceSecret [32]byte
+	var accessSecret [32]byte
 	rand.Read(accessSecret[:])
-	rand.Read(maintenanceSecret[:])
 	d := &dashboard{
 		app: a, transport: transport, host: listener.Addr().String(),
-		code: hex.EncodeToString(accessSecret[:]), maintenanceCode: hex.EncodeToString(maintenanceSecret[:]),
+		code:    hex.EncodeToString(accessSecret[:]),
 		running: make(chan struct{}, 1), ctx: ctx,
 		vendorFetch: a.FetchVendorIntelligence,
 		registryFor: func(origin string) registry.Resolver { return registry.Client{TokenOrigin: origin} },
@@ -77,13 +75,13 @@ func Serve(ctx context.Context, a app.App, transport readOnlyTransport, output i
 		MaxHeaderBytes:    8 << 10,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
-	if publishCodes != nil {
-		if err := publishCodes(d.code, d.maintenanceCode); err != nil {
+	if publishCode != nil {
+		if err := publishCode(d.code); err != nil {
 			return err
 		}
 		_, err = fmt.Fprintf(output, "Open http://%s/ in a browser on this machine.\n", d.host)
 	} else {
-		_, err = fmt.Fprintf(output, "Open http://%s/ in a browser on this machine.\nAccess code: %s\nMaintenance code: %s\nPress Ctrl+C to stop.\n", d.host, d.code, d.maintenanceCode)
+		_, err = fmt.Fprintf(output, "Open http://%s/ in a browser on this machine.\nAccess code: %s\nPress Ctrl+C to stop.\n", d.host, d.code)
 	}
 	if err != nil {
 		return err
@@ -334,6 +332,9 @@ func (d *dashboard) assess(w http.ResponseWriter, r *http.Request, sshCheck bool
 		}
 		result, err := d.app.DiscoverHost(ctx, host.ID, transport)
 		if err != nil {
+			if field := rejectedPassword(err); field != "" {
+				w.Header().Set("X-ServerUpdateOps-Rejected-Password", field)
+			}
 			http.Error(w, assessmentError(err), http.StatusBadGateway)
 			return
 		}

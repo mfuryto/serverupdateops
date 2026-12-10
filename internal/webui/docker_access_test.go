@@ -43,10 +43,9 @@ func (f *dockerAccessFixture) GrantDockerAccess(_ context.Context, destination, 
 	return reviewed, nil
 }
 
-func TestDockerAccessGrantRequiresUnexpiredSingleUseReviewAndMaintenanceCode(t *testing.T) {
+func TestDockerAccessGrantRequiresUnexpiredSingleUseReviewAndSameOrigin(t *testing.T) {
 	d, probe := newFixture(t)
 	d.ctx = t.Context()
-	d.maintenanceCode = fixtureMaintenanceCode
 	fixture := &dockerAccessFixture{fixtureTransport: probe}
 	d.transport = fixture
 	host, err := d.app.Host("fixture")
@@ -54,7 +53,7 @@ func TestDockerAccessGrantRequiresUnexpiredSingleUseReviewAndMaintenanceCode(t *
 		t.Fatal(err)
 	}
 	target := map[string]any{"target": app.PlanTarget{HostID: host.ID, Destination: host.Destination, Bastion: host.Bastion}}
-	report := postUpdate(t, d, "docker-access-review", target, false, http.StatusAccepted)
+	report := postUpdate(t, d, "docker-access-review", target, http.StatusAccepted)
 	if report.Error != discovery.ErrKnownHostKey.Error() {
 		t.Fatalf("review without verified host key: %+v", report)
 	}
@@ -65,53 +64,53 @@ func TestDockerAccessGrantRequiresUnexpiredSingleUseReviewAndMaintenanceCode(t *
 	}
 	review := func() dockerAccessReview {
 		t.Helper()
-		report := postUpdate(t, d, "docker-access-review", target, false, http.StatusAccepted)
+		report := postUpdate(t, d, "docker-access-review", target, http.StatusAccepted)
 		result, ok := report.Result.(dockerAccessReview)
 		if report.Error != "" || !ok || result.User != "operator" || len(result.Reference) != 64 {
 			t.Fatalf("invalid review: %+v", report)
 		}
 		return result
 	}
-	grant := func(reference, confirm string, maintenance bool, status int) operation {
+	grant := func(reference, confirm string, status int) operation {
 		t.Helper()
-		return postUpdate(t, d, "docker-access-grant", map[string]string{"reference": reference, "confirm": confirm}, maintenance, status)
+		return postUpdate(t, d, "docker-access-grant", map[string]string{"reference": reference, "confirm": confirm}, status)
 	}
 	unknown := strings.Repeat("a", 64)
-	if report := grant(unknown, unknown, true, http.StatusAccepted); report.Error != errDockerAccessReview.Error() {
+	if report := grant(unknown, unknown, http.StatusAccepted); report.Error != errDockerAccessReview.Error() {
 		t.Fatalf("grant without review: %+v", report)
 	}
 	expired := review()
 	d.operations.mu.Lock()
 	d.operations.dockerAccess.Expires = time.Now().Add(-time.Minute)
 	d.operations.mu.Unlock()
-	if report := grant(expired.Reference, expired.Reference, true, http.StatusAccepted); report.Error != errDockerAccessReview.Error() {
+	if report := grant(expired.Reference, expired.Reference, http.StatusAccepted); report.Error != errDockerAccessReview.Error() {
 		t.Fatalf("grant with expired review: %+v", report)
 	}
 	stale := review()
 	if err := d.app.UpdateHost(enrolled, host); err != nil {
 		t.Fatal(err)
 	}
-	if report := grant(stale.Reference, stale.Reference, true, http.StatusAccepted); report.Error != discovery.ErrKnownHostKey.Error() {
+	if report := grant(stale.Reference, stale.Reference, http.StatusAccepted); report.Error != discovery.ErrKnownHostKey.Error() {
 		t.Fatalf("grant with changed key: %+v", report)
 	}
 	fixture.knownKey = dockerFixtureHostKey
 	replaced := review()
 	fixture.knownKey = "a different OpenSSH host key"
-	if report := grant(replaced.Reference, replaced.Reference, true, http.StatusAccepted); report.Error != app.ErrHostEdited.Error() {
+	if report := grant(replaced.Reference, replaced.Reference, http.StatusAccepted); report.Error != app.ErrHostEdited.Error() {
 		t.Fatalf("grant kept using a stale OpenSSH key: %+v", report)
 	}
 	fixture.knownKey = dockerFixtureHostKey
 	ready := review()
-	grant(ready.Reference, ready.Reference, false, http.StatusForbidden)
-	grant(ready.Reference, unknown, true, http.StatusBadRequest)
+	postUpdateOrigin(t, d, "docker-access-grant", map[string]string{"reference": ready.Reference, "confirm": ready.Reference}, "http://different-origin.invalid", http.StatusForbidden)
+	grant(ready.Reference, unknown, http.StatusBadRequest)
 	if fixture.grants != 0 {
 		t.Fatal("an unconfirmed grant reached the transport")
 	}
-	report = grant(ready.Reference, ready.Reference, true, http.StatusAccepted)
+	report = grant(ready.Reference, ready.Reference, http.StatusAccepted)
 	if got, ok := report.Result.(dockerAccessReview); report.Error != "" || !ok || got.State != "verified" || fixture.grants != 1 {
 		t.Fatalf("approved grant did not complete: %+v", report)
 	}
-	if report := grant(ready.Reference, ready.Reference, true, http.StatusAccepted); report.Error != errDockerAccessReview.Error() || fixture.grants != 1 {
+	if report := grant(ready.Reference, ready.Reference, http.StatusAccepted); report.Error != errDockerAccessReview.Error() || fixture.grants != 1 {
 		t.Fatalf("grant reference was reusable: %+v", report)
 	}
 }

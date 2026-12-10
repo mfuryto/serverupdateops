@@ -19,6 +19,17 @@ const (
 	MaxBinary  = 48 << 20
 )
 
+const (
+	ProtocolV1 = "serverupdateops-agent-v1"
+	ProtocolV2 = "serverupdateops-agent-v2"
+)
+
+type APTSelection struct {
+	Package      string `json:"package"`
+	Architecture string `json:"architecture"`
+	Candidate    string `json:"candidate"`
+}
+
 var ErrRequest = errors.New("invalid or unauthorized agent request")
 
 type Request struct {

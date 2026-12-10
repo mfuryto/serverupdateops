@@ -58,7 +58,7 @@ func TestStandaloneDockerImageComparison(t *testing.T) {
 	resolver := &dockerUpdateResolver{}
 	d.registryFor = func(string) registry.Resolver { return resolver }
 	target := app.PlanTarget{HostID: "fixture", Destination: "fixture-target", Bastion: "fixture-jump"}
-	job := postUpdate(t, d, "docker-inventory", map[string]any{"target": target}, false, 202)
+	job := postUpdate(t, d, "docker-inventory", map[string]any{"target": target}, 202)
 	inventory, ok := job.Result.(dockerUpdateInventory)
 	images := inventory.Images
 	if !ok || job.Error != "" || len(images) != 1 || images[0].Suggested != "registry-1.docker.io/library/nginx:stable" ||
@@ -67,7 +67,7 @@ func TestStandaloneDockerImageComparison(t *testing.T) {
 	}
 	job = postUpdate(t, d, "docker-compare", map[string]any{
 		"target": target, "container": images[0].Container.ID, "image": images[0].Suggested,
-	}, false, 202)
+	}, 202)
 	checked, ok := job.Result.(dockerUpdateComparison)
 	if !ok || job.Error != "" || checked.Comparison.ManifestComparison != "different" ||
 		checked.Comparison.Registry.Platform.Architecture != "amd64" || checked.Comparison.ComposeProject != "" ||
@@ -95,7 +95,7 @@ func TestCheckDockerUpdateUsesTrackedTagWithoutExtraInput(t *testing.T) {
 		target := app.PlanTarget{HostID: "fixture", Destination: "fixture-target", Bastion: "fixture-jump"}
 		job := postUpdate(t, d, "docker-check-update", map[string]any{
 			"target": target, "container": strings.Repeat("0", 64),
-		}, false, 202)
+		}, 202)
 		got, ok := job.Result.(dockerUpdateCheck)
 		if !ok || job.Error != "" || resolver.tagCalls != tc.wantTagCalls {
 			t.Fatalf("%v: check failed: %+v, tag calls %d", tc, job, resolver.tagCalls)

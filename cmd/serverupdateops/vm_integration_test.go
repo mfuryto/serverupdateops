@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mfuryto/serverupdateops/internal/agentwire"
 	"github.com/mfuryto/serverupdateops/internal/app"
 	"github.com/mfuryto/serverupdateops/internal/discovery"
 	"github.com/mfuryto/serverupdateops/internal/helperbundle"
@@ -233,13 +234,24 @@ func verifyVMHostAgent(t *testing.T, ctx, passwordContext context.Context, ssh d
 	const destination = "fixture-vm"
 	secret := strings.Repeat("e", 64)
 	key := os.Getenv("SERVERUPDATEOPS_VM_HOST_KEY")
-	if err := ssh.InstallHostAgentBinary(passwordContext, destination, "", key, secret, file); err != nil {
+	previous, err := os.Open(os.Getenv("SERVERUPDATEOPS_VM_AGENT_PREVIOUS"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer previous.Close()
+	if err := ssh.InstallHostAgentBinary(passwordContext, destination, "", key, secret, previous); err != nil {
 		t.Fatalf("install host agent over pinned SSH and sudo: %v", err)
 	}
 	client := discovery.AgentClient{SSH: ssh, Destination: destination, HostKey: key, Key: secret}
 	var protocol string
-	if err := client.Call(ctx, "ping", nil, &protocol); err != nil || protocol != "serverupdateops-agent-v1" {
+	if err := client.Call(ctx, "ping", nil, &protocol); err != nil || protocol != agentwire.ProtocolV1 {
 		t.Fatalf("host agent did not authenticate without the sudo password: %q (%v)", protocol, err)
+	}
+	if err := ssh.InstallHostAgentBinary(passwordContext, destination, "", key, secret, file); err != nil {
+		t.Fatalf("update host agent using existing enrollment: %v", err)
+	}
+	if err := client.Call(ctx, "ping", nil, &protocol); err != nil || protocol != agentwire.ProtocolV2 {
+		t.Fatalf("updated host agent protocol: %q (%v)", protocol, err)
 	}
 	wrong := client
 	wrong.Key = strings.Repeat("0", 64)
@@ -260,9 +272,11 @@ func verifyVMHostAgent(t *testing.T, ctx, passwordContext context.Context, ssh d
 		} `json:"packages"`
 		ServiceCheck string `json:"service_check"`
 	}
-	if err := client.Call(ctx, "apt-upgrade", nil, &result); err != nil || result.State != "verified" ||
-		len(result.Packages) != 1 || result.Packages[0].Package != "serverupdateops-rollout-fixture" ||
-		result.Packages[0].Before != "1.0" || result.Packages[0].After != "2.0" {
+	selection := []agentwire.APTSelection{{Package: "serverupdateops-rollout-fixture", Architecture: "amd64", Candidate: "2.0"}}
+	if err := client.Call(ctx, "apt-upgrade-selected", selection, &result); err != nil || result.State != "verified" ||
+		len(result.Packages) != 2 ||
+		result.Packages[0].Package != "serverupdateops-agent-dependency" || result.Packages[0].Before != "" || result.Packages[0].After != "1.0" ||
+		result.Packages[1].Package != "serverupdateops-rollout-fixture" || result.Packages[1].Before != "1.0" || result.Packages[1].After != "2.0" {
 		t.Fatalf("agent did not refresh, apply and verify the signed APT fixture: %+v (%v)", result, err)
 	}
 	after, err := client.ListAPTUpdates(ctx, destination, "")

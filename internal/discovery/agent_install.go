@@ -103,8 +103,19 @@ if os.path.lexists(rule):
         assert current.read() == fragment
 if os.path.lexists(binary):
     protected_file(binary, 0o755)
-    with open(binary, "rb") as current:
-        assert hashlib.sha256(current.read(48 * 1024 * 1024 + 1)).hexdigest() == header["sha256"]
+    assert os.path.exists(controller) and os.path.exists(owner)
+    state_lock = os.open(root + "/.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    fcntl.flock(state_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    latest = root + "/current.json"
+    if os.path.lexists(latest):
+        protected_file(latest, 0o600)
+        with open(latest, encoding="ascii") as saved:
+            identifier = json.load(saved)
+        assert re.fullmatch("[a-f0-9]{64}", identifier)
+        job = root + "/" + identifier + ".json"
+        protected_file(job, 0o600)
+        with open(job, encoding="utf-8") as saved:
+            assert json.load(saved)["response"]["state"] != "running"
 atomic(controller, key.encode("ascii"), 0o600)
 atomic(owner, user.encode("ascii"), 0o600)
 atomic(binary, data, 0o755)

@@ -243,7 +243,7 @@ func requestKind(req agentwire.Request) (bool, error) {
 	switch req.Action {
 	case "ping", "docker-inventory":
 		return false, nil
-	case "apt-refresh", "apt-upgrade":
+	case "apt-refresh", "apt-upgrade", "apt-upgrade-selected":
 		return true, nil
 	case "compose-model", "compose-files":
 		return false, nil
@@ -270,9 +270,15 @@ func execute(ctx context.Context, req agentwire.Request) agentwire.Response {
 	var err error
 	switch req.Action {
 	case "ping":
-		return success("serverupdateops-agent-v1")
+		return success(agentwire.ProtocolV2)
 	case "apt-refresh", "apt-upgrade":
 		result, err = runAPT(ctx, req.Action == "apt-upgrade")
+	case "apt-upgrade-selected":
+		var selected []agentwire.APTSelection
+		if agentwire.Decode(req.Data, &selected) != nil || !validSelection(selected) {
+			return failure(agentwire.ErrRequest.Error())
+		}
+		result, err = runAPTSelected(ctx, selected)
 	case "docker-inventory":
 		result, err = transport.InspectDocker(ctx, "", "")
 	case "docker-transaction":

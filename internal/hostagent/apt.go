@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mfuryto/serverupdateops/internal/agentwire"
 	"github.com/mfuryto/serverupdateops/internal/discovery"
 	"github.com/mfuryto/serverupdateops/internal/intelligence"
 )
@@ -23,25 +24,38 @@ var systemEnv = []string{
 }
 
 type aptChange struct {
-	Package string `json:"package"`
-	Before  string `json:"before"`
-	After   string `json:"after"`
+	Package      string `json:"package"`
+	Before       string `json:"before"`
+	After        string `json:"after"`
+	Architecture string `json:"architecture"`
 }
 
 type aptResult struct {
-	State        string      `json:"state"`
-	Packages     []aptChange `json:"packages,omitempty"`
-	ServiceCheck string      `json:"service_check,omitempty"`
+	State        string       `json:"state"`
+	Packages     []aptChange  `json:"packages,omitempty"`
+	ServiceCheck string       `json:"service_check,omitempty"`
+	Skipped      []aptSkipped `json:"skipped,omitempty"`
 }
 
-var installedChange = regexp.MustCompile(`^Inst ([^ ]+) \[([^ ]+)\] \(([^ ]+) .+\)$`)
-var upgradeCounts = regexp.MustCompile(`^([0-9]+) upgraded, 0 newly installed, 0 to remove and [0-9]+ not upgraded\.$`)
-var aptScope = errors.New("APT simulation contains a removal, new package, or a change that could not be verified")
+type aptSkipped struct {
+	agentwire.APTSelection
+	Reason string `json:"reason"`
+}
+
+var installedChange = regexp.MustCompile(`^Inst ([^ ]+)(?: \[([^ ]+)\])? \(([^ ]+) .*\[([a-z0-9][a-z0-9-]{0,31})\]\)$`)
+var upgradeCounts = regexp.MustCompile(`^([0-9]+) upgraded, ([0-9]+) newly installed, 0 to remove and [0-9]+ not upgraded\.$`)
+var aptArchitecture = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+var aptScope = errors.New("APT simulation includes an unapproved package change or a change that could not be verified")
 
 func readAPTPlan(output string) ([]aptChange, error) {
+	return readAPTChanges(output, false, 256)
+}
+
+func readAPTChanges(output string, allowNew bool, limit int) ([]aptChange, error) {
 	changes := make(map[string]aptChange)
 	configured := make(map[string]bool)
-	count := -1
+	count, newCount := -1, 0
+	added := 0
 	for line := range strings.SplitSeq(output, "\n") {
 		if summary := upgradeCounts.FindStringSubmatch(line); summary != nil {
 			if count != -1 {
@@ -50,6 +64,10 @@ func readAPTPlan(output string) ([]aptChange, error) {
 			var err error
 			count, err = strconv.Atoi(summary[1])
 			if err != nil {
+				return nil, aptScope
+			}
+			newCount, err = strconv.Atoi(summary[2])
+			if err != nil || (newCount != 0 && !allowNew) || count > limit || newCount > limit {
 				return nil, aptScope
 			}
 		}
@@ -62,12 +80,19 @@ func readAPTPlan(output string) ([]aptChange, error) {
 			return nil, aptScope
 		case "Inst":
 			match := installedChange.FindStringSubmatch(line)
-			if match == nil || discovery.ValidatePackage(match[1]) != nil ||
-				!intelligence.ValidVersion(match[2]) || !intelligence.ValidVersion(match[3]) ||
-				intelligence.CompareVersions(match[3], match[2]) <= 0 || changes[match[1]].Package != "" {
+			if match == nil || discovery.ValidatePackage(match[1]) != nil || changes[match[1]].Package != "" ||
+				!intelligence.ValidVersion(match[3]) {
 				return nil, aptScope
 			}
-			changes[match[1]] = aptChange{match[1], match[2], match[3]}
+			if match[2] == "" {
+				if !allowNew {
+					return nil, aptScope
+				}
+				added++
+			} else if !intelligence.ValidVersion(match[2]) || intelligence.CompareVersions(match[3], match[2]) <= 0 {
+				return nil, aptScope
+			}
+			changes[match[1]] = aptChange{match[1], match[2], match[3], match[4]}
 		case "Conf":
 			if len(fields) < 3 || configured[fields[1]] || "("+changes[fields[1]].After != fields[2] {
 				return nil, aptScope
@@ -75,7 +100,7 @@ func readAPTPlan(output string) ([]aptChange, error) {
 			configured[fields[1]] = true
 		}
 	}
-	if len(changes) != count || len(changes) != len(configured) || len(changes) > 256 {
+	if len(changes) != count+newCount || newCount != added || len(changes) != len(configured) || len(changes) > limit {
 		return nil, aptScope
 	}
 	result := make([]aptChange, 0, len(changes))
@@ -87,8 +112,18 @@ func readAPTPlan(output string) ([]aptChange, error) {
 }
 
 func runAPT(ctx context.Context, upgrade bool) (aptResult, error) {
+	return runAPTWorkflow(ctx, upgrade, nil)
+}
+
+func runAPTSelected(ctx context.Context, selected []agentwire.APTSelection) (aptResult, error) {
+	return runAPTWorkflow(ctx, true, selected)
+}
+
+func runAPTWorkflow(ctx context.Context, upgrade bool, selected []agentwire.APTSelection) (aptResult, error) {
 	flags := []string{"-o", "APT::Get::AllowUnauthenticated=false", "-o", "Acquire::AllowInsecureRepositories=false",
-		"-o", "Acquire::AllowDowngradeToInsecureRepositories=false", "-o", "DPkg::Lock::Timeout=30"}
+		"-o", "Acquire::AllowDowngradeToInsecureRepositories=false", "-o", "DPkg::Lock::Timeout=30",
+		"-o", "APT::Ignore-Hold=false", "-o", "APT::Get::allow-change-held-packages=false",
+		"-o", "APT::Get::allow-downgrades=false"}
 	apt := func(args ...string) (string, error) {
 		return commandOutput(ctx, "/usr/bin/apt-get", append(append([]string(nil), flags...), args...)...)
 	}
@@ -101,18 +136,34 @@ func runAPT(ctx context.Context, upgrade bool) (aptResult, error) {
 	if output, err := commandOutput(ctx, "/usr/bin/dpkg", "--audit"); err != nil || strings.TrimSpace(output) != "" {
 		return aptResult{}, errors.New("APT upgrade blocked by the existing dpkg state")
 	}
-	output, err := apt("--simulate", "--no-remove", "upgrade")
-	if err != nil {
-		return aptResult{}, errors.New("APT could not simulate the upgrade")
-	}
-	plan, err := readAPTPlan(output)
-	if err != nil {
-		return aptResult{}, err
+	var plan []aptChange
+	var skipped []aptSkipped
+	if selected == nil {
+		output, err := apt("--simulate", "--no-remove", "upgrade")
+		if err != nil {
+			return aptResult{}, errors.New("APT could not simulate the upgrade")
+		}
+		plan, err = readAPTPlan(output)
+		if err != nil {
+			return aptResult{}, err
+		}
+	} else {
+		var err error
+		plan, skipped, err = selectAPTPlan(ctx, apt, selected)
+		if err != nil {
+			return aptResult{}, err
+		}
 	}
 	if len(plan) == 0 {
-		return aptResult{State: "current"}, nil
+		return aptResult{State: "current", Skipped: skipped}, nil
 	}
-	args := []string{"--no-remove", "--only-upgrade", "-o", "Dpkg::Options::=--force-confold", "install", "--"}
+	args := []string{"--no-remove", "-o", "Dpkg::Options::=--force-confold"}
+	if selected == nil {
+		args = append(args, "--only-upgrade")
+	} else {
+		args = append(args, "--no-install-recommends")
+	}
+	args = append(args, "install", "--")
 	for _, change := range plan {
 		args = append(args, change.Package+"="+change.After)
 	}
@@ -120,15 +171,21 @@ func runAPT(ctx context.Context, upgrade bool) (aptResult, error) {
 	if err != nil {
 		return aptResult{}, errors.New("APT could not simulate the exact candidate versions")
 	}
-	checked, err := readAPTPlan(last)
-	if err != nil || !slices.Equal(plan, checked) {
+	checked, err := readAPTChanges(last, selected != nil, 256)
+	if err != nil {
+		return aptResult{}, aptScope
+	}
+	if !matchesAPTPlan(plan, checked) {
+		if selected != nil {
+			return aptResult{}, errors.New("The selected upgrades affect other installed packages or the plan changed. Check available updates and review the selection")
+		}
 		return aptResult{}, aptScope
 	}
 	before, beforeErr := commandOutput(ctx, "/usr/bin/systemctl", "--failed", "--plain", "--no-legend", "--no-pager")
 	if _, err := apt(append([]string{"-y"}, args...)...); err != nil {
 		return aptResult{}, errors.New("APT did not complete. Inspect dpkg and the server's APT history before retrying")
 	}
-	for _, change := range plan {
+	for _, change := range checked {
 		output, err := commandOutput(ctx, "/usr/bin/dpkg-query", "-W", "-f=${Status}\t${Version}", "--", change.Package)
 		if err != nil || output != "install ok installed\t"+change.After {
 			return aptResult{}, fmt.Errorf("Installed version could not be verified for %s", change.Package)
@@ -153,7 +210,89 @@ func runAPT(ctx context.Context, upgrade bool) (aptResult, error) {
 	if check == "new_failed_units" {
 		state = "packages_verified_with_new_failed_services"
 	}
-	return aptResult{State: state, Packages: plan, ServiceCheck: check}, nil
+	return aptResult{State: state, Packages: checked, ServiceCheck: check, Skipped: skipped}, nil
+}
+
+func validSelection(selected []agentwire.APTSelection) bool {
+	if len(selected) < 1 || len(selected) > 256 {
+		return false
+	}
+	seen := map[[2]string]bool{}
+	for _, entry := range selected {
+		key := [2]string{entry.Package, entry.Architecture}
+		if strings.Contains(entry.Package, ":") || discovery.ValidatePackage(entry.Package) != nil ||
+			!aptArchitecture.MatchString(entry.Architecture) || !intelligence.ValidVersion(entry.Candidate) || seen[key] {
+			return false
+		}
+		seen[key] = true
+	}
+	return true
+}
+
+func selectAPTPlan(ctx context.Context, apt func(...string) (string, error), selected []agentwire.APTSelection) ([]aptChange, []aptSkipped, error) {
+	output, err := apt("--simulate", "--with-new-pkgs", "--no-install-recommends", "--no-remove", "upgrade")
+	if err != nil {
+		return nil, nil, errors.New("APT could not simulate eligible upgrades with new dependencies")
+	}
+	available, err := readAPTChanges(output, true, 4096)
+	if err != nil {
+		return nil, nil, err
+	}
+	holdOutput, err := commandOutput(ctx, "/usr/bin/apt-mark", "showhold")
+	if err != nil {
+		return nil, nil, errors.New("APT could not verify held packages")
+	}
+	held := strings.Fields(holdOutput)
+	planned := make([]aptChange, 0, len(selected))
+	var skipped []aptSkipped
+	for _, pkg := range selected {
+		part, found := findAPTSelection(available, pkg)
+		switch {
+		case slices.Contains(held, pkg.Package) || slices.Contains(held, pkg.Package+":"+pkg.Architecture):
+			skipped = append(skipped, aptSkipped{pkg, "held"})
+		case found && part.After == pkg.Candidate:
+			planned = append(planned, part)
+		case found:
+			skipped = append(skipped, aptSkipped{pkg, "candidate_changed"})
+		default:
+			skipped = append(skipped, aptSkipped{pkg, "not_selected"})
+		}
+	}
+	if slices.ContainsFunc(skipped, func(entry aptSkipped) bool { return entry.Reason == "not_selected" }) {
+		// This counterfactual is read-only. Its output never feeds the install.
+		output, err := apt("--simulate", "-o", "APT::Get::Always-Include-Phased-Updates=true", "--with-new-pkgs", "--no-install-recommends", "--no-remove", "upgrade")
+		if err == nil {
+			if phased, err := readAPTChanges(output, true, 4096); err == nil {
+				for i, entry := range skipped {
+					if change, found := findAPTSelection(phased, entry.APTSelection); entry.Reason == "not_selected" && found && change.After == entry.Candidate {
+						skipped[i].Reason = "phased"
+					}
+				}
+			}
+		}
+	}
+	slices.SortFunc(planned, func(a, b aptChange) int { return strings.Compare(a.Package, b.Package) })
+	return planned, skipped, nil
+}
+
+func findAPTSelection(changes []aptChange, pkg agentwire.APTSelection) (aptChange, bool) {
+	for _, change := range changes {
+		name, _, _ := strings.Cut(change.Package, ":")
+		if change.Before != "" && name == pkg.Package && change.Architecture == pkg.Architecture {
+			return change, true
+		}
+	}
+	return aptChange{}, false
+}
+
+func matchesAPTPlan(plan, checked []aptChange) bool {
+	actual := make([]aptChange, 0, len(checked))
+	for _, change := range checked {
+		if change.Before != "" {
+			actual = append(actual, change)
+		}
+	}
+	return slices.Equal(plan, actual)
 }
 
 func failedUnits(output string) map[string]bool {

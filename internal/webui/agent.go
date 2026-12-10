@@ -127,7 +127,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 		case "agent-install", "agent-reenroll", "agent-state":
 			var version string
 			err := client.Call(ctx, "ping", nil, &version)
-			if (err != nil || version != agentwire.ProtocolV8) && install {
+			if (err != nil || version != agentwire.ProtocolV9) && install {
 				bootstrap := ssh.InstallHostAgent
 				if reenroll {
 					bootstrap = ssh.ReenrollHostAgent
@@ -140,7 +140,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			if err != nil {
 				return nil, err
 			}
-			if !supportedAgent(version) || (install && version != agentwire.ProtocolV8) {
+			if !supportedAgent(version) || (install && version != agentwire.ProtocolV9) {
 				return nil, discovery.ErrAgentUnavailable
 			}
 			if install && !enrolled.Installed {
@@ -172,7 +172,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			if err := client.Call(ctx, "ping", nil, &protocol); err != nil {
 				return nil, err
 			}
-			if protocol != agentwire.ProtocolV8 {
+			if protocol != agentwire.ProtocolV8 && protocol != agentwire.ProtocolV9 {
 				return nil, errAgentFixProtocol
 			}
 			pinned, err := ssh.PinHostKey(key)
@@ -239,7 +239,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 func supportedAgent(protocol string) bool {
 	switch protocol {
 	case agentwire.ProtocolV1, agentwire.ProtocolV2, agentwire.ProtocolV3, agentwire.ProtocolV4,
-		agentwire.ProtocolV5, agentwire.ProtocolV6, agentwire.ProtocolV7, agentwire.ProtocolV8:
+		agentwire.ProtocolV5, agentwire.ProtocolV6, agentwire.ProtocolV7, agentwire.ProtocolV8, agentwire.ProtocolV9:
 		return true
 	default:
 		return false

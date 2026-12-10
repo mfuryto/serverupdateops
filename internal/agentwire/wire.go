@@ -28,6 +28,7 @@ const (
 	ProtocolV6 = "serverupdateops-agent-v6"
 	ProtocolV7 = "serverupdateops-agent-v7"
 	ProtocolV8 = "serverupdateops-agent-v8"
+	ProtocolV9 = "serverupdateops-agent-v9"
 
 	APTUpgradeSelected        = "apt-upgrade-selected"
 	APTUpgradeOverridePhasing = "apt-upgrade-override-phasing"

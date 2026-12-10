@@ -101,8 +101,6 @@ func (d *dashboard) submit(w http.ResponseWriter, action string, run updateActio
 	submitted = true
 	go func(job operation) {
 		defer close(done)
-		defer clearPasswords(passwords)
-		defer func() { <-d.running }()
 		// The explicit dispatch survives browser reloads. Shutdown cancels
 		// the transport; the application owns durable reconciliation.
 		ctx, cancel := context.WithTimeout(d.ctx, 40*time.Minute)
@@ -129,7 +127,11 @@ func (d *dashboard) submit(w http.ResponseWriter, action string, run updateActio
 				job.ErrorCode = field + "_auth_failed"
 			}
 		}
+		clearPasswords(passwords)
 		d.operations.mu.Lock()
+		// A reader that observes the final result can submit the next job.
+		// Keep publication ordered with any new submission waiting on mu.
+		<-d.running
 		d.operations.last = job
 		d.operations.mu.Unlock()
 	}(job)

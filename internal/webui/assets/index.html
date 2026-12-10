@@ -192,24 +192,22 @@
           </section>
 
           <section id="docker-workflow" class="panel" hidden>
-            <h2>Docker images used by containers</h2>
-            <button id="list-docker-images" class="primary" type="button">Load container images</button>
+            <h2>Container updates</h2>
+            <button id="list-docker-images" class="primary" type="button">Load containers</button>
             <p id="docker-images-status" class="muted" role="status" hidden></p>
-            <details id="docker-access-panel">
-              <summary>Docker access on the target</summary>
-              <p>The check uses the server's verified SSH key from OpenSSH or Inventory. The target's sudo policy must authorize joining the local <code>docker</code> group.</p>
-              <button id="review-docker-access" class="secondary" type="button">Check Docker access</button>
-              <p id="docker-access-status" role="status" hidden></p>
-              <button id="grant-docker-access" class="danger" type="button" hidden>Review and grant Docker access</button>
-            </details>
+            <div id="docker-access-panel" hidden>
+              <p id="docker-access-status" role="status"></p>
+              <button id="review-docker-access" class="primary" type="button">Set up Docker access</button>
+            </div>
             <div id="docker-images-view" class="table-scroll" tabindex="0" aria-label="Docker container images" hidden>
               <table>
                 <thead><tr><th scope="col">Container</th><th scope="col">Configured image</th><th scope="col">State</th><th scope="col">Next step</th></tr></thead>
                 <tbody id="docker-images-list"></tbody>
               </table>
             </div>
-            <form id="docker-compare-form" class="operation-form" hidden>
-              <p id="docker-compare-target" class="wide muted"></p>
+            <details id="docker-advanced" hidden>
+              <summary>Check a different tag or set registry authentication</summary>
+              <form id="docker-compare-form" class="operation-form">
               <label class="wide">Registry image reference
                 <input name="image" maxlength="1024" required placeholder="registry-1.docker.io/library/nginx:stable">
               </label>
@@ -218,11 +216,13 @@
                 <small class="muted">Only enter an issuer you trust to receive registry credentials.</small>
               </label>
               <div class="action-row wide">
-                <button id="find-docker-tags" type="button" class="primary">Find newer tags</button>
-                <button type="submit" class="secondary">Compare registry image</button>
+                <button id="find-docker-tags" type="button" class="secondary">Check tracked image with these credentials</button>
+                <button type="submit" class="secondary">Compare this image reference</button>
               </div>
-            </form>
+              </form>
+            </details>
             <div id="docker-comparison" hidden>
+              <h3 id="docker-compare-target"></h3>
               <p id="docker-comparison-status" class="notice" role="status"></p>
               <p id="docker-candidate-digest"></p>
               <p id="docker-plan-prerequisite" class="muted" hidden></p>
@@ -286,21 +286,25 @@
           </section>
 
           <section id="apt-helper-workflow" class="panel" hidden>
-            <h2>Install or update the APT helper</h2>
+            <h2>APT rollout setup</h2>
+            <p class="muted">Package and vulnerability checks work before the helper is set up. Package rollouts require the helper.</p>
             <button id="check-apt-helper" class="primary" type="button">Check APT helper setup</button>
             <p id="apt-helper-installation-result" role="status" hidden></p>
-            <div id="apt-helper-setup" hidden></div>
-            <details>
-              <summary>APT access on the target</summary>
-              <p>A target administrator enrolls the installer and signing key once and grants sudo for the exact installer command. Package rollouts also need a separate sudo rule for the helper and an administrator-managed rollout policy.</p>
-              <p>The setup check runs without sudo. It checks for files and executables visible to the SSH account. It cannot validate sudo authorization or the rollout policy.</p>
+            <p id="apt-helper-next-step" class="notice" role="status" hidden></p>
+            <p id="apt-helper-enroll-link" hidden><a href="https://github.com/mfuryto/serverupdateops/blob/staging/docs/apt-helper-installation.md#enroll-targets-once" target="_blank" rel="noopener noreferrer">One-time server enrollment instructions</a></p>
+            <p id="apt-helper-policy-link" hidden><a href="https://github.com/mfuryto/serverupdateops/blob/staging/docs/update-plans.md#controlled-rollout" target="_blank" rel="noopener noreferrer">Configure the rollout policy and sudo rule</a></p>
+            <details id="apt-helper-evidence" hidden>
+              <summary>Setup check details</summary>
+              <div id="apt-helper-setup" hidden></div>
             </details>
-            <p class="muted">Select an enrolled server and a signed helper bundle. The server verifies its signature and sequence before replacing the helper.</p>
-            <form id="apt-helper-form" class="operation-form">
-              <label class="wide">Signed helper bundle <input name="bundle" type="file" accept=".json,application/json" required></label>
-              <label class="wide">Verified SSH host public key (optional) <input name="host-key" maxlength="128" placeholder="Use OpenSSH or Inventory"></label>
-              <button type="submit" class="secondary">Review helper installation</button>
-            </form>
+            <details id="apt-helper-install-options" hidden>
+              <summary>Install or update a signed helper</summary>
+              <form id="apt-helper-form" class="operation-form">
+                <label class="wide">Signed helper bundle <input name="bundle" type="file" accept=".json,application/json" required></label>
+                <label class="wide">Verified SSH host public key (optional) <input name="host-key" maxlength="128" placeholder="Use OpenSSH or Inventory"></label>
+                <button type="submit" class="secondary">Review helper installation</button>
+              </form>
+            </details>
           </section>
 
           <section id="apt-rollout-workflow" class="panel" hidden>
@@ -443,6 +447,9 @@
           <input name="confirm" maxlength="64" autocomplete="off" spellcheck="false">
         </label>
       </div>
+      <label id="confirmation-acknowledgement" class="choice" hidden>
+        <input name="acknowledge" type="checkbox"> <span id="confirmation-acknowledgement-text"></span>
+      </label>
       <label id="confirmation-issuer">Trusted HTTPS token issuer (optional)
         <input name="token-origin" type="url" maxlength="253" autocomplete="off">
         <small class="muted">Registry credentials may be sent to this issuer. Enter only an independently trusted origin.</small>

@@ -10,24 +10,38 @@ import (
 	"github.com/mfuryto/serverupdateops/internal/registry"
 )
 
-type dockerUpdateFixture struct{ *updateFixture }
+type dockerUpdateFixture struct {
+	*updateFixture
+	tag string
+}
 
 func (f dockerUpdateFixture) InspectDocker(ctx context.Context, dest, bastion string) (discovery.DockerSnapshot, error) {
 	snapshot, err := f.updateFixture.InspectDocker(ctx, dest, bastion)
 	row := &snapshot.Containers[0]
-	row.ImageReference = "nginx:stable"
+	row.ImageReference = "nginx:" + f.tag
 	row.ComposeProject, row.ComposeService = "", ""
 	snapshot.Images[0].RepoDigests = []string{"nginx@sha256:" + strings.Repeat("a", 64)}
 	return snapshot, err
 }
 
-type dockerUpdateResolver struct{ calls int }
+type dockerUpdateResolver struct {
+	calls    int
+	tags     []string
+	tagCalls int
+}
+
+func (f *dockerUpdateResolver) ListTags(_ context.Context, _ registry.Reference) (registry.Tags, error) {
+	f.tagCalls++
+	return registry.Tags{Names: f.tags}, nil
+}
 
 func (f *dockerUpdateResolver) Resolve(_ context.Context, ref registry.Reference, platform registry.Platform) (registry.Resolved, error) {
 	f.calls++
 	digest := ref.Selector
-	if ref.Selector == "stable" {
+	if ref.Selector == "stable" || ref.Selector == "1.3" {
 		digest = "sha256:" + strings.Repeat("b", 64)
+	} else if ref.Selector == "1.2" {
+		digest = "sha256:" + strings.Repeat("a", 64)
 	}
 	config := "sha256:" + strings.Repeat("a", 64)
 	if digest == "sha256:"+strings.Repeat("b", 64) {
@@ -40,7 +54,7 @@ func (f *dockerUpdateResolver) Resolve(_ context.Context, ref registry.Reference
 
 func TestStandaloneDockerImageComparison(t *testing.T) {
 	d, fixture := newUpdateFixture(t)
-	d.transport = dockerUpdateFixture{fixture}
+	d.transport = dockerUpdateFixture{fixture, "stable"}
 	resolver := &dockerUpdateResolver{}
 	d.registryFor = func(string) registry.Resolver { return resolver }
 	target := app.PlanTarget{HostID: "fixture", Destination: "fixture-target", Bastion: "fixture-jump"}
@@ -60,5 +74,39 @@ func TestStandaloneDockerImageComparison(t *testing.T) {
 		checked.DigestImage != "registry-1.docker.io/library/nginx@sha256:"+strings.Repeat("b", 64) ||
 		resolver.calls != 2 || len(fixture.calls) != 0 {
 		t.Fatalf("unexpected standalone comparison: %+v (%s)", checked, job.Error)
+	}
+}
+
+func TestCheckDockerUpdateUsesTrackedTagWithoutExtraInput(t *testing.T) {
+	for _, tc := range []struct {
+		tag              string
+		available        []string
+		wantTagCalls     int
+		wantCandidateTag bool
+	}{
+		{"stable", nil, 0, false},
+		{"1.2", []string{"1.3", "2.0"}, 1, true},
+		{"1.2", []string{"2.0"}, 1, false},
+	} {
+		d, fixture := newUpdateFixture(t)
+		d.transport = dockerUpdateFixture{fixture, tc.tag}
+		resolver := &dockerUpdateResolver{tags: tc.available}
+		d.registryFor = func(string) registry.Resolver { return resolver }
+		target := app.PlanTarget{HostID: "fixture", Destination: "fixture-target", Bastion: "fixture-jump"}
+		job := postUpdate(t, d, "docker-check-update", map[string]any{
+			"target": target, "container": strings.Repeat("0", 64),
+		}, false, 202)
+		got, ok := job.Result.(dockerUpdateCheck)
+		if !ok || job.Error != "" || resolver.tagCalls != tc.wantTagCalls {
+			t.Fatalf("%v: check failed: %+v, tag calls %d", tc, job, resolver.tagCalls)
+		}
+		if tc.wantCandidateTag {
+			if got.Tags == nil || !strings.HasSuffix(got.Tags.CandidateTag, ":1.3") || got.Comparison != nil {
+				t.Fatalf("expected newest compatible tag: %+v", got)
+			}
+		} else if got.Tags != nil || got.Comparison == nil ||
+			!strings.HasSuffix(got.Comparison.RegistryReference, ":"+tc.tag) || got.DigestImage == "" {
+			t.Fatalf("expected tracked image comparison: %+v", got)
+		}
 	}
 }

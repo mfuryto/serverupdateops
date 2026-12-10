@@ -78,7 +78,7 @@ func passwordAction(action string) (ssh, sudo bool) {
 	switch action {
 	case "apt-start", "apt-continue", "apt-reconcile", "apt-helper-install", "docker-access-grant":
 		return true, true
-	case "vendor-refresh", "apt-helper-setup", "apt-list-updates", "apt-fix-check", "apt-fix-plan", "docker-inventory", "docker-compare", "docker-find-tags", "docker-access-review", "docker-plan", "docker-approve", "docker-start", "docker-reconcile", "apt-plan", "apt-approve", "compose-register", "compose-plan",
+	case "vendor-refresh", "apt-helper-setup", "apt-list-updates", "apt-fix-check", "apt-fix-plan", "docker-inventory", "docker-check-update", "docker-compare", "docker-find-tags", "docker-access-review", "docker-plan", "docker-approve", "docker-start", "docker-reconcile", "apt-plan", "apt-approve", "compose-register", "compose-plan",
 		"compose-approve", "compose-start", "compose-reconcile", "compose-rollback":
 		return true, false
 	default:

@@ -35,6 +35,8 @@ export function initializeMaintenance(request, showAssessment) {
   let dockerCandidate;
   let dockerRecord;
   let dockerAccess;
+  let dockerAccessNeeded = false;
+  let helperSetup;
   let dockerIssuer = "";
 
   const targetOf = (entry) => ({host_id: entry.id, destination: entry.destination, bastion: entry.bastion || ""});
@@ -149,19 +151,21 @@ export function initializeMaintenance(request, showAssessment) {
     $("list-docker-images").disabled = busy || !host;
     show("docker-images-status", Boolean(active));
     show("docker-images-view", Boolean(active && dockerInventory.images.length));
-    show("docker-compare-form", Boolean(active && dockerSelection));
+    show("docker-advanced", Boolean(active && dockerSelection));
     if (!active) return;
     const rows = dockerInventory.images;
     setText("docker-images-status", rows.length ? rows.length + " containers on " + host.id : "No containers found on " + host.id + ".");
     for (const entry of rows) {
       const container = entry.container;
       const row = element("tr", "");
-      row.append(element("td", container.name), element("td", container.image_reference), element("td", container.state));
+      const health = container.health || (container.state === "running" ? "no health check" : "");
+      row.append(element("td", container.name), element("td", container.image_reference),
+        element("td", [container.state, health].filter(Boolean).join(" · ")));
       const action = element("td", "");
-      const button = element("button", "Check image");
+      const button = element("button", "Check for updates");
       button.type = "button";
       button.className = "secondary";
-      button.disabled = busy;
+      button.disabled = busy || !entry.suggested;
       button.addEventListener("click", () => {
         dockerSelection = entry;
         clearDockerComparison();
@@ -169,8 +173,9 @@ export function initializeMaintenance(request, showAssessment) {
         fields.namedItem("image").value = entry.suggested || "";
         fields.namedItem("token-origin").value = "";
         setText("docker-compare-target", container.name + " · " + host.id);
-        show("docker-compare-form", true);
-        fields.namedItem("image").focus();
+        $("docker-advanced").open = false;
+        dockerIssuer = "";
+        checkDockerUpdate();
       });
       action.append(button);
       row.append(action);
@@ -181,9 +186,12 @@ export function initializeMaintenance(request, showAssessment) {
   function drawDockerAccess() {
     $("review-docker-access").disabled = busy || !host;
     const active = sameRoute(dockerAccess?.target, host);
-    show("docker-access-status", Boolean(active));
-    show("grant-docker-access", Boolean(active && dockerAccess.reference));
-    if (!active) return;
+    show("docker-access-panel", Boolean(active || dockerAccessNeeded));
+    show("review-docker-access", dockerAccessNeeded && (!active || Boolean(dockerAccess.reference)));
+    if (!active) {
+      setText("docker-access-status", "The registered SSH user needs access to Docker on this server.");
+      return;
+    }
     const descriptions = {
       eligible: "This account can be added to the docker group.",
       verified: "Docker access verified without sudo in a fresh SSH session.",
@@ -195,13 +203,10 @@ export function initializeMaintenance(request, showAssessment) {
     setText("docker-access-status", dockerAccess.user + " on " + host.id + " · " + descriptions[dockerAccess.state]);
   }
 
-  $("review-docker-access").addEventListener("click", () => {
+  $("review-docker-access").addEventListener("click", async () => {
     if (!host || busy) return;
     dockerAccess = undefined;
-    run("docker-access-review", {target: targetOf(host)}, undefined, [host.id]);
-  });
-
-  $("grant-docker-access").addEventListener("click", () => {
+    await run("docker-access-review", {target: targetOf(host)}, undefined, [host.id]);
     if (busy || !dockerAccess?.reference || !sameRoute(dockerAccess.target, host)) return;
     if (Date.now() >= new Date(dockerAccess.expires_at).getTime()) {
       dockerAccess = undefined;
@@ -221,13 +226,20 @@ export function initializeMaintenance(request, showAssessment) {
     const compared = result.comparison;
     const platform = [compared.registry.platform.os, compared.registry.platform.architecture, compared.registry.platform.variant].filter(Boolean).join("/");
     const notices = {
-      match: "The registry reference resolves to the same platform manifest.",
-      different: "The registry reference points to a different image for this platform.",
+      match: "The tracked registry image matches the container image.",
+      different: "The registry has a different image for this platform.",
       unknown: compared.config_comparison === "match"
         ? "The image configuration matches. The current manifest digest could not be verified."
         : "The image configuration differs. The current manifest digest could not be verified.",
     };
-    setText("docker-comparison-status", platform + " · " + notices[compared.manifest_comparison]);
+    const tagSearch = {
+      checked: " No newer compatible tag was found.",
+      limited: " The search for newer tags reached its limit.",
+      unavailable: " The registry did not provide a list of newer tags.",
+    };
+    const pinned = compared.registry_reference.includes("@sha256:")
+      ? " This reference is pinned. Use the advanced check to compare another tag." : "";
+    setText("docker-comparison-status", platform + " · " + notices[compared.manifest_comparison] + (tagSearch[result.tag_search] || "") + pinned);
     setText("docker-candidate-digest", result.digest_image);
     show("docker-comparison", true);
     const selected = dockerSelection?.container.id === compared.container_id;
@@ -263,20 +275,19 @@ export function initializeMaintenance(request, showAssessment) {
     if (tags.pinned_image) recordDockerCandidate(result.target, tags.container_id, tags.pinned_image, tags.candidate_tag);
   }
 
+  function checkDockerUpdate() {
+    run("docker-check-update", {
+      target: targetOf(host), container: dockerSelection.container.id, token_origin: dockerIssuer,
+    }, undefined, [host.id]);
+  }
+
   $("find-docker-tags").addEventListener("click", () => {
     if (busy || !host || !dockerSelection || !sameRoute(dockerInventory?.target, host)) return;
     const fields = form("docker-compare-form");
-    const image = value(fields, "image");
-    if (image !== dockerSelection.suggested) {
-      message("Use the container's configured version tag for automatic discovery. Use Compare registry image for another reference.");
-      return;
-    }
-    if (!$("docker-compare-form").reportValidity()) return;
+    if (!fields.namedItem("token-origin").reportValidity()) return;
     clearDockerComparison();
     dockerIssuer = value(fields, "token-origin");
-    run("docker-find-tags", {
-      target: targetOf(host), container: dockerSelection.container.id, image, token_origin: dockerIssuer,
-    }, undefined, [host.id]);
+    checkDockerUpdate();
   });
 
   $("prepare-docker-rollout").addEventListener("click", () => {
@@ -294,9 +305,7 @@ export function initializeMaintenance(request, showAssessment) {
       ["Container", plan.baseline.name],
       ["Current image", plan.baseline.image],
       ["Candidate", plan.candidate_image],
-      ["Configuration", plan.baseline.fingerprint],
       ["Docker networks", plan.baseline.networks || "Default bridge (legacy plan)"],
-      ["Network evidence", plan.baseline.network_digest],
       ["State", labelState(record.state)],
       ["Expires", expires.toLocaleString()],
       ["Observed health", record.observation?.health],
@@ -354,6 +363,8 @@ export function initializeMaintenance(request, showAssessment) {
     if (!host || busy) return;
     dockerSelection = undefined;
     dockerInventory = undefined;
+    dockerAccessNeeded = false;
+    dockerAccess = undefined;
     clearDockerComparison();
     run("docker-inventory", {target: targetOf(host)}, undefined, [host.id]);
   });
@@ -403,6 +414,31 @@ export function initializeMaintenance(request, showAssessment) {
     show("maintenance-status", Boolean(text));
   }
 
+  function drawHelperSetup() {
+    const active = sameRoute(helperSetup?.target, host);
+    const enrolled = active && helperSetup.installer && helperSetup.trust_key;
+    show("apt-helper-next-step", Boolean(active));
+    show("apt-helper-enroll-link", Boolean(active && !enrolled));
+    show("apt-helper-policy-link", Boolean(active && enrolled && !helperSetup.policy));
+    show("apt-helper-evidence", Boolean(active));
+    show("apt-helper-install-options", Boolean(active));
+    if (!active) return;
+    const steps = [];
+    if (!enrolled) steps.push("Confirm enrollment with the target administrator. If this is a new server, enroll the installer and signing key and authorize the installer in sudo once.");
+    else if (!helperSetup.helper) steps.push("Upload a signed helper bundle below.");
+    if (enrolled && !helperSetup.policy) steps.push("Before a rollout, ask the administrator to configure the rollout policy and its scoped sudo rule.");
+    if (!steps.length) steps.push("Setup files are visible. Each rollout still needs a matching policy entry and sudo authorization.");
+    setText("apt-helper-next-step", host.id + " · " + steps.join(" "));
+    review("apt-helper-setup", [
+      ["SSH route", helperSetup.target.destination],
+      ["Installer", helperSetup.installer ? "Executable" : "Missing or inaccessible"],
+      ["Enrolled signing key", helperSetup.trust_key ? "Present" : "Missing or inaccessible"],
+      ["APT helper", helperSetup.helper ? "Executable" : "Missing or inaccessible"],
+      ["Rollout policy file", helperSetup.policy ? "Present" : "Missing or inaccessible"],
+      ["Last setup check", new Date(helperSetup.observed_at).toLocaleString()],
+    ], helperSetup);
+  }
+
   function setBusy(value) {
     busy = value;
     for (const control of $("maintenance-page").querySelectorAll("button, select")) {
@@ -414,6 +450,7 @@ export function initializeMaintenance(request, showAssessment) {
     drawDockerInventory();
     drawDockerAccess();
     $("check-apt-helper").disabled = value || !host;
+    drawHelperSetup();
   }
 
   function sameRoute(observation, entry) {
@@ -667,11 +704,18 @@ export function initializeMaintenance(request, showAssessment) {
     }
     if (job.action === "docker-inventory" && result) {
       dockerInventory = result;
+      dockerAccessNeeded = false;
       drawDockerInventory();
+      drawDockerAccess();
       message("");
     } else if (job.action === "docker-inventory" && job.error) {
-      $("docker-access-panel").open = true;
-      message(job.error);
+      dockerAccessNeeded = job.error_code === "docker_socket_denied";
+      drawDockerAccess();
+      message(dockerAccessNeeded ? "" : job.error);
+    } else if (job.action === "docker-check-update" && result) {
+      if (result.tags) showDockerTags(result);
+      else if (result.comparison) showDockerComparison(result);
+      message("");
     } else if (job.action === "docker-compare" && result) {
       showDockerComparison(result);
       message("");
@@ -681,10 +725,14 @@ export function initializeMaintenance(request, showAssessment) {
     } else if (job.action === "docker-access-review" || job.action === "docker-access-grant") {
       if (!result || sameRoute(result.target, host)) {
         dockerAccess = result;
+        if (result?.state === "verified" || result?.state === "already_accessible") dockerAccessNeeded = false;
+        if (result?.inventory) {
+          dockerInventory = result.inventory;
+          drawDockerInventory();
+        }
         drawDockerAccess();
-        if (result) $("docker-access-panel").open = true;
       }
-      message(job.error);
+      message(job.error || result?.inventory_error);
     } else if (job.action.startsWith("docker-") && result?.digest) {
       if (sameRoute(result.plan.target, host)) drawDockerRecord(result);
       message(job.error || (result.state === "verified" ? "Replacement is running and healthy." : ""));
@@ -703,18 +751,15 @@ export function initializeMaintenance(request, showAssessment) {
         setText("apt-helper-installation-result", "APT helper installation verified on " + host.id +
           " · Sequence " + result.sequence + " · SHA-256 " + result.sha256);
         show("apt-helper-installation-result", true);
+        if (helperSetup) helperSetup = {...helperSetup, helper: true};
+        drawHelperSetup();
       }
       message("");
     } else if (job.action === "apt-helper-setup" && result) {
       if (sameRoute(result.target, host)) {
-        review("apt-helper-setup", [
-          ["Server", result.target.host_id + " · " + result.target.destination],
-          ["Installer", result.installer ? "Executable" : "Missing or inaccessible"],
-          ["Enrolled signing key", result.trust_key ? "Present" : "Missing or inaccessible"],
-          ["APT helper", result.helper ? "Executable" : "Missing or inaccessible"],
-          ["Rollout policy file", result.policy ? "Present" : "Missing or inaccessible"],
-          ["Checked", new Date(result.observed_at).toLocaleString()],
-        ], result);
+        helperSetup = result;
+        $("apt-helper-install-options").open = Boolean(result.installer && result.trust_key);
+        drawHelperSetup();
       }
       message("");
     } else if (job.action === "vendor-refresh" && result) {
@@ -742,6 +787,7 @@ export function initializeMaintenance(request, showAssessment) {
       }
     }
     await display(job);
+    return job;
   }
 
   async function run(action, input, code, targets) {
@@ -751,7 +797,7 @@ export function initializeMaintenance(request, showAssessment) {
     try {
       const job = await request("/api/maintenance/" + action, input, code, targets);
       show("last-update-operation", true);
-      await watch(job);
+      return await watch(job);
     } catch (error) {
       message(error.message);
     } finally {
@@ -791,14 +837,20 @@ export function initializeMaintenance(request, showAssessment) {
 
   function ask(action, input, reference, title, effect, issuer = false, targets) {
     if (busy) return;
-    pending = {action, input, reference, issuer, targets};
+    const acknowledge = ["docker-access-grant", "docker-approve", "docker-start"].includes(action);
+    pending = {action, input, reference, issuer, targets, acknowledge};
     confirmation.reset();
     setText("confirmation-title", title);
     setText("confirmation-effect", effect);
     setText("confirmation-digest", reference || "");
     setText("confirm-maintenance", title);
-    show("confirmation-reference", Boolean(reference));
-    confirmation.elements.namedItem("confirm").required = Boolean(reference);
+    show("confirmation-reference", Boolean(reference) && !acknowledge);
+    confirmation.elements.namedItem("confirm").required = Boolean(reference) && !acknowledge;
+    show("confirmation-acknowledgement", acknowledge);
+    confirmation.elements.namedItem("acknowledge").required = acknowledge;
+    setText("confirmation-acknowledgement-text", action === "docker-access-grant"
+      ? "Grant root-equivalent Docker access to this account."
+      : "I have reviewed this exact container update.");
     show("confirmation-issuer", issuer);
     dialog.showModal();
     $("confirmation-title").focus();
@@ -812,8 +864,9 @@ export function initializeMaintenance(request, showAssessment) {
   });
   submit("maintenance-confirmation", (fields) => {
     if (!pending) return;
-    const {action, input, reference, issuer, targets} = pending;
-    const confirm = value(fields, "confirm");
+    const {action, input, reference, issuer, targets, acknowledge} = pending;
+    if (acknowledge && !fields.namedItem("acknowledge").checked) return;
+    const confirm = acknowledge ? reference : value(fields, "confirm");
     if (reference && confirm !== reference) {
       const input = fields.namedItem("confirm");
       input.setCustomValidity("Enter the exact reviewed reference.");
@@ -893,7 +946,7 @@ export function initializeMaintenance(request, showAssessment) {
   });
   $("check-apt-helper").addEventListener("click", () => {
     if (!selectedHost()) return;
-    show("apt-helper-setup", false);
+    helperSetup = undefined;
     run("apt-helper-setup", {target: targetOf(host)}, undefined, [host.id]);
   });
   submit("apt-helper-form", async (fields) => {
@@ -1022,6 +1075,8 @@ export function initializeMaintenance(request, showAssessment) {
         dockerSelection = undefined;
         dockerRecord = undefined;
         dockerAccess = undefined;
+        dockerAccessNeeded = false;
+        helperSetup = undefined;
         show("docker-rollout-review", false);
         show("docker-rollout-actions", false);
         $("docker-history").replaceChildren();
@@ -1039,6 +1094,7 @@ export function initializeMaintenance(request, showAssessment) {
       drawAPTUpdates();
       drawDockerInventory();
       drawDockerAccess();
+      drawHelperSetup();
       setText("maintenance-host", host ? "Selected host: " + host.id : "Select a host in Inventory.");
       drawProjects();
       drawVendor();

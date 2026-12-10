@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/mfuryto/serverupdateops/internal/agentwire"
 	"github.com/mfuryto/serverupdateops/internal/app"
@@ -14,10 +15,14 @@ import (
 )
 
 type agentUpdateResult struct {
-	Target  app.PlanTarget `json:"target"`
-	State   string         `json:"state"`
-	Detail  string         `json:"detail,omitempty"`
-	Receipt any            `json:"receipt,omitempty"`
+	Target     app.PlanTarget         `json:"target"`
+	State      string                 `json:"state"`
+	Detail     string                 `json:"detail,omitempty"`
+	Receipt    any                    `json:"receipt,omitempty"`
+	Image      string                 `json:"image,omitempty"`
+	Workload   string                 `json:"workload,omitempty"`
+	FinishedAt string                 `json:"finished_at,omitempty"`
+	Inventory  *dockerUpdateInventory `json:"inventory,omitempty"`
 }
 
 func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action string, passwords *operationPasswords) (updateAction, bool) {
@@ -25,6 +30,8 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 		*operationPasswords
 		Target                 app.PlanTarget           `json:"target"`
 		Container              string                   `json:"container,omitempty"`
+		Image                  string                   `json:"image,omitempty"`
+		ApproveImage           bool                     `json:"approve_image,omitempty"`
 		TokenOrigin            string                   `json:"token_origin,omitempty"`
 		Selected               []agentwire.APTSelection `json:"selected,omitempty"`
 		ApprovePhasingOverride bool                     `json:"approve_phasing_override,omitempty"`
@@ -44,21 +51,27 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 		http.Error(w, "Phasing override requires a selected package update.", http.StatusBadRequest)
 		return nil, false
 	}
-	ssh, ok := d.transport.(discovery.SSH)
-	if !ok {
-		http.Error(w, "The OpenSSH host agent transport is unavailable.", http.StatusServiceUnavailable)
-		return nil, false
-	}
 	var resolver registry.Resolver
 	if action == "agent-image-update" {
-		if !rolloutwire.ValidDigest(input.Container) {
-			http.Error(w, "Select an observed container.", http.StatusBadRequest)
+		ref, err := registry.ParseReference(input.Image)
+		if !rolloutwire.ValidDigest(input.Container) || err != nil || !registry.ValidDigest(ref.Selector) {
+			http.Error(w, "Review a verified candidate image digest before starting an update.", http.StatusBadRequest)
 			return nil, false
 		}
+		if !input.ApproveImage {
+			http.Error(w, "Approve the exact image digest before starting this update.", http.StatusForbidden)
+			return nil, false
+		}
+		var ok bool
 		resolver, ok = d.registryClient(w, input.TokenOrigin)
 		if !ok {
 			return nil, false
 		}
+	}
+	ssh, ok := d.transport.(discovery.SSH)
+	if !ok {
+		http.Error(w, "The OpenSSH host agent transport is unavailable.", http.StatusServiceUnavailable)
+		return nil, false
 	}
 	return func(ctx context.Context) (any, error) {
 		host, err := d.reviewedMaintenanceHost(input.Target)
@@ -82,7 +95,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 		case "agent-install", "agent-state":
 			var version string
 			err := client.Call(ctx, "ping", nil, &version)
-			if (err != nil || version != agentwire.ProtocolV3) && action == "agent-install" {
+			if (err != nil || version != agentwire.ProtocolV4) && action == "agent-install" {
 				if err := ssh.InstallHostAgent(ctx, host.Destination, host.Bastion, key, enrolled.Key); err != nil {
 					return nil, err
 				}
@@ -91,8 +104,8 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			if err != nil {
 				return nil, err
 			}
-			if version != agentwire.ProtocolV3 && (action == "agent-install" ||
-				(version != agentwire.ProtocolV1 && version != agentwire.ProtocolV2)) {
+			if version != agentwire.ProtocolV4 && (action == "agent-install" ||
+				(version != agentwire.ProtocolV1 && version != agentwire.ProtocolV2 && version != agentwire.ProtocolV3)) {
 				return nil, discovery.ErrAgentUnavailable
 			}
 			if action == "agent-install" && !enrolled.Installed {
@@ -111,19 +124,27 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			if err := client.Call(ctx, "ping", nil, &protocol); err != nil {
 				return nil, err
 			}
-			if protocol != agentwire.ProtocolV2 && protocol != agentwire.ProtocolV3 {
+			if protocol != agentwire.ProtocolV2 && protocol != agentwire.ProtocolV3 && protocol != agentwire.ProtocolV4 {
 				return nil, errAgentSelectionProtocol
 			}
 			command := agentwire.APTUpgradeSelected
 			if input.ApprovePhasingOverride {
-				if protocol != agentwire.ProtocolV3 {
+				if protocol != agentwire.ProtocolV3 && protocol != agentwire.ProtocolV4 {
 					return nil, errAgentOverrideProtocol
 				}
 				command = agentwire.APTUpgradeOverridePhasing
 			}
 			return d.recordAgentAPT(ctx, input.Target, client, "apt-upgrade", command, input.Selected)
 		case "agent-image-update":
-			return d.runAgentImageUpdate(ctx, host, input.Target, input.Container, client, resolver)
+			result, err := d.runAgentImageUpdate(ctx, host, input.Target, input.Container, input.Image, client, resolver)
+			result.FinishedAt = time.Now().UTC().Format(time.RFC3339)
+			if err == nil && (result.State == "verified" || result.State == "rolled_back") {
+				if inventory, refreshErr := d.dockerUpdateInventory(ctx, input.Target, client); refreshErr == nil {
+					inventory.Agent = true
+					result.Inventory = &inventory
+				}
+			}
+			return result, err
 		default:
 			return nil, errors.New("unknown agent action")
 		}
@@ -197,9 +218,13 @@ func (d *dashboard) hostAgentClient(ctx context.Context, host app.Host) (discove
 	return discovery.AgentClient{SSH: ssh, Destination: host.Destination, Bastion: host.Bastion, HostKey: key, Key: enrolled.Key}, nil
 }
 
-func (d *dashboard) runAgentImageUpdate(ctx context.Context, host app.Host, target app.PlanTarget, container string,
+var errAgentCandidateDrift = errors.New("The candidate image changed since review. Check for updates and review the new digest.")
+var errAgentComposePaths = errors.New("Compose project files could not be identified. Update the host agent and check the service again.")
+var errAgentImageUnverified = errors.New("The current and candidate image could not both be verified")
+
+func (d *dashboard) runAgentImageUpdate(ctx context.Context, host app.Host, target app.PlanTarget, container, reviewedImage string,
 	client discovery.AgentClient, resolver registry.Resolver) (agentUpdateResult, error) {
-	result := agentUpdateResult{Target: target}
+	result := agentUpdateResult{Target: target, Image: reviewedImage}
 	selected, err := client.InspectDocker(ctx, host.Destination, host.Bastion)
 	if err != nil {
 		return result, err
@@ -214,6 +239,10 @@ func (d *dashboard) runAgentImageUpdate(ctx context.Context, host app.Host, targ
 	if observed.ID == "" {
 		return result, app.ErrDockerContainer
 	}
+	result.Workload = observed.Name
+	if observed.ComposeProject != "" {
+		result.Workload = observed.ComposeProject + " / " + observed.ComposeService
+	}
 	check, err := app.CheckDockerUpdate(ctx, host, container, client, resolver)
 	if err != nil {
 		return result, err
@@ -225,7 +254,7 @@ func (d *dashboard) runAgentImageUpdate(ctx context.Context, host app.Host, targ
 	case check.Comparison != nil && check.Comparison.ConfigComparison == "match":
 		result.State = "current"
 		return result, nil
-	case check.Comparison != nil && check.Comparison.ManifestComparison == "different":
+	case check.Comparison != nil && check.Comparison.ConfigComparison == "different" && check.Comparison.ManifestComparison == "different":
 		tracking = check.Comparison.RegistryReference
 		ref, err := registry.ParseReference(tracking)
 		if err != nil {
@@ -234,7 +263,10 @@ func (d *dashboard) runAgentImageUpdate(ctx context.Context, host app.Host, targ
 		ref.Selector = check.Comparison.Registry.ManifestDigest
 		image = ref.String()
 	default:
-		return result, errors.New("The current and candidate image could not both be verified")
+		return result, errAgentImageUnverified
+	}
+	if image != reviewedImage {
+		return result, errAgentCandidateDrift
 	}
 	if observed.ComposeProject == "" {
 		draft, err := d.app.CreateDockerUpdate(ctx, target, container, image, tracking, client.HostKey, client, resolver)
@@ -248,27 +280,7 @@ func (d *dashboard) runAgentImageUpdate(ctx context.Context, host app.Host, targ
 		result.State, result.Receipt = updated.State, updated
 		return result, err
 	}
-	files := strings.Split(observed.ComposeFiles, ",")
-	if !discovery.ValidComposePaths(observed.ComposeDirectory, files) {
-		return result, discovery.ErrComposeFiles
-	}
-	// The agent accepts only protected project files. The registration binds
-	// the files identified by the exact, already selected service container.
-	_, err = d.app.RegisterCompose(ctx, host.ID, observed.ComposeProject, observed.ComposeDirectory, files, false, client)
-	if errors.Is(err, app.ErrComposeExists) {
-		jobs, readErr := d.app.ComposeRollouts()
-		if readErr != nil {
-			return result, readErr
-		}
-		for _, previous := range jobs {
-			if previous.Target == target && previous.Project == observed.ComposeProject &&
-				(previous.State == "dispatching" || previous.State == "unknown" || previous.State == "unhealthy") {
-				return result, app.ErrComposeRolloutExists
-			}
-		}
-		_, err = d.app.RegisterCompose(ctx, host.ID, observed.ComposeProject, observed.ComposeDirectory, files, true, client)
-	}
-	if err != nil {
+	if err := d.ensureAgentComposeProject(ctx, host, observed, client); err != nil {
 		return result, err
 	}
 	draft, err := d.app.CreateComposePlan(ctx, host.ID, observed.ComposeProject, container, image, client, resolver)
@@ -288,4 +300,21 @@ func (d *dashboard) runAgentImageUpdate(ctx context.Context, host app.Host, targ
 		return result, rollbackErr
 	}
 	return result, err
+}
+
+func (d *dashboard) ensureAgentComposeProject(ctx context.Context, host app.Host, observed discovery.DockerContainer, client discovery.AgentClient) error {
+	projects, err := d.app.ComposeProjects()
+	if err != nil {
+		return err
+	}
+	for _, project := range projects.Projects {
+		if project.HostID == host.ID && project.Name == observed.ComposeProject {
+			return nil
+		}
+	}
+	if observed.ComposeDirectory == "" {
+		return errAgentComposePaths
+	}
+	_, err = d.app.RegisterCompose(ctx, host.ID, observed.ComposeProject, observed.ComposeDirectory, strings.Split(observed.ComposeFiles, ","), false, client)
+	return err
 }

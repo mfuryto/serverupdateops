@@ -177,6 +177,9 @@ and precision (for example, `v1.2.3` to `v1.3.0`). It checks the current tag's
 platform digest when it finds no newer candidate or when the tag is floating.
 Open the advanced controls to compare another reference or set a trusted
 registry token issuer. The result reports any limits on the tag search.
+Docker Hub uses its official token issuer automatically. With an enrolled
+agent, the candidate's tag, platform and exact digest appear before you
+approve the update. The receipt shows the resulting image and health.
 
 Registry requests only occur when you submit a comparison, tag search or plan. The observer
 requires the registered SSH account to have access to the target's system Docker

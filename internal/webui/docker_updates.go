@@ -32,6 +32,7 @@ type dockerUpdateCheck struct {
 	Target app.PlanTarget `json:"target"`
 	app.DockerUpdateCheck
 	DigestImage string `json:"digest_image,omitempty"`
+	Tracked     bool   `json:"tracked"`
 }
 
 func (d *dashboard) prepareDockerUpdates(w http.ResponseWriter, r *http.Request, action string, passwords *operationPasswords) (updateAction, bool) {
@@ -95,7 +96,7 @@ func (d *dashboard) prepareDockerUpdates(w http.ResponseWriter, r *http.Request,
 			if err != nil {
 				return nil, err
 			}
-			result := dockerUpdateCheck{Target: input.Target, DockerUpdateCheck: check}
+			result := dockerUpdateCheck{Target: input.Target, DockerUpdateCheck: check, Tracked: true}
 			if check.Comparison != nil {
 				ref, err := registry.ParseReference(check.Comparison.RegistryReference)
 				if err != nil {

@@ -34,10 +34,10 @@ After signing in to the dashboard, choose the update action to start it.
   waiting for phased rollout** and approve the displayed package versions.
   The exception applies to that operation. The receipt records it.
 - **Docker images** and **Compose images** list containers through the
-  agent. Choose **Update container** or **Update Compose service** on a
-  healthy running workload. The controller selects the tracked image,
-  resolves the platform digest, records the internal approval and uses the
-  existing rollout verification. Numeric tags stay within the current major
+  agent. Choose **Check for updates** to see the tracked image and candidate
+  platform digest. Review and approve that digest for the healthy workload
+  before the controller starts the rollout. The receipt shows the resulting
+  image and health. Numeric tags stay within the current major
   version. A failed health check can restore the previous image. An image
   rollback cannot reverse a data migration or restore volumes.
 

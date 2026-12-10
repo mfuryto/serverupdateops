@@ -25,6 +25,17 @@ var (
 	platformToken  = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,31}$`)
 )
 
+type TokenOriginError struct {
+	Registry string
+	Origin   string
+}
+
+func (e TokenOriginError) Error() string {
+	return e.Registry + " requested token issuer " + e.Origin + ", which is outside the allowed HTTPS origins"
+}
+
+func (e TokenOriginError) Unwrap() error { return ErrTokenOrigin }
+
 type Reference struct {
 	Registry   string
 	Repository string

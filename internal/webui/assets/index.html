@@ -234,7 +234,7 @@
             </div>
             <div id="docker-images-view" class="table-scroll" tabindex="0" aria-label="Docker container images" hidden>
               <table>
-                <thead><tr><th scope="col">Container</th><th scope="col">Configured image</th><th scope="col">State</th><th scope="col">Next step</th></tr></thead>
+                <thead><tr><th scope="col">Container</th><th scope="col">Project / service</th><th scope="col">Image</th><th scope="col">State</th><th scope="col">Updates</th></tr></thead>
                 <tbody id="docker-images-list"></tbody>
               </table>
             </div>
@@ -249,7 +249,7 @@
                 <small class="muted">Only enter an issuer you trust to receive registry credentials.</small>
               </label>
               <div class="action-row wide">
-                <button id="find-docker-tags" type="button" class="secondary">Check tracked image with these credentials</button>
+                <button id="find-docker-tags" type="button" class="secondary">Retry tracked image check</button>
                 <button type="submit" class="secondary">Compare this image reference</button>
               </div>
               </form>
@@ -257,11 +257,18 @@
             <div id="docker-comparison" hidden>
               <h3 id="docker-compare-target"></h3>
               <p id="docker-comparison-status" class="notice" role="status"></p>
-              <p id="docker-candidate-digest"></p>
+              <dl id="docker-candidate-evidence" class="review" hidden>
+                <div><dt>Running image</dt><dd id="docker-running-image"></dd></div>
+                <div><dt>Candidate tag</dt><dd id="docker-candidate-tag"></dd></div>
+                <div><dt>Platform</dt><dd id="docker-candidate-platform"></dd></div>
+                <div><dt>Candidate digest</dt><dd id="docker-candidate-digest"></dd></div>
+              </dl>
               <p id="docker-plan-prerequisite" class="muted" hidden></p>
+              <button id="approve-agent-image-update" class="primary" type="button" hidden>Review update</button>
               <button id="docker-to-compose" class="secondary" type="button" hidden>Plan Compose update</button>
               <button id="prepare-docker-rollout" class="secondary" type="button" hidden>Plan Docker update</button>
             </div>
+            <div id="docker-agent-receipt" hidden></div>
             <div id="docker-rollout-review" hidden></div>
             <div id="docker-rollout-actions" class="action-row" hidden>
               <button id="approve-docker-rollout" type="button" class="primary">Approve Docker plan</button>

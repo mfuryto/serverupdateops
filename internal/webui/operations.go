@@ -102,6 +102,8 @@ func (d *dashboard) submit(w http.ResponseWriter, action string, run updateActio
 			job.Error = updateError(err)
 			if errors.Is(err, discovery.ErrDockerSocket) {
 				job.ErrorCode = "docker_socket_denied"
+			} else if errors.Is(err, registry.ErrTokenOrigin) {
+				job.ErrorCode = "registry_token_origin"
 			} else if field := rejectedPassword(err); field != "" {
 				job.ErrorCode = field + "_auth_failed"
 			}
@@ -442,6 +444,10 @@ func updateError(err error) string {
 	if errors.As(err, &agentErr) {
 		return agentErr.Error()
 	}
+	var issuerErr registry.TokenOriginError
+	if errors.As(err, &issuerErr) {
+		return issuerErr.Error()
+	}
 	switch {
 	case errors.Is(err, os.ErrNotExist), errors.Is(err, local.ErrStoreAbsent):
 		return "The referenced record was not found in local state."
@@ -508,6 +514,9 @@ var updateErrors = []error{
 	errAPTAgentReport,
 	errAgentSelectionProtocol,
 	errAgentOverrideProtocol,
+	errAgentCandidateDrift,
+	errAgentComposePaths,
+	errAgentImageUnverified,
 	discovery.ErrDockerLimit,
 	discovery.ErrDockerStale,
 	app.ErrDockerPlatform,

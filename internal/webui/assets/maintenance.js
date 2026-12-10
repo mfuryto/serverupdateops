@@ -255,6 +255,8 @@ export function initializeMaintenance(request, showAssessment) {
   function clearDockerComparison() {
     dockerCandidate = undefined;
     show("docker-comparison", false);
+    show("docker-candidate-evidence", false);
+    show("approve-agent-image-update", false);
     show("docker-to-compose", false);
     show("prepare-docker-rollout", false);
     show("docker-plan-prerequisite", false);
@@ -264,6 +266,7 @@ export function initializeMaintenance(request, showAssessment) {
     dockerRecord = undefined;
     show("docker-rollout-review", false);
     show("docker-rollout-actions", false);
+    show("docker-agent-receipt", false);
   }
 
   function drawDockerInventory() {
@@ -271,19 +274,35 @@ export function initializeMaintenance(request, showAssessment) {
     const list = $("docker-images-list");
     list.replaceChildren();
     $("list-docker-images").disabled = busy || !host;
+    setText("list-docker-images", active ? "Refresh containers" : "Load containers");
     show("docker-images-status", Boolean(active));
-    show("docker-images-view", Boolean(active && dockerInventory.images.length));
-    show("docker-advanced", Boolean(active && dockerSelection));
-    if (!active) return;
+    if (!active) {
+      show("docker-images-view", false);
+      show("docker-advanced", false);
+      return;
+    }
     const rows = kind() === "compose"
-      ? dockerInventory.images.filter((entry) => entry.container.compose_project)
-      : dockerInventory.images;
-    setText("docker-images-status", rows.length ? rows.length + " containers on " + host.id : "No containers found on " + host.id + ".");
+      ? dockerInventory.images.filter((entry) => entry.container.compose_project) : dockerInventory.images;
+    show("docker-images-view", rows.length > 0);
+    show("docker-advanced", rows.includes(dockerSelection));
+    const workload = kind() === "compose" ? "Compose containers" : "Docker containers";
+    const running = rows.filter((entry) => entry.container.state === "running").length;
+    setText("docker-images-status", rows.length
+      ? rows.length + " " + workload + " on " + host.id + " · " + running + " running"
+      : "No " + workload + " found on " + host.id + ".");
     for (const entry of rows) {
       const container = entry.container;
       const row = element("tr", "");
       const health = container.health || (container.state === "running" ? "no health check" : "");
-      row.append(element("td", container.name), element("td", container.image_reference),
+      const image = element("td", "");
+      image.append(element("div", container.image_reference));
+      if (entry.suggested && entry.suggested !== container.image_reference) {
+        const tracked = element("small", "Tracks " + entry.suggested);
+        tracked.className = "muted";
+        image.append(tracked);
+      }
+      row.append(element("td", container.name),
+        element("td", [container.compose_project, container.compose_service].filter(Boolean).join(" / ") || "Standalone"), image,
         element("td", [container.state, health].filter(Boolean).join(" · ")));
       const action = element("td", "");
       const button = element("button", "Check for updates");
@@ -291,31 +310,22 @@ export function initializeMaintenance(request, showAssessment) {
       button.className = "secondary";
       button.disabled = busy || !entry.suggested;
       button.addEventListener("click", () => {
+        const sameContainer = dockerSelection?.container.id === container.id;
         dockerSelection = entry;
         clearDockerComparison();
         clearDockerReview();
         const fields = form("docker-compare-form");
         fields.namedItem("image").value = entry.suggested || "";
-        fields.namedItem("token-origin").value = "";
-        setText("docker-compare-target", container.name + " · " + host.id);
-        $("docker-advanced").open = false;
-        dockerIssuer = "";
+        if (!sameContainer) {
+          fields.namedItem("token-origin").value = "";
+          $("docker-advanced").open = false;
+          dockerIssuer = "";
+        }
+        setText("docker-compare-target", (container.compose_project
+          ? container.compose_project + " / " + container.compose_service : container.name) + " · " + host.id);
         checkDockerUpdate();
       });
       action.append(button);
-      if (dockerInventory.agent && container.state === "running" && container.health === "healthy" && entry.suggested) {
-        const update = element("button", container.compose_project ? "Update Compose service" : "Update container");
-        update.type = "button";
-        update.className = "primary";
-        update.disabled = busy;
-        update.addEventListener("click", () => {
-          clearDockerReview();
-          startAgentAction("agent-image-update", {container: container.id}, "Update " + container.name,
-            "Select the platform image for " + container.name + " on " + host.id +
-              ", verify the replacement, and restore the previous image if the health check fails.");
-        });
-        action.append(update);
-      }
       row.append(action);
       list.append(row);
     }
@@ -378,11 +388,11 @@ export function initializeMaintenance(request, showAssessment) {
     const pinned = compared.registry_reference.includes("@sha256:")
       ? " This reference is pinned. Use the advanced check to compare another tag." : "";
     setText("docker-comparison-status", platform + " · " + notices[compared.manifest_comparison] + (tagSearch[result.tag_search] || "") + pinned);
-    setText("docker-candidate-digest", result.digest_image);
+    showDockerCandidateEvidence(compared.configured_image, compared.registry_reference, compared.registry.platform, result.digest_image);
     show("docker-comparison", true);
     const selected = dockerSelection?.container.id === compared.container_id;
     const changed = compared.manifest_comparison === "different" && compared.config_comparison === "different";
-    if (selected && changed) {
+    if (selected && changed && (!dockerInventory?.agent || result.tracked)) {
       recordDockerCandidate(result.target, compared.container_id, result.digest_image, compared.registry_reference);
     }
   }
@@ -391,12 +401,15 @@ export function initializeMaintenance(request, showAssessment) {
     if (!sameRoute(target, host) || dockerSelection?.container.id !== container) return;
     dockerCandidate = {target, container, image, tracking, token_origin: dockerIssuer};
     const row = dockerSelection.container;
+    const healthy = row.state === "running" && row.health === "healthy";
+    show("approve-agent-image-update", Boolean(dockerInventory?.agent && healthy));
+    setText("approve-agent-image-update", row.compose_project ? "Review Compose service update" : "Review container update");
     show("docker-to-compose", !dockerInventory?.agent && Boolean(dockerSelection.compose_registered && row.compose_project));
     show("prepare-docker-rollout", !dockerInventory?.agent && !row.compose_project && row.state === "running" && row.health === "healthy");
-    const prerequisite = row.compose_project
-      ? dockerInventory?.agent || dockerSelection.compose_registered ? "" : "Register the Compose project before creating a plan."
-      : row.state !== "running" ? "Start the container before creating an update plan."
-        : row.health !== "healthy" ? "Docker must report a healthy container with a working health check before you can create a plan." : "";
+    const prerequisite = row.state !== "running" ? "Start the container before updating it."
+      : row.health !== "healthy" ? "The running container needs a passing Docker health check before it can be updated."
+        : row.compose_project && !dockerInventory?.agent && !dockerSelection.compose_registered
+          ? "Register the Compose project before creating a plan." : "";
     setText("docker-plan-prerequisite", prerequisite);
     show("docker-plan-prerequisite", Boolean(prerequisite));
   }
@@ -408,10 +421,38 @@ export function initializeMaintenance(request, showAssessment) {
     setText("docker-comparison-status", tags.candidate_tag
       ? "Newer compatible tag: " + tags.candidate_tag + "." + suffix
       : "No newer compatible tag was found." + suffix);
-    setText("docker-candidate-digest", tags.pinned_image || "");
+    showDockerCandidateEvidence(tags.current_image, tags.candidate_tag, tags.candidate?.platform, tags.pinned_image);
     show("docker-comparison", true);
-    if (tags.pinned_image) recordDockerCandidate(result.target, tags.container_id, tags.pinned_image, tags.candidate_tag);
+    if (tags.pinned_image && (!dockerInventory?.agent || result.tracked)) {
+      recordDockerCandidate(result.target, tags.container_id, tags.pinned_image, tags.candidate_tag);
+    }
   }
+
+  function showDockerCandidateEvidence(running, tag, platform, image) {
+    if (!image || !platform) return;
+    setText("docker-running-image", running);
+    setText("docker-candidate-tag", tag);
+    setText("docker-candidate-platform", [platform.os, platform.architecture, platform.variant].filter(Boolean).join("/"));
+    setText("docker-candidate-digest", image);
+    show("docker-candidate-evidence", true);
+  }
+
+  function showDockerIssuerHint(error) {
+    clearDockerComparison();
+    setText("docker-comparison-status", error + ". If you trust that issuer, enter its HTTPS origin under registry authentication and retry the tracked image check.");
+    show("docker-comparison", true);
+    $("docker-advanced").open = true;
+  }
+
+  $("approve-agent-image-update").addEventListener("click", () => {
+    if (busy || !dockerCandidate || !sameRoute(dockerCandidate.target, host)) return;
+    const {target, container, image, token_origin} = dockerCandidate;
+    const row = dockerSelection.container;
+    const workload = row.compose_project ? row.compose_project + " / " + row.compose_service : row.name;
+    ask("agent-image-update", {target, container, image, token_origin}, undefined, "Approve image update",
+      "Replace " + workload + " on " + host.id + " with " + image + " and verify that the replacement is healthy.",
+      false, [host.id]);
+  });
 
   function checkDockerUpdate() {
     run("docker-check-update", {
@@ -650,9 +691,15 @@ export function initializeMaintenance(request, showAssessment) {
       drawHostAgent();
       showUpdateView("packages");
     }
-    review("agent-result", [
+    const observation = evidence?.observation;
+    review(result.workload ? "docker-agent-receipt" : "agent-result", [
       ["Server", result.target.host_id],
+      ["Workload", result.workload],
+      ["Approved image", result.image],
       ["Result", receipt?.detail || result.detail || summary[state] || (result.state === "ready" ? "Agent installed and authenticated." : state)],
+      ["Observed health", observation?.health],
+      ["Observed image", observation?.image || observation?.config],
+      ["Verified at", result.finished_at && state === "verified" ? new Date(result.finished_at).toLocaleString() : ""],
       ["Packages verified", evidence?.packages?.length],
       ["Service check", evidence?.service_check?.replaceAll("_", " ")],
     ], result);
@@ -930,6 +977,15 @@ export function initializeMaintenance(request, showAssessment) {
       return;
     }
     if (job.action.startsWith("agent-")) {
+      if (job.action === "agent-image-update") {
+        if (job.error_code === "registry_token_origin") showDockerIssuerHint(job.error);
+        else clearDockerComparison();
+        if (result?.inventory && sameRoute(result.target, host)) {
+          dockerInventory = result.inventory;
+          dockerSelection = undefined;
+          drawDockerInventory();
+        }
+      }
       if (result) drawAgentResult(result);
       message(job.error);
       return;
@@ -946,6 +1002,8 @@ export function initializeMaintenance(request, showAssessment) {
     }
     if (job.action === "docker-inventory" && result) {
       dockerInventory = result;
+      dockerSelection = undefined;
+      clearDockerComparison();
       dockerAccessNeeded = false;
       drawDockerInventory();
       drawDockerAccess();
@@ -957,6 +1015,9 @@ export function initializeMaintenance(request, showAssessment) {
     } else if (job.action === "docker-check-update" && result) {
       if (result.tags) showDockerTags(result);
       else if (result.comparison) showDockerComparison(result);
+      message("");
+    } else if (["docker-check-update", "docker-compare", "docker-find-tags"].includes(job.action) && job.error_code === "registry_token_origin") {
+      showDockerIssuerHint(job.error);
       message("");
     } else if (job.action === "docker-compare" && result) {
       showDockerComparison(result);
@@ -1106,7 +1167,7 @@ export function initializeMaintenance(request, showAssessment) {
   function ask(action, input, reference, title, effect, issuer = false, targets) {
     if (busy) return;
     const phasedUpdate = action === "agent-apt-upgrade-selected";
-    const acknowledge = phasedUpdate || ["docker-access-grant", "docker-approve", "docker-start"].includes(action);
+    const acknowledge = phasedUpdate || ["docker-access-grant", "docker-approve", "docker-start", "agent-image-update"].includes(action);
     pending = {action, input, reference, issuer, targets, acknowledge, phasedUpdate};
     confirmation.reset();
     setText("confirmation-title", title);
@@ -1148,6 +1209,7 @@ export function initializeMaintenance(request, showAssessment) {
       return;
     }
     if (reference) input.confirm = confirm;
+    if (action === "agent-image-update") input.approve_image = true;
     if (phasedUpdate) {
       input.approve_phasing_override = true;
       $("apt-override-phasing").checked = false;

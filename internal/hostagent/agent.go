@@ -241,7 +241,7 @@ func failure(detail string) agentwire.Response {
 
 func requestKind(req agentwire.Request) (bool, error) {
 	switch req.Action {
-	case "ping", "docker-inventory":
+	case "ping", "docker-inventory", "docker-inventory-v2":
 		return false, nil
 	case "apt-refresh", "apt-upgrade", agentwire.APTUpgradeSelected, agentwire.APTUpgradeOverridePhasing:
 		return true, nil
@@ -270,7 +270,7 @@ func execute(ctx context.Context, req agentwire.Request) agentwire.Response {
 	var err error
 	switch req.Action {
 	case "ping":
-		return success(agentwire.ProtocolV3)
+		return success(agentwire.ProtocolV4)
 	case "apt-refresh", "apt-upgrade":
 		result, err = runAPT(ctx, req.Action == "apt-upgrade")
 	case agentwire.APTUpgradeSelected, agentwire.APTUpgradeOverridePhasing:
@@ -281,6 +281,19 @@ func execute(ctx context.Context, req agentwire.Request) agentwire.Response {
 		result, err = runAPTWorkflow(ctx, true, selected, req.Action == agentwire.APTUpgradeOverridePhasing)
 	case "docker-inventory":
 		result, err = transport.InspectDocker(ctx, "", "")
+	case "docker-inventory-v2":
+		snapshot, inspectErr := transport.InspectDocker(ctx, "", "")
+		if inspectErr != nil {
+			return failure(inspectErr.Error())
+		}
+		inventory := discovery.AgentDockerInventory{DockerSnapshot: snapshot, ComposePaths: make(map[string]discovery.AgentComposeFiles)}
+		for _, container := range snapshot.Containers {
+			files := strings.Split(container.ComposeFiles, ",")
+			if container.ComposeProject != "" && container.ComposeDirectory != "" {
+				inventory.ComposePaths[container.ID] = discovery.AgentComposeFiles{Directory: container.ComposeDirectory, Files: files}
+			}
+		}
+		result = inventory
 	case "docker-transaction":
 		var change discovery.DockerUpdateRequest
 		if agentwire.Decode(req.Data, &change) != nil {

@@ -2,6 +2,8 @@ package webui
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -9,6 +11,26 @@ import (
 	"github.com/mfuryto/serverupdateops/internal/discovery"
 	"github.com/mfuryto/serverupdateops/internal/registry"
 )
+
+func TestAgentImageUpdateRequiresApprovedDigest(t *testing.T) {
+	d, _ := newUpdateFixture(t)
+	container := strings.Repeat("a", 64)
+	image := "registry-1.docker.io/library/nginx@sha256:" + strings.Repeat("b", 64)
+	for _, tc := range []struct {
+		fields string
+		code   int
+	}{
+		{`"container":"` + container + `","approve_image":true`, http.StatusBadRequest},
+		{`"container":"` + container + `","image":"` + image + `"`, http.StatusForbidden},
+	} {
+		req := authenticatedRequest(http.MethodPost, "/api/maintenance/agent-image-update", "{"+tc.fields+"}")
+		res := httptest.NewRecorder()
+		d.ServeHTTP(res, req)
+		if res.Code != tc.code {
+			t.Fatalf("got %d, want %d: %s", res.Code, tc.code, res.Body)
+		}
+	}
+}
 
 type dockerUpdateFixture struct {
 	*updateFixture

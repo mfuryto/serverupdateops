@@ -30,6 +30,18 @@ codes. After replacing the binary, restart the service with
 `systemctl --user restart serverupdateops-web.service`. To stop it and
 disable startup, run `systemctl --user disable --now serverupdateops-web.service`.
 
+In **Updates → APT packages → APT helper**, choose **Check APT helper setup**
+to see whether the selected SSH account can observe the target's installer,
+enrolled signing key, helper and rollout policy file. The check runs without
+sudo. File presence does not verify its contents, permissions or sudo
+authorization. See [APT helper enrollment](apt-helper-installation.md) and
+[rollout authorization](update-plans.md) for the target administrator's setup.
+
+An APT simulation plan can be created with an ordinary SSH account. Supply the
+verified SSH host key, staged artifact SHA-256 and systemd service under
+**Make this plan eligible for rollout** to create a plan eligible for
+execution. The helper and its scoped authorization are required for execution.
+
 The user service uses the systemd user manager's environment. If your
 OpenSSH agent is available only in the terminal, run
 `systemctl --user import-environment SSH_AUTH_SOCK` from the session where

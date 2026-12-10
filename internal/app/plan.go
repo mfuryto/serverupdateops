@@ -27,6 +27,7 @@ var (
 	ErrPlanExpired    = errors.New("plan is expired or the controller clock has moved backwards")
 	ErrPlanDrift      = errors.New("target or APT evidence changed since planning; create a new plan")
 	ErrPlanPackage    = errors.New("planning requires a healthy installed, unheld package with a newer cached APT candidate")
+	ErrPlanExecution  = errors.New("execution requires a valid Ed25519 host key, artifact SHA-256 and systemd service")
 	ErrPlanSource     = errors.New("candidate has no fresh source trusted by APT in the requested scope")
 	ErrPlanNotReady   = errors.New("dpkg audit or an observed package-manager lock blocks planning")
 	planDigestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -105,7 +106,7 @@ func (a App) CreatePlan(ctx context.Context, id, selector string, securityOnly b
 func (a App) CreatePlanWithExecution(ctx context.Context, id, selector string, securityOnly bool, execution *ExecutionSpec, transport APTPlanner) (PlanRecord, error) {
 	if execution != nil && (!rolloutwire.ValidDigest(execution.Artifact) ||
 		!rolloutwire.ValidService(execution.Service) || rolloutwire.ValidateHostKey(execution.HostKey) != nil) {
-		return PlanRecord{}, errors.New("execution requires a valid Ed25519 host key, artifact SHA-256 and systemd service")
+		return PlanRecord{}, ErrPlanExecution
 	}
 	transport, err := pinPlanTransport(execution, transport)
 	if err != nil {

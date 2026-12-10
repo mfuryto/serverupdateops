@@ -15,6 +15,7 @@ import (
 
 const (
 	InstallerPath = "/usr/libexec/serverupdateops-apt-helper-installer"
+	TrustPath     = "/etc/serverupdateops/apt-helper-signing.pem"
 	MaxBinary     = 8 << 20
 	MaxJSON       = (MaxBinary+2)/3*4 + 4096
 )

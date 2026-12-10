@@ -3,11 +3,48 @@ package webui
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/mfuryto/serverupdateops/internal/app"
+	"github.com/mfuryto/serverupdateops/internal/discovery"
 	"github.com/mfuryto/serverupdateops/internal/helperbundle"
 	"github.com/mfuryto/serverupdateops/internal/rolloutwire"
 )
+
+func (d *dashboard) prepareHelperSetup(w http.ResponseWriter, r *http.Request, passwords *operationPasswords) (updateAction, bool) {
+	input := struct {
+		*operationPasswords
+		Target app.PlanTarget `json:"target"`
+	}{operationPasswords: passwords}
+	if !readOperationJSON(w, r, 2048, &input) {
+		return nil, false
+	}
+	transport, ok := d.transport.(interface {
+		InspectAPTHelperSetup(context.Context, string, string) (discovery.APTHelperSetup, error)
+	})
+	if !ok {
+		http.Error(w, "APT helper status is unavailable.", http.StatusServiceUnavailable)
+		return nil, false
+	}
+	return func(ctx context.Context) (any, error) {
+		host, err := d.app.Host(input.Target.HostID)
+		if err != nil {
+			return nil, err
+		}
+		if host.Destination != input.Target.Destination || host.Bastion != input.Target.Bastion {
+			return nil, app.ErrHostEdited
+		}
+		setup, err := transport.InspectAPTHelperSetup(ctx, host.Destination, host.Bastion)
+		if err != nil {
+			return nil, err
+		}
+		return struct {
+			Target     app.PlanTarget `json:"target"`
+			ObservedAt time.Time      `json:"observed_at"`
+			discovery.APTHelperSetup
+		}{input.Target, time.Now().UTC(), setup}, nil
+	}, true
+}
 
 func (d *dashboard) prepareHelperInstall(w http.ResponseWriter, r *http.Request, passwords *operationPasswords) (updateAction, bool) {
 	input := struct {
@@ -33,6 +70,13 @@ func (d *dashboard) prepareHelperInstall(w http.ResponseWriter, r *http.Request,
 	}
 	reviewed := app.Host{ID: input.HostID, Destination: input.Destination, Bastion: input.Bastion}
 	return func(ctx context.Context) (any, error) {
-		return d.app.InstallAPTHelper(ctx, reviewed, input.Key, input.Bundle, transport)
+		result, err := d.app.InstallAPTHelper(ctx, reviewed, input.Key, input.Bundle, transport)
+		if err != nil {
+			return nil, err
+		}
+		return struct {
+			Target app.PlanTarget `json:"target"`
+			helperbundle.Result
+		}{app.PlanTarget{HostID: reviewed.ID, Destination: reviewed.Destination, Bastion: reviewed.Bastion}, result}, nil
 	}, true
 }

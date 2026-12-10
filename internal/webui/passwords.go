@@ -44,7 +44,7 @@ func (d *dashboard) bindPasswords(w http.ResponseWriter, input *operationPasswor
 		if routes[route] || (item.SSH == "" && item.Sudo == "") || (item.Sudo != "" && !allowSudo) ||
 			!validPassword(item.SSH) || !validPassword(item.Sudo) {
 			clearPasswords(passwords)
-			http.Error(w, "Use one valid credential entry per SSH route. Sudo passwords apply only to APT rollout actions.", http.StatusBadRequest)
+			http.Error(w, "Use one valid credential entry per SSH route. Sudo passwords are accepted for APT rollout and helper installation.", http.StatusBadRequest)
 			return nil, false
 		}
 		host, err := d.app.Host(item.HostID)
@@ -78,7 +78,7 @@ func passwordAction(action string) (ssh, sudo bool) {
 	switch action {
 	case "apt-start", "apt-continue", "apt-reconcile", "apt-helper-install":
 		return true, true
-	case "vendor-refresh", "apt-list-updates", "apt-fix-check", "apt-fix-plan", "docker-inventory", "docker-compare", "docker-find-tags", "docker-plan", "docker-approve", "docker-start", "docker-reconcile", "apt-plan", "apt-approve", "compose-register", "compose-plan",
+	case "vendor-refresh", "apt-helper-setup", "apt-list-updates", "apt-fix-check", "apt-fix-plan", "docker-inventory", "docker-compare", "docker-find-tags", "docker-plan", "docker-approve", "docker-start", "docker-reconcile", "apt-plan", "apt-approve", "compose-register", "compose-plan",
 		"compose-approve", "compose-start", "compose-reconcile", "compose-rollback":
 		return true, false
 	default:

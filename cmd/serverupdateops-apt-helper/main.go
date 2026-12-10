@@ -189,7 +189,7 @@ func protectedFile(path string) (*os.File, error) {
 }
 
 func authorized(change rolloutwire.Change) bool {
-	file, err := protectedFile("/etc/serverupdateops/apt-rollout.json")
+	file, err := protectedFile(rolloutwire.PolicyPath)
 	if err != nil {
 		return false
 	}

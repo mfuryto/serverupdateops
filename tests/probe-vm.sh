@@ -229,7 +229,9 @@ mkdir -p "$agent_repo/main/binary-amd64"
 agent_packages=main/binary-amd64/Packages
 sed -n '/^Package: serverupdateops-rollout-fixture$/,$p' "$fixture/fresh/dists/$distribution/$agent_packages" > "$agent_repo/$agent_packages"
 sed '/^SHA256:$/,$d' "$fixture/fresh/dists/$distribution/Release" > "$agent_repo/Release"
-printf 'SHA256:\n %s %s %s\n' "$(sha256sum "$agent_repo/$agent_packages" | cut -d' ' -f1)" +  "$(wc -c < "$agent_repo/$agent_packages")" "$agent_packages" >> "$agent_repo/Release"
+agent_packages_sha=$(sha256sum "$agent_repo/$agent_packages" | cut -d' ' -f1)
+agent_packages_size=$(wc -c < "$agent_repo/$agent_packages")
+printf 'SHA256:\n %s %s %s\n' "$agent_packages_sha" "$agent_packages_size" "$agent_packages" >> "$agent_repo/Release"
 gpg --homedir "$keyring" --batch --yes --clearsign --output "$agent_repo/InRelease" "$agent_repo/Release"
 cat > "$fixture/agent-setup" <<DATA
 #!/bin/sh

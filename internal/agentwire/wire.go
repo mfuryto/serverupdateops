@@ -15,9 +15,10 @@ import (
 const (
 	Path                   = "/usr/libexec/serverupdateops-agent"
 	State                  = "/var/lib/serverupdateops-agent"
-	MaxMessage             = 1 << 20
+	MaxMessage             = 8 << 20
 	MaxBinary              = 48 << 20
-	MaxAPTSelections       = 512
+	MaxAPTSelectionBytes   = 2 << 20
+	V10MaxAPTSelections    = 512
 	LegacyMaxAPTSelections = 256
 )
 
@@ -32,6 +33,7 @@ const (
 	ProtocolV8  = "serverupdateops-agent-v8"
 	ProtocolV9  = "serverupdateops-agent-v9"
 	ProtocolV10 = "serverupdateops-agent-v10"
+	ProtocolV11 = "serverupdateops-agent-v11"
 
 	APTUpgradeSelected        = "apt-upgrade-selected"
 	APTUpgradeOverridePhasing = "apt-upgrade-override-phasing"

@@ -2,6 +2,7 @@ package hostagent
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,6 +11,34 @@ import (
 	"github.com/mfuryto/serverupdateops/internal/agentwire"
 	"github.com/mfuryto/serverupdateops/internal/local"
 )
+
+func TestAgentPersistsAndReloadsTheCompleteAPTSelection(t *testing.T) {
+	store := local.Store(filepath.Join(t.TempDir(), "agent"))
+	selected := make([]agentwire.APTSelection, 1700)
+	for i := range selected {
+		selected[i] = agentwire.APTSelection{Package: fmt.Sprintf("fixture-%04d", i), Architecture: "arm64", Candidate: "1:2.0-1"}
+	}
+	data, err := json.Marshal(selected)
+	if err != nil || len(data) <= local.MaxSize {
+		t.Fatalf("test needs a request larger than the ordinary local state limit: %d (%v)", len(data), err)
+	}
+	id := strings.Repeat("b", 64)
+	if err := store.WithLock(true, func(tx local.Tx) error {
+		return writeJob(tx, job{Request: agentwire.Request{ID: id, Action: agentwire.APTUpgradeSelected, Data: data},
+			Response: agentwire.Response{State: "running"}, Started: time.Now()})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.WithLock(false, func(tx local.Tx) error {
+		record, err := readJob(tx, id)
+		if err == nil && string(record.Request.Data) != string(data) {
+			t.Error("the saved request differs from the complete reviewed selection")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestAgentDoesNotRelaunchRecordedOrConcurrentMutation(t *testing.T) {
 	store := local.Store(filepath.Join(t.TempDir(), "agent"))

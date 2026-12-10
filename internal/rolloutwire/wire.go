@@ -32,6 +32,23 @@ type Change struct {
 	Service      string `json:"service"`
 }
 
+type Policy struct {
+	Version int      `json:"schema_version"`
+	Allowed []Change `json:"allowed"`
+}
+
+func (p Policy) Valid() bool {
+	if p.Version != 1 {
+		return false
+	}
+	for _, change := range p.Allowed {
+		if !change.Valid() {
+			return false
+		}
+	}
+	return true
+}
+
 func (c Change) Valid() bool {
 	return name.MatchString(c.Package) && arch.MatchString(c.Architecture) &&
 		c.Architecture != "any" && c.Architecture != "all" && c.Architecture != "native" &&

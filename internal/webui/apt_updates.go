@@ -51,8 +51,13 @@ func (d *dashboard) prepareAPTFix(w http.ResponseWriter, r *http.Request, action
 		SecurityOnly bool               `json:"security_only"`
 		Reviewed     app.APTFixCheck    `json:"reviewed,omitempty"`
 		Execution    *app.ExecutionSpec `json:"execution,omitempty"`
+		UsePolicy    bool               `json:"use_policy,omitempty"`
 	}{operationPasswords: passwords}
 	if !readOperationJSON(w, r, 4096, &input) {
+		return nil, false
+	}
+	if input.UsePolicy && (action != "apt-fix-plan" || input.Execution != nil) {
+		http.Error(w, "Choose assisted planning or explicit execution fields.", http.StatusBadRequest)
 		return nil, false
 	}
 	transport, ok := d.transport.(app.APTFixTransport)
@@ -62,6 +67,9 @@ func (d *dashboard) prepareAPTFix(w http.ResponseWriter, r *http.Request, action
 	}
 	return func(ctx context.Context) (any, error) {
 		if action == "apt-fix-plan" {
+			if input.UsePolicy {
+				return d.app.CreateAssistedAPTFixPlan(ctx, input.Finding, input.Reviewed, input.SecurityOnly, transport)
+			}
 			return d.app.CreateAPTFixPlan(ctx, input.Finding, input.Reviewed, input.SecurityOnly, input.Execution, transport)
 		}
 		check, err := d.app.CheckAPTFix(ctx, input.Finding, input.SecurityOnly, transport)

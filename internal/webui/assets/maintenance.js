@@ -125,7 +125,7 @@ export function initializeMaintenance(request, showAssessment) {
         planFields().namedItem("package").value = selector(update.package, update.architecture);
         planFields().namedItem("security-only").checked = false;
         showUpdateView("plans");
-        planFields().namedItem("package").focus();
+        $("apt-plan-form").requestSubmit();
       });
       action.append(button);
       row.append(action);
@@ -243,6 +243,10 @@ export function initializeMaintenance(request, showAssessment) {
 
   $("prepare-docker-rollout").addEventListener("click", () => {
     if (!dockerCandidate || busy) return;
+    if (host?.host_key && sameRoute(dockerCandidate.target, host)) {
+      run("docker-plan", {...dockerCandidate, host_key: host.host_key}, undefined, [host.id]);
+      return;
+    }
     $("docker-update-form").reset();
     setText("docker-update-target", dockerSelection.container.name + " · " + dockerCandidate.image);
     show("docker-update-form", true);
@@ -482,8 +486,11 @@ export function initializeMaintenance(request, showAssessment) {
     ], record);
     show("plan-actions", true);
     show("apt-plan-rollout-requirements", kind() === "apt" && !executable);
-    show("approve-plan", unexpired && !record.approval);
+    setText("apt-plan-rollout-requirements", record.planning_note ||
+      "To roll out this update, create a plan with a verified host key, staged artifact SHA-256 and systemd service. The target needs the APT helper and scoped sudo authorization.");
+    show("approve-plan", unexpired && !record.approval && (kind() !== "apt" || executable));
     show("use-apt-plan", kind() === "apt" && Boolean(record.approval) && unexpired && executable);
+    show("preview-single-apt", kind() === "apt" && Boolean(record.approval) && unexpired && executable);
     show("deploy-compose", kind() === "compose" && Boolean(record.approval) && unexpired && executable);
   }
 
@@ -833,12 +840,17 @@ export function initializeMaintenance(request, showAssessment) {
     for (const id of ["plan-review", "plan-actions", "apt-plan-rollout-requirements"]) show(id, false);
     if (finding) {
       if (reviewedFix?.status !== "candidate_fixes") return;
-      const fixInput = {finding, reviewed: reviewedFix, security_only: input.security_only};
+      const fixInput = {finding, reviewed: reviewedFix, security_only: input.security_only, use_policy: !wantsExecution};
       if (wantsExecution) fixInput.execution = execution;
       run("apt-fix-plan", fixInput, undefined, [id]);
     } else {
-      if (wantsExecution) input.execution = execution;
-      run("apt-plan", input);
+      if (wantsExecution) {
+        input.execution = execution;
+      } else {
+        delete input.host_id;
+        input.target = targetOf(host);
+      }
+      run("apt-plan", input, undefined, [id]);
     }
   });
   $("check-apt-helper").addEventListener("click", () => {
@@ -849,7 +861,7 @@ export function initializeMaintenance(request, showAssessment) {
   submit("apt-helper-form", async (fields) => {
     if (!selectedHost()) return;
     const reviewed = host;
-    const key = value(fields, "host-key");
+    const key = value(fields, "host-key") || reviewed.host_key;
     const file = fields.namedItem("bundle").files[0];
     try {
       if (!file || file.size > 11_189_000) throw new Error("Choose a signed helper bundle under 11 MiB.");
@@ -889,6 +901,13 @@ export function initializeMaintenance(request, showAssessment) {
     if (!reviewedPlan) return;
     ask(kind() + "-approve", {id: reviewedPlan.digest}, reviewedPlan.digest, "Approve plan",
       "Record local approval for this exact plan after revalidating its evidence.", kind() === "compose", [planTarget(reviewedPlan)]);
+  });
+  $("preview-single-apt").addEventListener("click", () => {
+    if (!reviewedPlan?.approval || !reviewedPlan.plan.execution || busy) return;
+    showUpdateView("rollouts");
+    clearPreview();
+    form("apt-rollout-form").namedItem("digests").value = reviewedPlan.digest;
+    run("apt-preview", {digests: [reviewedPlan.digest]});
   });
   $("use-apt-plan").addEventListener("click", () => {
     if (!reviewedPlan || !reviewedPlan.approval) return;
@@ -954,7 +973,8 @@ export function initializeMaintenance(request, showAssessment) {
       $("apt-fix-status").focus();
     },
     setHost(selected) {
-      if (selected?.id !== host?.id || selected?.destination !== host?.destination || selected?.bastion !== host?.bastion) {
+      if (selected?.id !== host?.id || selected?.destination !== host?.destination ||
+          selected?.bastion !== host?.bastion || selected?.host_key !== host?.host_key) {
         detected = undefined;
         detectionError = "";
         detectionAttempted = false;
@@ -971,6 +991,7 @@ export function initializeMaintenance(request, showAssessment) {
         clearFix();
         $("apt-plan-form").reset();
         $("apt-helper-form").reset();
+        form("apt-helper-form").namedItem("host-key").value = selected?.host_key || "";
         show("apt-helper-setup", false);
         show("apt-helper-installation-result", false);
       }

@@ -241,6 +241,7 @@ func (d *dashboard) prepareAction(w http.ResponseWriter, r *http.Request, action
 		input := struct {
 			*operationPasswords
 			HostID       string             `json:"host_id"`
+			Target       *app.PlanTarget    `json:"target,omitempty"`
 			Package      string             `json:"package"`
 			SecurityOnly bool               `json:"security_only"`
 			Execution    *app.ExecutionSpec `json:"execution,omitempty"`
@@ -248,7 +249,14 @@ func (d *dashboard) prepareAction(w http.ResponseWriter, r *http.Request, action
 		if !readOperationJSON(w, r, 4096, &input) {
 			return nil, false
 		}
+		if input.Target != nil && (input.Execution != nil || input.HostID != "") {
+			http.Error(w, "Choose assisted planning or explicit execution fields.", http.StatusBadRequest)
+			return nil, false
+		}
 		return func(ctx context.Context) (any, error) {
+			if input.Target != nil {
+				return d.app.CreateAssistedAPTPlan(ctx, *input.Target, input.Package, input.SecurityOnly, transport)
+			}
 			return d.app.CreatePlanWithExecution(ctx, input.HostID, input.Package, input.SecurityOnly, input.Execution, transport)
 		}, true
 	case "apt-preview", "apt-start":
@@ -458,6 +466,7 @@ var updateErrors = []error{
 	app.ErrFindingStale,
 	app.ErrFixUnavailable,
 	discovery.ErrAPTUpdates,
+	discovery.ErrAPTPolicy,
 	discovery.ErrPackage,
 	discovery.ErrDockerClient,
 	discovery.ErrDockerDaemon,

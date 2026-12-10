@@ -37,10 +37,18 @@ sudo. File presence does not verify its contents, permissions or sudo
 authorization. See [APT helper enrollment](apt-helper-installation.md) and
 [rollout authorization](update-plans.md) for the target administrator's setup.
 
-An APT simulation plan can be created with an ordinary SSH account. Supply the
-verified SSH host key, staged artifact SHA-256 and systemd service under
-**Make this plan eligible for rollout** to create a plan eligible for
-execution. The helper and its scoped authorization are required for execution.
+Save the independently verified Ed25519 host key once under **Inventory →
+Edit server → Verified SSH key for updates**. **Package updates → Plan update**
+then simulates the selected upgrade and reads the protected rollout policy over
+the pinned connection. The plan uses the service from the policy when its
+package, architecture, versions and archive checksum match the cached APT
+metadata. The policy must be readable by the SSH account. When setup is
+incomplete, the review shows a simulation-only plan and explains why.
+
+Approve an eligible plan, then use **Review this rollout** to preview that
+update. Approval and execution still use the separate maintenance code. The
+helper checks the policy and staged archive again before applying the update.
+Docker plans also use the saved host key when present.
 
 The user service uses the systemd user manager's environment. If your
 OpenSSH agent is available only in the terminal, run

@@ -182,6 +182,9 @@ func (s *sudoExchange) authenticate(ctx context.Context, input io.WriteCloser, p
 			if _, err := io.WriteString(input, "\n"); err != nil {
 				return err
 			}
+			if request == "" {
+				return nil
+			}
 		}
 	}
 }

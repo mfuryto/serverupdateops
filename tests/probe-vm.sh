@@ -131,7 +131,36 @@ cat > "$fixture/rollout-policy.json" <<DATA
 DATA
 fixture_password=$(openssl rand -hex 24)
 fixture_password_hash=$(printf '%s\n' "$fixture_password" | openssl passwd -6 -stdin)
-printf 'probe ALL=(root) PASSWD: /usr/libexec/serverupdateops-apt-helper "", /usr/libexec/serverupdateops-apt-helper-installer ""\n' > "$fixture/sudoers"
+printf 'probe ALL=(root) PASSWD: /usr/libexec/serverupdateops-apt-helper "", /usr/libexec/serverupdateops-apt-helper-installer "", /usr/sbin/usermod -aG docker -- probe\n' > "$fixture/sudoers"
+cat > "$fixture/docker-version" <<'DATA'
+#!/usr/bin/python3
+import socket
+import sys
+
+if sys.argv[1:] != ["--config", "/proc/self/fd", "--host", "unix:///var/run/docker.sock",
+                   "version", "--format", "{{.Server.Version}}"]:
+    sys.exit(2)
+try:
+    with socket.socket(socket.AF_UNIX) as client:
+        client.connect("/run/docker.sock")
+except PermissionError:
+    print("permission denied", file=sys.stderr)
+    sys.exit(1)
+print("synthetic")
+DATA
+cat > "$fixture/docker.socket" <<'DATA'
+[Socket]
+ListenStream=/run/docker.sock
+SocketUser=root
+SocketGroup=docker
+SocketMode=0660
+Accept=yes
+DATA
+cat > "$fixture/docker@.service" <<'DATA'
+[Service]
+ExecStart=/usr/bin/true
+StandardInput=socket
+DATA
 CGO_ENABLED=0 go build -trimpath -o "$fixture/apt-helper-installer" ./cmd/serverupdateops-apt-helper-installer
 openssl genpkey -algorithm ED25519 -out "$fixture/helper-signer.pem"
 openssl pkey -in "$fixture/helper-signer.pem" -pubout -out "$fixture/helper-public.pem"
@@ -221,6 +250,9 @@ seed_file() {
   seed_file "$fixture/helper-public.pem" /etc/serverupdateops/apt-helper-signing.pem
   seed_file "$fixture/rollout-policy.json" /etc/serverupdateops/apt-rollout.json
   seed_file "$fixture/sudoers" /etc/sudoers.d/serverupdateops-fixture 0440
+  seed_file "$fixture/docker-version" /usr/local/bin/docker 0755
+  seed_file "$fixture/docker.socket" /etc/systemd/system/serverupdateops-docker.socket
+  seed_file "$fixture/docker@.service" /etc/systemd/system/serverupdateops-docker@.service
   seed_file "$fixture/rollout-1.0.deb" "$fixture_root/rollout-1.0.deb"
   seed_file "$fixture/rollout-2.0.deb" "/var/lib/serverupdateops/apt-artifacts/$artifact.deb"
   for repo in fresh stale; do
@@ -229,6 +261,7 @@ seed_file() {
     done
   done
   printf 'runcmd:\n  - [dpkg, -i, %s/rollout-1.0.deb]\n' "$fixture_root"
+  printf '  - [groupadd, --force, docker]\n  - [systemctl, daemon-reload]\n  - [systemctl, start, serverupdateops-docker.socket]\n'
   printf '  - >-\n    apt-get -o Dir::Etc::sourcelist=%s -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 update && touch /run/serverupdateops-fixture-ready\n' "$sources"
 } >> "$fixture/user-data"
 

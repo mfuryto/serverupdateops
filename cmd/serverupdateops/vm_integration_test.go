@@ -212,6 +212,7 @@ func TestCloudVMProbe(t *testing.T) {
 			}
 			assertVMIntelligence(t, ctx, a, ssh, "installed_version_at_or_above_fix")
 			t.Log("verified password-authenticated sudo canary, new active service invocation and installed source version reassessment")
+			verifyVMDockerAccess(t, ctx, passwordContext, ssh)
 			return
 		}
 		if errors.Is(err, discovery.ErrKeyChanged) || errors.Is(err, discovery.ErrFacts) {
@@ -223,6 +224,32 @@ func TestCloudVMProbe(t *testing.T) {
 		case <-time.After(2 * time.Second):
 		}
 	}
+}
+
+func verifyVMDockerAccess(t *testing.T, ctx, passwordContext context.Context, ssh discovery.SSH) {
+	t.Helper()
+	const destination = "fixture-vm"
+	key := os.Getenv("SERVERUPDATEOPS_VM_HOST_KEY")
+	reviewed, err := ssh.InspectDockerAccess(passwordContext, destination, "", key)
+	if err != nil || reviewed.User != "probe" || reviewed.State != "eligible" {
+		t.Fatalf("review Docker access for the unprivileged fixture: %+v (%v)", reviewed, err)
+	}
+	changed := reviewed
+	changed.UID++
+	if _, err := ssh.GrantDockerAccess(passwordContext, destination, "", key, changed); !errors.Is(err, discovery.ErrDockerAccessDrift) {
+		t.Fatalf("grant with changed fixture UID: %v", err)
+	}
+	if _, err := ssh.GrantDockerAccess(ctx, destination, "", key, reviewed); !errors.Is(err, discovery.ErrDockerAccessSudo) {
+		t.Fatalf("grant without the required sudo password: %v", err)
+	}
+	got, err := ssh.GrantDockerAccess(passwordContext, destination, "", key, reviewed)
+	if err != nil || got.User != reviewed.User || got.State != "verified" {
+		t.Fatalf("grant Docker access and verify in fresh session: %+v (%v)", got, err)
+	}
+	if _, err := ssh.GrantDockerAccess(passwordContext, destination, "", key, reviewed); !errors.Is(err, discovery.ErrDockerAccessDrift) {
+		t.Fatalf("grant was eligible a second time: %v", err)
+	}
+	t.Log("verified sudo-gated group change and unprivileged Docker socket access over fresh SSH")
 }
 
 func verifyVMHelperInstallation(t *testing.T, ctx context.Context, a app.App, transport discovery.SSH) {

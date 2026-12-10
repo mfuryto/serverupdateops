@@ -32,11 +32,11 @@ import { initializeMaintenance } from "/maintenance.js";
 
   const passwordActions = new Set([
     "vendor-detect", "vendor-refresh", "apt-list-updates", "apt-fix-check", "apt-fix-plan", "docker-inventory", "docker-compare", "docker-find-tags", "docker-plan",
-    "docker-approve", "docker-start", "docker-reconcile", "apt-plan", "apt-approve", "apt-start", "apt-continue",
+    "docker-approve", "docker-start", "docker-reconcile", "docker-access-review", "docker-access-grant", "apt-plan", "apt-approve", "apt-start", "apt-continue",
     "apt-reconcile", "apt-helper-install", "apt-helper-setup", "compose-register", "compose-plan", "compose-approve", "compose-start",
     "compose-reconcile", "compose-rollback",
   ]);
-  const sudoActions = new Set(["apt-start", "apt-continue", "apt-reconcile", "apt-helper-install"]);
+  const sudoActions = new Set(["apt-start", "apt-continue", "apt-reconcile", "apt-helper-install", "docker-access-grant"]);
   const passwordDialog = byID("password-dialog");
   const passwordRoutes = byID("password-routes");
   const passwordForm = byID("password-form");
@@ -93,7 +93,7 @@ import { initializeMaintenance } from "/maintenance.js";
   window.addEventListener("pagehide", forgetPasswords);
 
   function addPasswordRoute(defaultID) {
-    const {choices, sudo} = pendingPasswords;
+    const {choices, sudo, oneUse} = pendingPasswords;
     const row = byID("password-row").content.firstElementChild.cloneNode(true);
     const picker = field(row, "route");
     for (const host of choices) {
@@ -106,7 +106,7 @@ import { initializeMaintenance } from "/maintenance.js";
       const saved = remembered.get(routeKey(host));
       for (const role of ["ssh", "sudo"]) {
         const input = field(row, role);
-        const password = role === "ssh" || sudo ? saved?.[role] : undefined;
+        const password = role === "ssh" || (sudo && !oneUse) ? saved?.[role] : undefined;
         input.value = password?.value || "";
         if (password) prefilled.set(input, password);
         else prefilled.delete(input);
@@ -132,15 +132,19 @@ import { initializeMaintenance } from "/maintenance.js";
     byID("add-password-route").disabled = passwordRoutes.children.length >= Math.min(32, choices.length);
   }
 
-  function collectPasswords(targetIDs, sudo) {
+  function collectPasswords(targetIDs, sudo, oneUse) {
     const choices = targetIDs ? targetIDs.map((id) => hosts.find((host) => host.id === id)) : hosts.slice();
     if (choices.some((host) => !host)) throw new Error("Refresh the inventory and review the operation's server routes.");
     if (choices.length === 0) return Promise.resolve([]);
     if (pendingPasswords) throw new Error("Finish the current password prompt first.");
     expirePasswords();
     return new Promise((resolve, reject) => {
-      pendingPasswords = {choices, sudo, resolve, reject};
+      pendingPasswords = {choices, sudo, oneUse, resolve, reject};
       notice("password-status", "");
+      show("remember-password-option", !oneUse);
+      text("password-help", oneUse
+        ? "Enter the sudo password for this change. Leave it blank if sudo allows the exact command without a password. Leave the SSH password blank to use your configured key or certificate."
+        : "Check the exact SSH route for each password. Leave a field blank to use the configured authentication for that server.");
       show("add-password-route", choices.length > 1);
       addPasswordRoute(choices[0].id);
       for (const host of choices.slice(1, 32)) {
@@ -171,7 +175,7 @@ import { initializeMaintenance } from "/maintenance.js";
     event.preventDefault();
     if (!pendingPasswords) return;
     expirePasswords();
-    const {choices, sudo} = pendingPasswords;
+    const {choices, sudo, oneUse} = pendingPasswords;
     const passwords = [];
     const used = new Set();
     for (const row of passwordRoutes.children) {
@@ -188,7 +192,7 @@ import { initializeMaintenance } from "/maintenance.js";
       passwords.push({host_id: host.id, destination: host.destination, bastion: host.bastion || "",
         ssh_password: ssh, sudo_password: elevation});
     }
-    if (byID("remember-passwords").checked) {
+    if (!oneUse && byID("remember-passwords").checked) {
       for (const item of passwords) {
         const key = routeKey({id: item.host_id, destination: item.destination, bastion: item.bastion});
         if (!remembered.has(key) && remembered.size >= 32) remembered.delete(remembered.keys().next().value);
@@ -212,8 +216,9 @@ import { initializeMaintenance } from "/maintenance.js";
     const action = path.split("/").at(-1);
     const prompts = path === "/api/assessment" || action === "ssh-check" || passwordActions.has(action);
     let credentials = [];
-    if (body && prompts && byID("use-passwords").checked) {
-      credentials = await collectPasswords(targetIDs || (body.host_id ? [body.host_id] : undefined), sudoActions.has(action));
+    const oneUse = action === "docker-access-grant";
+    if (body && prompts && (oneUse || byID("use-passwords").checked)) {
+      credentials = await collectPasswords(targetIDs || (body.host_id ? [body.host_id] : undefined), sudoActions.has(action), oneUse);
     }
     if (credentials.length) headers["X-ServerUpdateOps-Passwords"] = "1";
     const sent = fetch(path, {

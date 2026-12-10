@@ -34,6 +34,7 @@ export function initializeMaintenance(request, showAssessment) {
   let dockerSelection;
   let dockerCandidate;
   let dockerRecord;
+  let dockerAccess;
   let dockerIssuer = "";
 
   const targetOf = (entry) => ({host_id: entry.id, destination: entry.destination, bastion: entry.bastion || ""});
@@ -177,6 +178,44 @@ export function initializeMaintenance(request, showAssessment) {
       list.append(row);
     }
   }
+
+  function drawDockerAccess() {
+    $("review-docker-access").disabled = busy || !host;
+    const active = sameRoute(dockerAccess?.target, host);
+    show("docker-access-status", Boolean(active));
+    show("grant-docker-access", Boolean(active && dockerAccess.reference));
+    if (!active) return;
+    const descriptions = {
+      eligible: "This account can be added to the docker group.",
+      verified: "Docker access verified without sudo in a fresh SSH session.",
+      already_accessible: "Docker is already accessible without sudo.",
+      blocked: "The account is already in the docker group, but Docker access is blocked.",
+      no_client: "The Docker CLI is unavailable on the target.",
+      daemon_unavailable: "The Docker daemon is unavailable.",
+    };
+    setText("docker-access-status", dockerAccess.user + " on " + host.id + " · " + descriptions[dockerAccess.state]);
+  }
+
+  $("review-docker-access").addEventListener("click", () => {
+    if (!host || busy) return;
+    dockerAccess = undefined;
+    run("docker-access-review", {target: targetOf(host)}, undefined, [host.id]);
+  });
+
+  $("grant-docker-access").addEventListener("click", () => {
+    if (busy || !dockerAccess?.reference || !sameRoute(dockerAccess.target, host)) return;
+    if (Date.now() >= new Date(dockerAccess.expires_at).getTime()) {
+      dockerAccess = undefined;
+      drawDockerAccess();
+      message("This review expired. Check Docker access again.");
+      return;
+    }
+    const {target, user, reference} = dockerAccess;
+    const route = target.destination + (target.bastion ? " via " + target.bastion : "");
+    ask("docker-access-grant", {reference}, reference, "Grant Docker access",
+      "Add " + user + " on " + target.host_id + " (" + route + ") to the docker group. This gives the account root-equivalent privileges.",
+      false, [target.host_id]);
+  });
 
   function showDockerComparison(result) {
     if (!sameRoute(result.target, host)) return;
@@ -385,6 +424,7 @@ export function initializeMaintenance(request, showAssessment) {
     drawFix();
     drawAPTUpdates();
     drawDockerInventory();
+    drawDockerAccess();
     $("check-apt-helper").disabled = value || !host;
   }
 
@@ -641,12 +681,22 @@ export function initializeMaintenance(request, showAssessment) {
       dockerInventory = result;
       drawDockerInventory();
       message("");
+    } else if (job.action === "docker-inventory" && job.error) {
+      $("docker-access-panel").open = true;
+      message(job.error);
     } else if (job.action === "docker-compare" && result) {
       showDockerComparison(result);
       message("");
     } else if (job.action === "docker-find-tags" && result) {
       showDockerTags(result);
       message("");
+    } else if (job.action === "docker-access-review" || job.action === "docker-access-grant") {
+      if (!result || sameRoute(result.target, host)) {
+        dockerAccess = result;
+        drawDockerAccess();
+        if (result) $("docker-access-panel").open = true;
+      }
+      message(job.error);
     } else if (job.action.startsWith("docker-") && result?.digest) {
       if (sameRoute(result.plan.target, host)) drawDockerRecord(result);
       message(job.error || (result.state === "verified" ? "Replacement is running and healthy." : ""));
@@ -983,6 +1033,7 @@ export function initializeMaintenance(request, showAssessment) {
         dockerInventory = undefined;
         dockerSelection = undefined;
         dockerRecord = undefined;
+        dockerAccess = undefined;
         show("docker-rollout-review", false);
         show("docker-rollout-actions", false);
         $("docker-history").replaceChildren();
@@ -999,6 +1050,7 @@ export function initializeMaintenance(request, showAssessment) {
       $("check-apt-helper").disabled = busy || !host;
       drawAPTUpdates();
       drawDockerInventory();
+      drawDockerAccess();
       setText("maintenance-host", host ? "Selected host: " + host.id : "Select a host in Inventory.");
       drawProjects();
       drawVendor();

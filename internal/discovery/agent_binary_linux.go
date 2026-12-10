@@ -91,12 +91,16 @@ func trustedAgentArtifact(info os.FileInfo) bool {
 
 func matchingAgentBuild(controller *buildinfo.BuildInfo, binary io.ReaderAt) bool {
 	agent, err := buildinfo.Read(binary)
-	if err != nil || agent.Path != controller.Path || agent.Main.Path != controller.Main.Path ||
-		agent.Main.Version != controller.Main.Version || agent.GoVersion != controller.GoVersion {
+	return err == nil && matchingAgentBuildInfo(controller, agent)
+}
+
+func matchingAgentBuildInfo(controller, agent *buildinfo.BuildInfo) bool {
+	if agent.Path != controller.Path || agent.Main.Path != controller.Main.Path ||
+		agent.Main.Version == "" || agent.Main.Version != controller.Main.Version || agent.GoVersion != controller.GoVersion {
 		return false
 	}
-	if agent.Main.Version != "(devel)" {
-		return agent.Main.Version != "" && agent.Main.Sum != "" && agent.Main.Sum == controller.Main.Sum
+	if agent.Main.Sum != "" || controller.Main.Sum != "" {
+		return agent.Main.Sum == controller.Main.Sum
 	}
 	revision := buildSetting(controller, "vcs.revision")
 	return revision != "" && buildSetting(agent, "vcs.revision") == revision &&

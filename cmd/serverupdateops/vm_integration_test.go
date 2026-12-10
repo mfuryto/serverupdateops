@@ -251,7 +251,7 @@ func verifyVMHostAgent(t *testing.T, ctx, passwordContext context.Context, ssh d
 	if err := ssh.InstallHostAgentBinary(passwordContext, destination, "", key, secret, file); err != nil {
 		t.Fatalf("update host agent using existing enrollment: %v", err)
 	}
-	if err := client.Call(ctx, "ping", nil, &protocol); err != nil || protocol != agentwire.ProtocolV5 {
+	if err := client.Call(ctx, "ping", nil, &protocol); err != nil || protocol != agentwire.ProtocolV6 {
 		t.Fatalf("updated host agent protocol: %q (%v)", protocol, err)
 	}
 	wrong := client
@@ -294,7 +294,7 @@ func verifyVMHostAgent(t *testing.T, ctx, passwordContext context.Context, ssh d
 		t.Fatal("old enrollment key still works after re-enrollment")
 	}
 	client = next
-	if err := client.Call(ctx, "ping", nil, &protocol); err != nil || protocol != agentwire.ProtocolV5 {
+	if err := client.Call(ctx, "ping", nil, &protocol); err != nil || protocol != agentwire.ProtocolV6 {
 		t.Fatalf("new enrollment did not authenticate: %q (%v)", protocol, err)
 	}
 	t.Log("verified re-enrollment requires sudo and idle agent state, and rotates the controller key")

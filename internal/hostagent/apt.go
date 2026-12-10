@@ -43,7 +43,12 @@ type aptSkipped struct {
 	Reason string `json:"reason"`
 }
 
-var installedChange = regexp.MustCompile(`^Inst ([^ ]+)(?: \[([^ ]+)\])? \(([^ ]+) .*\[([a-z0-9][a-z0-9-]{0,31})\]\)$`)
+// APT appends bracketed ShortBreaks notes while unpacking packages in
+// order. Require well-formed install and configure rows independently.
+const aptSimulationVersion = ` \(([^ ]+) .*\[([a-z0-9][a-z0-9-]{0,31})\]\)(?: \[[a-z0-9+._: -]*\])*$`
+
+var installedChange = regexp.MustCompile(`^Inst ([^ ]+)(?: \[([^ ]+)\])?` + aptSimulationVersion)
+var configuredChange = regexp.MustCompile(`^Conf ([^ ]+)` + aptSimulationVersion)
 var upgradeCounts = regexp.MustCompile(`^([0-9]+) upgraded, ([0-9]+) newly installed, 0 to remove and [0-9]+ not upgraded\.$`)
 var aptArchitecture = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 var aptScope = errors.New("APT simulation includes an unapproved package change or a change that could not be verified")
@@ -95,10 +100,12 @@ func readAPTChanges(output string, allowNew bool, limit int) ([]aptChange, error
 			}
 			changes[match[1]] = aptChange{match[1], match[2], match[3], match[4]}
 		case "Conf":
-			if len(fields) < 3 || configured[fields[1]] || "("+changes[fields[1]].After != fields[2] {
+			match := configuredChange.FindStringSubmatch(line)
+			if match == nil || configured[match[1]] || changes[match[1]].After != match[2] ||
+				changes[match[1]].Architecture != match[3] {
 				return nil, aptScope
 			}
-			configured[fields[1]] = true
+			configured[match[1]] = true
 		}
 	}
 	if len(changes) != count+newCount || newCount != added || len(changes) != len(configured) || len(changes) > limit {
@@ -175,7 +182,7 @@ func runAPTWorkflow(ctx context.Context, upgrade bool, selected []agentwire.APTS
 	}
 	checked, err := readAPTChanges(last, selected != nil, 256)
 	if err != nil {
-		return aptResult{}, aptScope
+		return aptResult{}, fmt.Errorf("APT stopped before installation while checking the exact package versions: %w", err)
 	}
 	if !matchesAPTPlan(plan, checked) {
 		if selected != nil {
@@ -242,7 +249,7 @@ func selectAPTPlan(ctx context.Context, apt func(...string) (string, error), sel
 	}
 	available, err := readAPTChanges(output, true, 4096)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("APT stopped before installation while checking upgrade eligibility: %w", err)
 	}
 	holdOutput, err := commandOutput(ctx, "/usr/bin/apt-mark", "showhold")
 	if err != nil {

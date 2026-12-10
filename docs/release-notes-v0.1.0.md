@@ -1,6 +1,6 @@
 # ServerUpdateOps v0.1.0 release notes
 
-Draft for the first standalone release.
+Historical notes for the first standalone release.
 
 ServerUpdateOps manages security assessment and approved Linux updates
 over SSH. The release target is Linux amd64, qualified on Debian 12 and

@@ -1,6 +1,6 @@
 # Maintenance schedule evaluation
 
-Phase 10 evaluates a local, versioned JSON policy.
+The scheduler evaluates a local, versioned JSON policy.
 Provide a regular file or pass `-` to read standard input.
 
 ```sh

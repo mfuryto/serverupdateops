@@ -1,9 +1,10 @@
 # Local foundation
 
-The CLI and the interactive terminal view share the application use cases.
-Phase 1 uses local JSON files and runs without elevated privileges, network
-access, or external runtime services. The terminal view displays validated
-local status and supports refresh and quit.
+The browser, CLI and terminal view share local application state. The
+controller stores its data in versioned JSON files and runs as a regular user.
+Local state commands run offline. SSH assessments and agent maintenance use
+the network only for their configured routes and data sources. The terminal
+view displays validated local status and supports refresh and quit.
 
 ## Configuration and state
 
@@ -63,8 +64,10 @@ configuration replacement, and a retry after interruption is safe.
 
 The store protects the application from unsafe paths and accidental concurrent
 updates by cooperating processes. The local account and root remain trusted.
-Network filesystems, power-loss qualification, job storage, and audit retention
-are outside the Phase 1 validation scope.
+Use the verified local filesystem assumptions above for each store. Backup
+and recovery of other data, such as inventory, job receipts and approvals,
+require preserving their own state files. The state backup command copies
+only the versioned state document.
 
 ## Validation
 

@@ -1,4 +1,13 @@
-# Offline vulnerability intelligence
+# Vulnerability intelligence
+
+In the [browser dashboard](browser.md), fetch Debian and Ubuntu vendor
+advisories and match them to the target's installed dpkg packages. Review
+available APT fixes and reassess after an update. Host packages installed
+by pip, in virtual environments, and by other independent package managers
+are outside this host assessment. Use [container image assessment](image-assessment.md)
+for a separate scan of supported image content.
+
+## Import a signed offline snapshot
 
 The `intelligence` commands accept normalized, signed snapshots from a trusted
 publisher for a single Debian or Ubuntu release. Pin the publisher's Ed25519

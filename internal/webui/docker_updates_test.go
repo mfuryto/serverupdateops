@@ -2,6 +2,7 @@ package webui
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +12,77 @@ import (
 	"github.com/mfuryto/serverupdateops/internal/discovery"
 	"github.com/mfuryto/serverupdateops/internal/registry"
 )
+
+type dockerScanFixture struct {
+	*updateFixture
+	snapshot    discovery.DockerSnapshot
+	inspections int
+}
+
+func (f *dockerScanFixture) InspectDocker(context.Context, string, string) (discovery.DockerSnapshot, error) {
+	f.inspections++
+	return f.snapshot, nil
+}
+
+type dockerScanResolver struct{}
+
+func (dockerScanResolver) Resolve(_ context.Context, ref registry.Reference, platform registry.Platform) (registry.Resolved, error) {
+	if ref.Repository == "private" {
+		return registry.Resolved{}, registry.TokenOriginError{Registry: ref.Registry, Origin: "https://auth.example.invalid"}
+	}
+	digest := "sha256:" + strings.Repeat("a", 64)
+	if ref.Repository == "newer" && ref.Selector == "stable" {
+		digest = "sha256:" + strings.Repeat("b", 64)
+	}
+	return registry.Resolved{ReferenceDigest: digest, ManifestDigest: digest, ConfigDigest: digest, Platform: platform}, nil
+}
+
+func TestCheckAllDockerUpdatesUsesOneSnapshotAndKeepsFailuresLocal(t *testing.T) {
+	d, base := newUpdateFixture(t)
+	const registryName = "registry.example.invalid/"
+	config := "sha256:" + strings.Repeat("a", 64)
+	snapshot := discovery.DockerSnapshot{Images: []discovery.DockerImage{{
+		ID: config, OS: "linux", Architecture: "amd64", MetadataStatus: "observed",
+		RepoDigests: []string{registryName + "newer@" + config},
+	}}}
+	for i, reference := range []string{
+		registryName + "newer:stable", registryName + "current:stable", registryName + "private:stable",
+		registryName + "pinned@" + config, config,
+	} {
+		id := strings.Repeat(string(rune('0'+i)), 64)
+		snapshot.Containers = append(snapshot.Containers, discovery.DockerContainer{
+			ID: id, Name: "fixture-" + id[:1], State: "running", Health: "healthy", ImageID: config, ImageReference: reference,
+		})
+	}
+	snapshot.Containers[0].ComposeProject, snapshot.Containers[0].ComposeService = "lab", "web"
+	transport := &dockerScanFixture{updateFixture: base, snapshot: snapshot}
+	d.transport = transport
+	d.registryFor = func(string) registry.Resolver { return dockerScanResolver{} }
+	target := app.PlanTarget{HostID: "fixture", Destination: "fixture-target", Bastion: "fixture-jump"}
+	job := postUpdate(t, d, "docker-check-all", map[string]any{"target": target}, http.StatusAccepted)
+	scan, ok := job.Result.(dockerUpdateScan)
+	if !ok || job.Error != "" || len(scan.Images) != 5 || len(scan.Checks) != 5 ||
+		transport.inspections != 1 || len(base.calls) != 0 {
+		t.Fatalf("unexpected scan: %+v (inventory reads %d, writes %v)", job, transport.inspections, base.calls)
+	}
+	for i, status := range []string{"available", "current", "failed", "pinned", "untracked"} {
+		if got := scan.Checks[snapshot.Containers[i].ID]; got.Status != status {
+			t.Fatalf("container %d status = %+v, want %s", i, got, status)
+		}
+	}
+	if candidate := scan.Checks[snapshot.Containers[0].ID]; candidate.Check == nil ||
+		candidate.Check.DigestImage != registryName+"newer@sha256:"+strings.Repeat("b", 64) || !candidate.Check.Tracked {
+		t.Fatalf("verified Compose candidate lost: %+v", candidate)
+	}
+	if failed := scan.Checks[snapshot.Containers[2].ID]; !failed.Issuer || !strings.Contains(failed.Error, "https://auth.example.invalid") {
+		t.Fatalf("issuer error lost: %+v", failed)
+	}
+	wire, err := json.Marshal(scan)
+	if err != nil || !strings.Contains(string(wire), `"target":`) || !strings.Contains(string(wire), `"checks":`) {
+		t.Fatalf("scan unavailable to the browser: %s (%v)", wire, err)
+	}
+	postUpdate(t, d, "docker-check-all", map[string]any{"target": target, "token_origin": "https://auth.example.invalid"}, http.StatusBadRequest)
+}
 
 func TestAgentImageUpdateRequiresApprovedDigest(t *testing.T) {
 	d, _ := newUpdateFixture(t)

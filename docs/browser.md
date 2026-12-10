@@ -177,6 +177,10 @@ and precision (for example, `v1.2.3` to `v1.3.0`). It checks the current tag's
 platform digest when it finds no newer candidate or when the tag is floating.
 Open the advanced controls to compare another reference or set a trusted
 registry token issuer. The result reports any limits on the tag search.
+**Check all for updates** checks every Docker and Compose container on the
+selected host using their tracked references. Select **Review candidate** to
+see the exact digest and use the workload's regular approval flow. A failed or
+incomplete check is shown next to the affected container.
 Docker Hub uses its official token issuer automatically. With an enrolled
 agent, the candidate's tag, platform and exact digest appear before you
 approve the update. The receipt shows the resulting image and health.

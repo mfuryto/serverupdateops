@@ -122,7 +122,7 @@ func (d *dashboard) maintenance(w http.ResponseWriter, r *http.Request, action s
 			d.maintenanceStatus(w, action)
 		}
 		return
-	case "vendor-detect", "vendor-refresh", "apt-helper-install", "apt-helper-setup", "apt-list-updates", "apt-fix-check", "apt-fix-plan", "docker-inventory", "docker-check-update", "docker-compare", "docker-find-tags", "docker-plan", "docker-approve",
+	case "vendor-detect", "vendor-refresh", "apt-helper-install", "apt-helper-setup", "apt-list-updates", "apt-fix-check", "apt-fix-plan", "docker-inventory", "docker-check-all", "docker-check-update", "docker-compare", "docker-find-tags", "docker-plan", "docker-approve",
 		"docker-access-review", "docker-access-grant", "agent-state", "agent-install", "agent-latest", "agent-apt-refresh", "agent-apt-upgrade", "agent-apt-upgrade-selected", "agent-apt-report", "agent-image-update",
 		"docker-start", "docker-reconcile", "docker-show", "apt-plan", "apt-show", "apt-approve", "apt-preview", "apt-start",
 		"apt-status", "apt-reconcile", "apt-continue", "compose-register", "compose-plan", "compose-show",
@@ -226,7 +226,7 @@ func (d *dashboard) prepareAction(w http.ResponseWriter, r *http.Request, action
 		return d.prepareAPTUpdates(w, r, passwords)
 	case "apt-fix-check", "apt-fix-plan":
 		return d.prepareAPTFix(w, r, action, passwords)
-	case "docker-inventory", "docker-check-update", "docker-compare", "docker-find-tags":
+	case "docker-inventory", "docker-check-all", "docker-check-update", "docker-compare", "docker-find-tags":
 		return d.prepareDockerUpdates(w, r, action, passwords)
 	case "docker-access-review", "docker-access-grant":
 		return d.prepareDockerAccess(w, r, action, passwords)

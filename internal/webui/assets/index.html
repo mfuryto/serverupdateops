@@ -247,11 +247,16 @@
             <p id="docker-images-status" class="muted" role="status" hidden></p>
             <p id="docker-scan-status" class="muted" role="status" hidden></p>
             <div id="docker-agent-receipt" hidden></div>
+            <section id="compose-stack-result" class="review" aria-labelledby="compose-stack-result-title" hidden>
+              <h3 id="compose-stack-result-title"></h3>
+              <ul id="compose-stack-receipts"></ul>
+            </section>
             <div id="docker-access-panel" hidden>
               <p id="docker-access-status" role="status"></p>
               <button id="review-docker-access" class="primary" type="button">Set up Docker access</button>
             </div>
             <div id="docker-filters" class="action-row" hidden>
+              <label id="compose-stack-picker" hidden>Stack <select id="compose-stack-project"></select></label>
               <label for="docker-search">Filter</label>
               <input id="docker-search" type="search" autocomplete="off">
               <label for="docker-container-filter">Show</label>
@@ -261,9 +266,14 @@
                 <option value="running">Running</option>
               </select>
             </div>
+            <div id="compose-stack-selection" class="action-row" hidden>
+              <label><input id="compose-stack-select-all" type="checkbox"> Select all updatable</label>
+              <span id="compose-stack-selected" class="muted" role="status"></span>
+              <button id="compose-stack-review" class="primary" type="button">Review stack update</button>
+            </div>
             <div id="docker-images-view" class="table-scroll" tabindex="0" aria-label="Docker container images" hidden>
               <table>
-                <thead><tr><th id="docker-workload-column" scope="col">Container</th><th scope="col">Current image</th><th scope="col">Candidate</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
+                <thead><tr><th id="compose-stack-select-column" scope="col" hidden>Select</th><th id="docker-workload-column" scope="col">Container</th><th scope="col">Current image</th><th scope="col">Candidate</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
                 <tbody id="docker-images-list"></tbody>
               </table>
             </div>
@@ -510,6 +520,7 @@
     <h2 id="confirmation-title" tabindex="-1"></h2>
     <p id="confirmation-effect" class="muted"></p>
     <ul id="confirmation-apt-packages" class="table-scroll" hidden></ul>
+    <ul id="confirmation-compose-services" class="table-scroll" hidden></ul>
     <form id="maintenance-confirmation">
       <div id="confirmation-reference">
         <span class="muted">Reviewed reference</span>

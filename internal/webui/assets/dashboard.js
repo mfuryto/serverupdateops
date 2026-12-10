@@ -35,7 +35,7 @@ import { initializeMaintenance } from "/maintenance.js";
     "docker-approve", "docker-start", "docker-reconcile", "docker-access-review", "docker-access-grant", "apt-plan", "apt-approve", "apt-start", "apt-continue",
     "apt-reconcile", "apt-helper-install", "apt-helper-setup", "compose-register", "compose-plan", "compose-approve", "compose-start",
     "compose-reconcile", "compose-rollback",
-    "agent-state", "agent-install", "agent-reenroll", "agent-latest", "agent-apt-refresh", "agent-apt-upgrade", "agent-apt-upgrade-selected", "agent-apt-fix", "agent-compose-readiness", "agent-image-update",
+    "agent-state", "agent-install", "agent-reenroll", "agent-latest", "agent-apt-refresh", "agent-apt-upgrade", "agent-apt-upgrade-selected", "agent-apt-fix", "agent-compose-readiness", "agent-compose-stack-update", "agent-image-update",
   ]);
   const sudoActions = new Set(["apt-start", "apt-continue", "apt-reconcile", "apt-helper-install", "docker-access-grant", "agent-install", "agent-reenroll"]);
   const passwordDialog = byID("password-dialog");

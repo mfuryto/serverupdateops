@@ -1,16 +1,14 @@
 package discovery
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
-	"debug/elf"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
-	"os"
 	"regexp"
-	"runtime"
 	"strings"
 	"time"
 
@@ -20,7 +18,8 @@ import (
 
 var agentLogin = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,62}$`)
 var (
-	ErrAgentArchitecture = errors.New("agent installation needs a controller and server with the same supported Linux CPU architecture")
+	ErrAgentArchitecture = errors.New("agent installation supports Linux amd64, arm64 and 32-bit ARMv6 or newer")
+	ErrAgentCompanion    = errors.New("the matching agent binary is missing, unsafe or from a different build; update the client with its companion agent binaries")
 	ErrAgentBinary       = errors.New("install a static ServerUpdateOps build (CGO_ENABLED=0) before enrolling a host agent")
 	ErrAgentInstall      = errors.New("agent enrollment failed; check administrator sudo, Python 3, systemd and any existing enrollment")
 	ErrAgentBusy         = errors.New("an agent request is active or its outcome is unresolved; wait for it to finish or reconcile it before re-enrolling")
@@ -169,21 +168,16 @@ func (s SSH) ReenrollHostAgent(ctx context.Context, destination, bastion, key, s
 }
 
 func (s SSH) installHostAgent(ctx context.Context, destination, bastion, key, secret string, reenroll bool) error {
-	binary, err := os.Open("/proc/self/exe")
+	peer, err := s.agentInstallTarget(ctx, destination, bastion, key, secret)
+	if err != nil {
+		return err
+	}
+	binary, err := agentBinaryFor(peer)
 	if err != nil {
 		return err
 	}
 	defer binary.Close()
-	elfFile, err := elf.NewFile(binary)
-	if err != nil {
-		return ErrAgentBinary
-	}
-	for _, segment := range elfFile.Progs {
-		if segment.Type == elf.PT_INTERP {
-			return ErrAgentBinary
-		}
-	}
-	return s.installHostAgentBinary(ctx, destination, bastion, key, secret, binary, reenroll)
+	return s.writeHostAgentBinary(ctx, destination, bastion, key, secret, peer, binary, reenroll)
 }
 
 // InstallHostAgentBinary accepts a locally trusted, matching Linux executable.
@@ -197,23 +191,27 @@ func (s SSH) ReenrollHostAgentBinary(ctx context.Context, destination, bastion, 
 }
 
 func (s SSH) installHostAgentBinary(ctx context.Context, destination, bastion, key, secret string, binary io.Reader, reenroll bool) error {
+	peer, err := s.agentInstallTarget(ctx, destination, bastion, key, secret)
+	if err != nil {
+		return err
+	}
+	return s.writeHostAgentBinary(ctx, destination, bastion, key, secret, peer, binary, reenroll)
+}
+
+func (s SSH) agentInstallTarget(ctx context.Context, destination, bastion, key, secret string) (agentInstallPeer, error) {
 	if rolloutwire.ValidateHostKey(key) != nil || !agentwire.Token(secret) {
-		return ErrAgentUnavailable
+		return agentInstallPeer{}, ErrAgentUnavailable
 	}
 	s.hostKey = key
 	output, err := s.runBounded(ctx, destination, bastion,
-		`[ "$(id -u)" -gt 0 ] && id -un && uname -m && test -x /usr/bin/python3 && test -x /usr/bin/systemd-run`, "", 2048)
+		`PATH=/usr/bin:/bin; export PATH; [ "$(id -u)" -gt 0 ] && id -un && uname -s && uname -m && getconf LONG_BIT && test -x /usr/bin/python3 && test -x /usr/bin/systemd-run`, "", 2048)
 	if err != nil {
-		return errors.Join(err, ErrAgentInstall)
+		return agentInstallPeer{}, errors.Join(err, ErrAgentInstall)
 	}
-	fields := strings.Fields(output)
-	machine := map[string]string{"amd64": "x86_64", "arm64": "aarch64"}[runtime.GOARCH]
-	if len(fields) != 2 || !agentLogin.MatchString(fields[0]) {
-		return ErrAgentInstall
-	}
-	if fields[1] != machine || machine == "" {
-		return ErrAgentArchitecture
-	}
+	return parseAgentInstallTarget(output)
+}
+
+func (s SSH) writeHostAgentBinary(ctx context.Context, destination, bastion, key, secret string, peer agentInstallPeer, binary io.Reader, reenroll bool) error {
 	data, err := io.ReadAll(io.LimitReader(binary, agentwire.MaxBinary+1))
 	if err != nil {
 		return err
@@ -221,14 +219,18 @@ func (s SSH) installHostAgentBinary(ctx context.Context, destination, bastion, k
 	if len(data) == 0 || len(data) > agentwire.MaxBinary {
 		return ErrAgentUnavailable
 	}
+	if err := validateAgentELF(bytes.NewReader(data), peer); err != nil {
+		return err
+	}
 	sum := sha256.Sum256(data)
-	header, err := json.Marshal(map[string]any{"user": fields[0], "key": secret, "size": len(data), "sha256": hex.EncodeToString(sum[:]), "reenroll": reenroll})
+	header, err := json.Marshal(map[string]any{"user": peer.user, "key": secret, "size": len(data), "sha256": hex.EncodeToString(sum[:]), "reenroll": reenroll})
 	if err != nil {
 		return err
 	}
 	s.timeout = 3 * time.Minute
+	s.hostKey = key
 	command := "/usr/bin/python3 -I -S -c '" + strings.ReplaceAll(agentBootstrap, "'", "'\"'\"'") + "'"
-	output, err = s.runPrivileged(ctx, destination, bastion, command, string(header)+"\n"+string(data))
+	output, err := s.runPrivileged(ctx, destination, bastion, command, string(header)+"\n"+string(data))
 	if err != nil {
 		return errors.Join(err, ErrAgentInstall)
 	}

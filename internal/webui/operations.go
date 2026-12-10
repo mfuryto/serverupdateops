@@ -146,7 +146,7 @@ func (d *dashboard) maintenance(w http.ResponseWriter, r *http.Request, action s
 		}
 		return
 	case "vendor-detect", "vendor-refresh", "apt-helper-install", "apt-helper-setup", "apt-list-updates", "apt-fix-check", "apt-fix-plan", "docker-inventory", "docker-check-all", "docker-check-update", "docker-compare", "docker-find-tags", "docker-plan", "docker-approve",
-		"docker-access-review", "docker-access-grant", "agent-state", "agent-install", "agent-reenroll", "agent-latest", "agent-apt-refresh", "agent-apt-upgrade", "agent-apt-upgrade-selected", "agent-apt-fix", "agent-apt-report", "agent-compose-readiness", "agent-image-update",
+		"docker-access-review", "docker-access-grant", "agent-state", "agent-install", "agent-reenroll", "agent-latest", "agent-apt-refresh", "agent-apt-upgrade", "agent-apt-upgrade-selected", "agent-apt-fix", "agent-apt-report", "agent-compose-readiness", "agent-compose-stack-update", "agent-image-update",
 		"docker-start", "docker-reconcile", "docker-show", "apt-plan", "apt-show", "apt-approve", "apt-preview", "apt-start",
 		"apt-status", "apt-reconcile", "apt-continue", "compose-register", "compose-plan", "compose-show",
 		"compose-approve", "compose-start", "compose-status", "compose-reconcile", "compose-rollback":
@@ -239,6 +239,8 @@ func (d *dashboard) maintenanceStatus(w http.ResponseWriter, action string) {
 
 func (d *dashboard) prepareAction(w http.ResponseWriter, r *http.Request, action string, passwords *operationPasswords) (updateAction, bool) {
 	switch action {
+	case "agent-compose-stack-update":
+		return d.prepareComposeStack(w, r, passwords)
 	case "agent-state", "agent-install", "agent-reenroll", "agent-latest", "agent-apt-refresh", "agent-apt-upgrade", "agent-apt-upgrade-selected", "agent-apt-fix", "agent-compose-readiness", "agent-image-update":
 		return d.prepareAgent(w, r, action, passwords)
 	case "apt-helper-install":
@@ -561,6 +563,7 @@ var updateErrors = []error{
 	discovery.ErrAgentBusy,
 	discovery.ErrAgentBinary,
 	discovery.ErrAgentArchitecture,
+	discovery.ErrAgentCompanion,
 	app.ErrAgentNotEnrolled,
 	errAPTAgentReport,
 	errAgentSelectionProtocol,
@@ -568,6 +571,9 @@ var updateErrors = []error{
 	errAgentFixProtocol,
 	errAgentCandidateDrift,
 	errAgentComposePaths,
+	errComposeStackMembership,
+	errComposeStackProtocol,
+	errComposeStackStopped,
 	errAgentImageUnverified,
 	discovery.ErrDockerLimit,
 	discovery.ErrDockerStale,

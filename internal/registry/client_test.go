@@ -1,11 +1,13 @@
 package registry
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +16,67 @@ import (
 	"sync/atomic"
 	"testing"
 )
+
+type registryTransportFunc func(*http.Request) (*http.Response, error)
+
+func (f registryTransportFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestDockerHubAuthAndConfigRedirect(t *testing.T) {
+	platform := Platform{OS: "linux", Architecture: "amd64"}
+	config, manifest, desc := fixtureManifest(t, platform, ociManifest)
+	for _, cdn := range []string{"production.cloudfront.docker.com", "untrusted.example"} {
+		t.Run(cdn, func(t *testing.T) {
+			var fetched bool
+			client := Client{
+				credentials: func(_ context.Context, host string) (credentials, error) {
+					if host != "registry-1.docker.io" {
+						t.Fatalf("looked up credentials for %s", host)
+					}
+					return credentials{Username: "fixture", Secret: "synthetic-secret"}, nil
+				},
+				transport: registryTransportFunc(func(r *http.Request) (*http.Response, error) {
+					response := &http.Response{StatusCode: 200, Header: make(http.Header), Body: http.NoBody}
+					switch r.URL.Host {
+					case "registry-1.docker.io":
+						if r.Header.Get("Authorization") == "" {
+							response.StatusCode = 401
+							response.Header.Set("WWW-Authenticate", `Bearer realm="https://auth.docker.io/token",service="registry.docker.io"`)
+						} else if strings.Contains(r.URL.Path, "/blobs/") {
+							response.StatusCode = 307
+							response.Header.Set("Location", "https://"+cdn+"/config?signature=synthetic")
+						} else {
+							response.Header.Set("Content-Type", ociManifest)
+							response.Body = io.NopCloser(bytes.NewReader(manifest))
+						}
+					case "auth.docker.io":
+						if _, _, ok := r.BasicAuth(); !ok || r.URL.Query().Get("scope") != "repository:library/fixture:pull" {
+							t.Fatal("Docker Hub token request did not use the fixed issuer and repository pull scope")
+						}
+						response.Body = io.NopCloser(strings.NewReader(`{"token":"SYNTHETIC"}`))
+					case "production.cloudfront.docker.com":
+						fetched = true
+						if r.Header.Get("Authorization") != "" {
+							t.Fatal("registry authorization reached the blob CDN")
+						}
+						response.Body = io.NopCloser(bytes.NewReader(config))
+					default:
+						t.Fatalf("unexpected request to %s", r.URL.Host)
+					}
+					return response, nil
+				}),
+			}
+			ref, _ := ParseReference("registry-1.docker.io/library/fixture:latest")
+			result, err := client.Resolve(t.Context(), ref, platform)
+			if cdn == "production.cloudfront.docker.com" {
+				if err != nil || !fetched || result.ManifestDigest != desc.Digest || result.ConfigDigest != digestOf(config) {
+					t.Fatalf("Docker Hub metadata was not verified: %+v (%v)", result, err)
+				}
+			} else if !errors.Is(err, ErrRedirect) || fetched {
+				t.Fatalf("accepted an untrusted redirect: %v", err)
+			}
+		})
+	}
+}
 
 func digestOf(data []byte) string {
 	sum := sha256.Sum256(data)

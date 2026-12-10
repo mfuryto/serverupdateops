@@ -101,6 +101,21 @@ type AgentComposeFiles struct {
 	Files     []string
 }
 
+type AgentDockerInventory struct {
+	DockerSnapshot
+	ComposePaths map[string]AgentComposeFiles `json:"compose_paths,omitempty"`
+}
+
+func (result AgentDockerInventory) snapshot() DockerSnapshot {
+	for i := range result.Containers {
+		container := &result.Containers[i]
+		paths := result.ComposePaths[container.ID]
+		container.ComposeDirectory = paths.Directory
+		container.ComposeFiles = strings.Join(paths.Files, ",")
+	}
+	return result.DockerSnapshot
+}
+
 func (c AgentClient) ListAPTUpdates(ctx context.Context, destination, bastion string) (APTUpdatesSnapshot, error) {
 	if destination != c.Destination || bastion != c.Bastion || rolloutwire.ValidateHostKey(c.HostKey) != nil {
 		return APTUpdatesSnapshot{}, ErrAgentUnavailable
@@ -111,9 +126,17 @@ func (c AgentClient) ListAPTUpdates(ctx context.Context, destination, bastion st
 }
 
 func (c AgentClient) InspectDocker(ctx context.Context, _, _ string) (DockerSnapshot, error) {
-	var result DockerSnapshot
-	err := c.Call(ctx, "docker-inventory", nil, &result)
-	return result, err
+	var result AgentDockerInventory
+	err := c.Call(ctx, "docker-inventory-v2", nil, &result)
+	var agentErr AgentError
+	if errors.As(err, &agentErr) && agentErr.Detail == agentwire.ErrRequest.Error() {
+		err = c.Call(ctx, "docker-inventory", nil, &result.DockerSnapshot)
+		return result.DockerSnapshot, err
+	}
+	if err != nil {
+		return DockerSnapshot{}, err
+	}
+	return result.snapshot(), nil
 }
 
 func (c AgentClient) InspectDockerPinned(ctx context.Context, _, _, key string) (DockerSnapshot, error) {

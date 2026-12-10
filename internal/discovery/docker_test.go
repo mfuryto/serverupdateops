@@ -1,10 +1,40 @@
 package discovery
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/mfuryto/serverupdateops/internal/agentwire"
 )
+
+func TestAgentDockerInventoryRestoresPrivateComposePaths(t *testing.T) {
+	snapshot, err := parseDocker(dockerFixture())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := snapshot.Containers[0].ID
+	const directory = "/srv/fixture"
+	const file = directory + "/compose.yaml"
+	encoded, err := json.Marshal(AgentDockerInventory{DockerSnapshot: snapshot,
+		ComposePaths: map[string]AgentComposeFiles{id: {Directory: directory, Files: []string{file}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var response AgentDockerInventory
+	if err := agentwire.Decode(encoded, &response); err != nil {
+		t.Fatal(err)
+	}
+	decoded := response.snapshot()
+	if got := decoded.Containers[0]; got.ComposeDirectory != directory || got.ComposeFiles != file {
+		t.Fatalf("lost Compose membership: %+v", got)
+	}
+	public, err := json.Marshal(decoded)
+	if err != nil || strings.Contains(string(public), directory) {
+		t.Fatalf("Compose paths escaped into public inventory: %v", err)
+	}
+}
 
 const dockerHeader = "serverupdateops-docker-v1\n" +
 	"runtime\t{\"client_version\":\"29.0.0\",\"engine_version\":\"28.0.1\",\"api_version\":\"1.48\",\"os\":\"linux\",\"architecture\":\"amd64\"}\n"

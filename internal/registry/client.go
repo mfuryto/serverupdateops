@@ -211,7 +211,17 @@ func (c Client) newSession(ref Reference) session {
 
 func (s *session) fetch(ctx context.Context, category, selector, accept string) ([]byte, http.Header, error) {
 	u := url.URL{Scheme: "https", Host: s.ref.Registry, Path: "/v2/" + s.ref.Repository + "/" + category + "/" + selector}
-	return s.fetchWithAuth(ctx, u, accept)
+	body, headers, err := s.fetchWithAuth(ctx, u, accept)
+	if !errors.Is(err, ErrRedirect) || category != "blobs" || s.ref.Registry != "registry-1.docker.io" {
+		return body, headers, err
+	}
+	location, parseErr := url.Parse(headers.Get("Location"))
+	if parseErr != nil || !validHTTPS(location) || location.Host != "production.cloudfront.docker.com" {
+		return nil, nil, ErrRedirect
+	}
+	// Fetch only the config blob, without registry credentials or further redirects.
+	// Resolve still verifies the bytes against the manifest's descriptor.
+	return s.get(ctx, *location, http.Header{"Accept": {accept}}, "", maxDocument)
 }
 
 func (s *session) fetchWithAuth(ctx context.Context, u url.URL, accept string) ([]byte, http.Header, error) {
@@ -252,7 +262,7 @@ func (s *session) get(ctx context.Context, u url.URL, headers http.Header, auth 
 	case http.StatusOK:
 	default:
 		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-			return nil, nil, ErrRedirect
+			return nil, resp.Header, ErrRedirect
 		}
 		return nil, nil, ErrRegistry
 	}
@@ -271,9 +281,13 @@ func (s *session) authorize(ctx context.Context, challenges []string) (string, e
 				return "", err
 			}
 			realm, err := url.Parse(params["realm"])
-			if err != nil || !validHTTPS(realm) || realm.RawQuery != "" ||
-				(realm.Host != s.ref.Registry && realm.Host != s.tokenOrigin) {
+			if err != nil || !validHTTPS(realm) || realm.RawQuery != "" {
 				return "", ErrTokenOrigin
+			}
+			dockerHub := s.ref.Registry == "registry-1.docker.io" && realm.Host == "auth.docker.io" &&
+				realm.EscapedPath() == "/token" && params["service"] == "registry.docker.io"
+			if !dockerHub && realm.Host != s.ref.Registry && realm.Host != s.tokenOrigin {
+				return "", TokenOriginError{Registry: s.ref.Registry, Origin: "https://" + realm.Host}
 			}
 			if len(params["service"]) > 256 {
 				return "", ErrAuth

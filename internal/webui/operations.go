@@ -26,12 +26,27 @@ type updateTransport interface {
 }
 
 type operation struct {
-	ID        uint64 `json:"id"`
-	Action    string `json:"action"`
-	Running   bool   `json:"running"`
-	Result    any    `json:"result,omitempty"`
-	Error     string `json:"error,omitempty"`
-	ErrorCode string `json:"error_code,omitempty"`
+	ID        uint64                `json:"id"`
+	Action    string                `json:"action"`
+	Running   bool                  `json:"running"`
+	Result    any                   `json:"result,omitempty"`
+	Error     string                `json:"error,omitempty"`
+	ErrorCode string                `json:"error_code,omitempty"`
+	APT       *aptOperationProgress `json:"apt_progress,omitempty"`
+}
+
+type aptOperationProgress struct {
+	Target  app.PlanTarget `json:"target"`
+	Started time.Time      `json:"started_at"`
+	Stage   string         `json:"stage"`
+}
+
+type aptProgressKey struct{}
+
+func reportAPTProgress(ctx context.Context, target app.PlanTarget, stage string) {
+	if report, ok := ctx.Value(aptProgressKey{}).(func(app.PlanTarget, string)); ok {
+		report(target, stage)
+	}
 }
 
 type operations struct {
@@ -92,6 +107,12 @@ func (d *dashboard) submit(w http.ResponseWriter, action string, run updateActio
 		// the transport; the application owns durable reconciliation.
 		ctx, cancel := context.WithTimeout(d.ctx, 40*time.Minute)
 		defer cancel()
+		started := time.Now().UTC()
+		ctx = context.WithValue(ctx, aptProgressKey{}, func(target app.PlanTarget, stage string) {
+			d.operations.mu.Lock()
+			defer d.operations.mu.Unlock()
+			d.operations.last.APT = &aptOperationProgress{Target: target, Started: started, Stage: stage}
+		})
 		var result any
 		err := ctx.Err()
 		if err == nil {

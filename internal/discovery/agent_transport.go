@@ -27,6 +27,7 @@ func (e AgentError) Error() string { return e.Detail }
 type AgentClient struct {
 	SSH                                SSH
 	Destination, Bastion, HostKey, Key string
+	APTProgress                        func(agentwire.APTStage)
 }
 
 func (c AgentClient) Call(ctx context.Context, action string, input, output any) error {
@@ -43,7 +44,19 @@ func (c AgentClient) Call(ctx context.Context, action string, input, output any)
 	if err != nil {
 		return err
 	}
+	var lastStage agentwire.APTStage
+	reported := false
 	for reply.State == "running" {
+		if c.APTProgress != nil {
+			var stage agentwire.APTStage
+			if agentwire.Decode(reply.Data, &stage) != nil || !stage.Valid() {
+				stage = lastStage
+			}
+			if !reported || stage != lastStage {
+				c.APTProgress(stage)
+				lastStage, reported = stage, true
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()

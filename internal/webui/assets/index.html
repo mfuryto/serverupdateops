@@ -175,6 +175,10 @@
             </div>
             <div id="apt-agent-result" class="review" hidden>
               <p id="apt-agent-result-status" role="status"></p>
+              <div id="apt-agent-progress" hidden>
+                <progress aria-labelledby="apt-agent-result-status"></progress>
+                <span id="apt-agent-elapsed" class="muted"></span>
+              </div>
               <p id="apt-agent-result-detail" class="muted" hidden></p>
               <p id="apt-agent-installed-at" class="muted" hidden></p>
               <div id="apt-agent-installed" class="table-scroll" tabindex="0" aria-label="Verified installed packages" hidden>

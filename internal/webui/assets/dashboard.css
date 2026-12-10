@@ -106,6 +106,8 @@ dialog summary { cursor: pointer; font-weight: 650; }
 .update-workflows button:hover:not(:disabled):not([aria-pressed="true"]),
 .update-views button:hover:not(:disabled):not([aria-pressed="true"]) { border-color: #9eacbb; }
 #apt-updates-view > input { margin: .55rem .65rem .75rem 0; }
+#apt-agent-progress { display: flex; align-items: center; flex-wrap: wrap; gap: .55rem; margin-top: .4rem; }
+#apt-agent-progress progress { width: min(16rem, 100%); accent-color: var(--accent); }
 .operation-form label, #maintenance-confirmation label { display: grid; gap: .35rem; }
 #confirmation-apt-packages { max-height: 35vh; overflow-y: auto; overflow-wrap: anywhere; }
 #confirmation-effect, #docker-candidate-evidence dd { overflow-wrap: anywhere; }

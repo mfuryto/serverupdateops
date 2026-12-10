@@ -71,9 +71,10 @@ In **Inventory**, select **Add server**. For example:
 | Groups | `web, linux` | Optional lists the server belongs to. |
 | Tags | `internal, eu` | Optional additional labels. |
 
-Click a server in the left-hand inventory to edit its settings. Changing the
-Host ID or SSH route requires a new plan. If you change the Host ID, register
-any Compose projects you want to manage under the new ID.
+Click a server in the left-hand inventory to select it. Use the pencil on the
+right side of its row to edit its settings. Changing the Host ID or SSH route
+requires a new plan. If you change the Host ID, register any Compose projects
+you want to manage under the new ID.
 
 In the edit dialog, choose **Delete server** and type the reviewed Host ID.
 This only changes local inventory. Saved approvals and rollout records retain

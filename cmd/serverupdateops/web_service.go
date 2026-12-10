@@ -17,7 +17,6 @@ import (
 
 const webServiceName = "serverupdateops-web.service"
 const webAccessFile = "access-code"
-const webMaintenanceFile = "maintenance-code"
 
 const webServiceUnit = `[Unit]
 Description=ServerUpdateOps local browser dashboard
@@ -46,15 +45,12 @@ func webServiceStore() (local.Store, error) {
 	return local.Store(filepath.Join(runtime, "serverupdateops-web")), nil
 }
 
-func saveWebServiceCodes(access, maintenance string) error {
+func saveWebServiceCode(access string) error {
 	store, err := webServiceStore()
 	if err != nil {
 		return err
 	}
 	if err := store.WithLock(true, func(tx local.Tx) error {
-		if err := tx.Replace(webMaintenanceFile, []byte(maintenance)); err != nil {
-			return err
-		}
 		return tx.Replace(webAccessFile, []byte(access))
 	}); err != nil {
 		return fmt.Errorf("store the private access code: %w", err)

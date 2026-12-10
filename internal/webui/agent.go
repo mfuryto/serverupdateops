@@ -23,11 +23,20 @@ type agentUpdateResult struct {
 func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action string, passwords *operationPasswords) (updateAction, bool) {
 	input := struct {
 		*operationPasswords
-		Target      app.PlanTarget `json:"target"`
-		Container   string         `json:"container,omitempty"`
-		TokenOrigin string         `json:"token_origin,omitempty"`
+		Target      app.PlanTarget           `json:"target"`
+		Container   string                   `json:"container,omitempty"`
+		TokenOrigin string                   `json:"token_origin,omitempty"`
+		Selected    []agentwire.APTSelection `json:"selected,omitempty"`
 	}{operationPasswords: passwords}
-	if !readOperationJSON(w, r, 4096, &input) {
+	limit := int64(4096)
+	if action == "agent-apt-upgrade-selected" {
+		limit += 256 * 480
+	}
+	if !readOperationJSON(w, r, limit, &input) {
+		return nil, false
+	}
+	if action == "agent-apt-upgrade-selected" && (len(input.Selected) == 0 || len(input.Selected) > 256) {
+		http.Error(w, "Select between 1 and 256 package updates.", http.StatusBadRequest)
 		return nil, false
 	}
 	ssh, ok := d.transport.(discovery.SSH)
@@ -68,7 +77,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 		case "agent-install", "agent-state":
 			var version string
 			err := client.Call(ctx, "ping", nil, &version)
-			if err != nil && action == "agent-install" {
+			if (err != nil || version != agentwire.ProtocolV2) && action == "agent-install" {
 				if err := ssh.InstallHostAgent(ctx, host.Destination, host.Bastion, key, enrolled.Key); err != nil {
 					return nil, err
 				}
@@ -77,7 +86,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			if err != nil {
 				return nil, err
 			}
-			if version != "serverupdateops-agent-v1" {
+			if version != agentwire.ProtocolV2 && (action == "agent-install" || version != agentwire.ProtocolV1) {
 				return nil, discovery.ErrAgentUnavailable
 			}
 			if action == "agent-install" && !enrolled.Installed {
@@ -91,6 +100,15 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			return d.lastAgentUpdate(ctx, input.Target, client)
 		case "agent-apt-refresh", "agent-apt-upgrade":
 			return d.runAgentAPT(ctx, input.Target, client, strings.TrimPrefix(action, "agent-"))
+		case "agent-apt-upgrade-selected":
+			var protocol string
+			if err := client.Call(ctx, "ping", nil, &protocol); err != nil {
+				return nil, err
+			}
+			if protocol != agentwire.ProtocolV2 {
+				return nil, errAgentSelectionProtocol
+			}
+			return d.runAgentAPTSelection(ctx, input.Target, client, input.Selected)
 		case "agent-image-update":
 			return d.runAgentImageUpdate(ctx, host, input.Target, input.Container, client, resolver)
 		default:
@@ -98,6 +116,8 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 		}
 	}, true
 }
+
+var errAgentSelectionProtocol = errors.New("Choose Update agent before upgrading selected packages on this server.")
 
 func (d *dashboard) lastAgentUpdate(ctx context.Context, target app.PlanTarget, client discovery.AgentClient) (agentUpdateResult, error) {
 	result := agentUpdateResult{Target: target, State: "complete"}

@@ -100,7 +100,7 @@ maintenance ALL=(root) PASSWD: /usr/libexec/serverupdateops-apt-helper ""
 ```
 
 Install the current helper on the target before using this mode. The browser
-still requires the maintenance code and exact rollout confirmation. Sudo
+requires exact rollout confirmation. Sudo
 authenticates the invoking account for the helper without using or updating a
 cached sudo timestamp. The controller waits for the helper to signal
 readiness before it writes the transaction. The default sudo prompt must be

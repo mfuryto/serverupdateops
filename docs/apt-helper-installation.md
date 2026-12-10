@@ -69,7 +69,7 @@ Use a strictly increasing sequence for each new binary per target
 architecture. One signed bundle can be used on every enrolled target that
 trusts the key. In **Updates → APT packages → APT helper**, select the target and choose
 **Review helper installation**. Upload the signed JSON, review the sequence
-and destination, and enter the exact SHA-256 and separate maintenance code.
+and destination, and enter the exact SHA-256.
 The browser uses the registered Inventory key or reuses the Ed25519 host
 key authenticated by OpenSSH. An explicitly entered key must be verified
 independently.

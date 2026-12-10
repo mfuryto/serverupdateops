@@ -1,12 +1,24 @@
 package webui
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/mfuryto/serverupdateops/internal/discovery"
 )
+
+func rejectedPassword(err error) string {
+	switch {
+	case errors.Is(err, discovery.ErrAuth):
+		return "ssh"
+	case errors.Is(err, discovery.ErrSudoAuth), errors.Is(err, discovery.ErrDockerAccessSudo):
+		return "sudo"
+	default:
+		return ""
+	}
+}
 
 const maxPasswords = 32
 const maxPasswordBytes = 512
@@ -79,7 +91,7 @@ func passwordAction(action string) (ssh, sudo bool) {
 	case "apt-start", "apt-continue", "apt-reconcile", "apt-helper-install", "docker-access-grant", "agent-install":
 		return true, true
 	case "vendor-refresh", "apt-helper-setup", "apt-list-updates", "apt-fix-check", "apt-fix-plan", "docker-inventory", "docker-check-update", "docker-compare", "docker-find-tags", "docker-access-review", "docker-plan", "docker-approve", "docker-start", "docker-reconcile", "apt-plan", "apt-approve", "compose-register", "compose-plan",
-		"agent-state", "agent-latest", "agent-apt-refresh", "agent-apt-upgrade", "agent-image-update",
+		"agent-state", "agent-latest", "agent-apt-refresh", "agent-apt-upgrade", "agent-apt-upgrade-selected", "agent-image-update",
 		"compose-approve", "compose-start", "compose-reconcile", "compose-rollback":
 		return true, false
 	default:

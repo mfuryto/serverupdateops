@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/mfuryto/serverupdateops/internal/agentwire"
 	"github.com/mfuryto/serverupdateops/internal/app"
 	"github.com/mfuryto/serverupdateops/internal/discovery"
 	"github.com/mfuryto/serverupdateops/internal/local"
@@ -53,8 +54,16 @@ type aptAgentClient interface {
 }
 
 func (d *dashboard) runAgentAPT(ctx context.Context, target app.PlanTarget, client aptAgentClient, action string) (aptAgentReport, error) {
+	return d.recordAgentAPT(ctx, target, client, action, action, nil)
+}
+
+func (d *dashboard) runAgentAPTSelection(ctx context.Context, target app.PlanTarget, client aptAgentClient, selected []agentwire.APTSelection) (aptAgentReport, error) {
+	return d.recordAgentAPT(ctx, target, client, "apt-upgrade", "apt-upgrade-selected", selected)
+}
+
+func (d *dashboard) recordAgentAPT(ctx context.Context, target app.PlanTarget, client aptAgentClient, action, command string, input any) (aptAgentReport, error) {
 	report := aptAgentReport{Target: target, Action: action}
-	err := client.Call(ctx, action, nil, &report.Receipt)
+	err := client.Call(ctx, command, input, &report.Receipt)
 	report.Finished = time.Now().UTC()
 	if err != nil {
 		report.Error = updateError(err)

@@ -52,11 +52,10 @@ local entries and reject stale edits. Route changes cannot redirect active
 or uncertain rollouts. Connecting to the resulting route requires a
 separate user action and SSH host-key verification. Scope browser-triggered
 updates to the same saved plans and closed operations as the CLI. Approval
-and execution require a separate maintenance code and the full reviewed
-reference. Test cross-origin requests, malformed input, absent authorization,
-stale or reordered plans, and interrupted rollouts. The user service stores
-codes in private runtime files. Optional passwords are scoped to the reviewed
-SSH route and operation. OpenSSH obtains the login password through a
+and execution require the full reviewed reference where applicable. Test cross-origin requests, malformed input, absent authorization,
+stale or reordered plans, and interrupted rollouts. The user service stores its access code in a private runtime file. Optional passwords are
+scoped to the reviewed SSH route and operation. Operators can keep their
+password choices in tab memory until reload, closure, or manual clearing. OpenSSH obtains the login password through a
 one-use, same-user socket after verifying the host key. APT sudo uses the exact
 helper command with timestamp caching disabled. Wait for the sudo prompt
 before sending the password and for helper readiness before sending the

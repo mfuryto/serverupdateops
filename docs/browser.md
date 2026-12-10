@@ -26,9 +26,8 @@ as `~/.local/bin/serverupdateops` and run:
 
 Open `http://127.0.0.1:8765/`. A systemd user unit starts the dashboard on
 login under your account and keeps its access code in a private runtime
-file. Use `web code` to retrieve it. Use `web maintenance-code` to read
-the separate code for approval and execution. Restarting rotates both
-codes. After replacing the binary, restart the service with
+file. Use `web code` to retrieve it. Restarting rotates the access code.
+After replacing the binary, restart the service with
 `systemctl --user restart serverupdateops-web.service`. To stop it and
 disable startup, run `systemctl --user disable --now serverupdateops-web.service`.
 
@@ -49,7 +48,7 @@ metadata. The policy must be readable by the SSH account. When setup is
 incomplete, the review shows a simulation-only plan and explains why.
 
 Approve an eligible plan, then use **Review this rollout** to preview that
-update. Approval and execution still use the separate maintenance code. The
+update. The
 helper checks the policy and staged archive again before applying the update.
 Docker plans use the same host key selection.
 
@@ -110,9 +109,10 @@ because their results are checked again.
 The password fields are cleared on submission or cancel. ServerUpdateOps uses
 the credentials in process memory for that operation, including any follow-up
 SSH connections in the same operation. Select **Remember these passwords in
-this tab for 10 minutes** to prefill the next prompt for the same route and
-credential type. You still review each operation. The tab discards remembered
-passwords on expiry, reload or when you choose **Forget remembered passwords**.
+this tab until the tab is closed or reloaded** to reuse your choices
+automatically for the same route and credential type. Select **Forget
+remembered passwords** to clear them early. A rejected password is discarded
+when the operation identifies which credential failed.
 ServerUpdateOps does not write passwords to inventory, plans, rollout history,
 files, browser storage or logs. Use a trusted local OS account and browser
 profile, and enroll the target's SSH host key through a trusted channel before
@@ -142,7 +142,7 @@ helper installations and updates can run from the browser.
 
 Select an enrolled server and open **Updates → APT packages → APT helper**. Select the signed bundle, enter the independently verified
 Ed25519 SSH host public key, review the route and sequence, and confirm the
-full digest with the maintenance code. If the installer requires a sudo
+full digest. If the installer requires a sudo
 password, enable **Use passwords for remote actions**. The dashboard reads
 the installed executable's digest back over the pinned SSH connection before
 reporting success. A helper installation does not authorize a package update.
@@ -155,8 +155,7 @@ The check uses the verified Ed25519 host key from OpenSSH or Inventory. It
 offers the group change only for a local account and a root-owned socket
 writable by the local Docker group.
 
-Review the destination and account, acknowledge the access change and enter the
-maintenance code. Supply a sudo password if required by the target. The review
+Review the destination and account and acknowledge the access change. Supply a sudo password if required by the target. The review
 is bound to the exact route and account for five minutes and one attempt. The
 target's sudo policy must authorize the fixed command. For an operator named
 `maintenance`, use this rule.
@@ -195,8 +194,7 @@ approved Compose workflow.
 For an eligible standalone container, take the candidate to **Plan Docker
 update**. The reviewed plan records the verified Ed25519 server key.
 Review the current container, network and candidate platform digest, approve
-the reviewed plan with the maintenance code,
-then separately confirm **Replace container**. The plan expires after
+the reviewed plan, then separately confirm **Replace container**. The plan expires after
 30 minutes. Planning rechecks the tag. Deployment uses the approved digest.
 
 This workflow supports healthy running containers on the default bridge or
@@ -268,9 +266,9 @@ Keep the terminal access code private.
 
 The HTTP listener accepts only its literal loopback host and port.
 POST requests require the matching browser origin, a valid code and a bounded
-JSON body. Approvals and remote writes require the separate maintenance code
-and confirmation of the exact reviewed reference. Compose registration and
-planning also require the maintenance code. Registration uses the same local
+JSON body. Reviewed plans and helper installation require confirmation of
+the exact reference. Agent updates require the operator to start the
+selected action. Registration uses the same local
 validation and atomic storage as the CLI and rejects duplicate IDs.
 Assessments only accept registered host IDs. The browser interface
 uses bundled assets with a restrictive content security policy and does

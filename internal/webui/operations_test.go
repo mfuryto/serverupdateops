@@ -17,7 +17,6 @@ import (
 	"github.com/mfuryto/serverupdateops/internal/rolloutwire"
 )
 
-const fixtureMaintenanceCode = "synthetic-maintenance"
 const fixtureRepository = "registry.example/team/web"
 
 type updateFixture struct {
@@ -112,12 +111,16 @@ func newUpdateFixture(t *testing.T) (*dashboard, *updateFixture) {
 	t.Helper()
 	d, _ := newFixture(t)
 	transport := &updateFixture{}
-	d.transport, d.ctx, d.maintenanceCode = transport, t.Context(), fixtureMaintenanceCode
+	d.transport, d.ctx = transport, t.Context()
 	d.registryFor = func(string) registry.Resolver { return fixtureRegistry{} }
 	return d, transport
 }
 
-func postUpdate(t *testing.T, d *dashboard, action string, body any, grant bool, expected int) operation {
+func postUpdate(t *testing.T, d *dashboard, action string, body any, expected int) operation {
+	return postUpdateOrigin(t, d, action, body, "http://"+testAddress, expected)
+}
+
+func postUpdateOrigin(t *testing.T, d *dashboard, action string, body any, origin string, expected int) operation {
 	t.Helper()
 	raw, err := json.Marshal(body)
 	if err != nil {
@@ -126,9 +129,7 @@ func postUpdate(t *testing.T, d *dashboard, action string, body any, grant bool,
 	requestCtx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	req := authenticatedRequest(http.MethodPost, "/api/maintenance/"+action, string(raw)).WithContext(requestCtx)
-	if grant {
-		req.Header.Set("X-ServerUpdateOps-Maintenance", fixtureMaintenanceCode)
-	}
+	req.Header.Set("Origin", origin)
 	w := httptest.NewRecorder()
 	d.ServeHTTP(w, req)
 	cancel() // Browser disappearance must not cancel a submitted operation.
@@ -160,18 +161,18 @@ func TestWebUpdateAuthorizationAndCanaryReconciliation(t *testing.T) {
 		created := postUpdate(t, d, "apt-plan", map[string]any{
 			"host_id": host, "package": "example", "security_only": true,
 			"execution": app.ExecutionSpec{HostKey: "ssh-ed25519 " + base64.StdEncoding.EncodeToString(blob), Artifact: strings.Repeat("a", 64), Service: "fixture.service"},
-		}, false, http.StatusAccepted)
+		}, http.StatusAccepted)
 		plan := created.Result.(app.PlanRecord)
 		if created.Error != "" || plan.Approval != nil || plan.Digest == "" {
 			t.Fatalf("invalid plan creation: %+v", created)
 		}
-		postUpdate(t, d, "apt-approve", map[string]string{"id": plan.Digest, "confirm": plan.Digest}, false, http.StatusForbidden)
-		postUpdate(t, d, "apt-approve", map[string]string{"id": plan.Digest, "confirm": strings.Repeat("0", 64)}, true, http.StatusBadRequest)
-		before := postUpdate(t, d, "apt-start", map[string]any{"digests": []string{plan.Digest}, "confirm": strings.Repeat("0", 64)}, true, http.StatusAccepted)
+		postUpdateOrigin(t, d, "apt-approve", map[string]string{"id": plan.Digest, "confirm": plan.Digest}, "http://different-origin.invalid", http.StatusForbidden)
+		postUpdate(t, d, "apt-approve", map[string]string{"id": plan.Digest, "confirm": strings.Repeat("0", 64)}, http.StatusBadRequest)
+		before := postUpdate(t, d, "apt-start", map[string]any{"digests": []string{plan.Digest}, "confirm": strings.Repeat("0", 64)}, http.StatusAccepted)
 		if before.Error != app.ErrRolloutApproval.Error() {
 			t.Fatalf("unapproved rollout was not blocked: %+v", before)
 		}
-		approved := postUpdate(t, d, "apt-approve", map[string]string{"id": plan.Digest, "confirm": plan.Digest}, true, http.StatusAccepted)
+		approved := postUpdate(t, d, "apt-approve", map[string]string{"id": plan.Digest, "confirm": plan.Digest}, http.StatusAccepted)
 		if approved.Error != "" || approved.Result.(app.PlanRecord).Approval == nil {
 			t.Fatalf("missing explicit approval: %+v", approved)
 		}
@@ -180,30 +181,30 @@ func TestWebUpdateAuthorizationAndCanaryReconciliation(t *testing.T) {
 	if len(transport.calls) != 0 {
 		t.Fatal("planning or approval dispatched a mutation")
 	}
-	preview := postUpdate(t, d, "apt-preview", map[string]any{"digests": digests}, false, http.StatusAccepted)
+	preview := postUpdate(t, d, "apt-preview", map[string]any{"digests": digests}, http.StatusAccepted)
 	ref := preview.Result.(app.RolloutPreview).ID
-	postUpdate(t, d, "apt-start", map[string]any{"digests": digests, "confirm": ref}, false, http.StatusForbidden)
+	postUpdateOrigin(t, d, "apt-start", map[string]any{"digests": digests, "confirm": ref}, "http://different-origin.invalid", http.StatusForbidden)
 	reversed := []string{digests[1], digests[0]}
-	wrong := postUpdate(t, d, "apt-start", map[string]any{"digests": reversed, "confirm": ref}, true, http.StatusAccepted)
+	wrong := postUpdate(t, d, "apt-start", map[string]any{"digests": reversed, "confirm": ref}, http.StatusAccepted)
 	if wrong.Error != errUpdateConfirmation.Error() || len(transport.calls) != 0 {
 		t.Fatalf("changed plan order bypassed review: %+v", wrong)
 	}
 
 	transport.lost = true
-	start := postUpdate(t, d, "apt-start", map[string]any{"digests": digests, "confirm": ref}, true, http.StatusAccepted)
+	start := postUpdate(t, d, "apt-start", map[string]any{"digests": digests, "confirm": ref}, http.StatusAccepted)
 	job := start.Result.(app.Rollout)
 	if start.Error != app.ErrRolloutPaused.Error() || job.Hosts[0].State != "unknown" || job.Hosts[1].State != "pending" {
 		t.Fatalf("unexpected durable state after lost reply: %+v", start)
 	}
-	postUpdate(t, d, "apt-continue", map[string]string{"id": ref, "confirm": ref}, true, http.StatusAccepted)
+	postUpdate(t, d, "apt-continue", map[string]string{"id": ref, "confirm": ref}, http.StatusAccepted)
 	if len(transport.calls) != 1 {
 		t.Fatalf("unresolved dispatch was replayed: %v", transport.calls)
 	}
-	reconciled := postUpdate(t, d, "apt-reconcile", map[string]string{"id": ref}, false, http.StatusAccepted)
+	reconciled := postUpdate(t, d, "apt-reconcile", map[string]string{"id": ref}, http.StatusAccepted)
 	if reconciled.Error != "" || reconciled.Result.(app.Rollout).Hosts[0].State != "verified" {
 		t.Fatalf("missing reconciliation: %+v", reconciled)
 	}
-	continued := postUpdate(t, d, "apt-continue", map[string]string{"id": ref, "confirm": ref}, true, http.StatusAccepted)
+	continued := postUpdate(t, d, "apt-continue", map[string]string{"id": ref, "confirm": ref}, http.StatusAccepted)
 	if continued.Error != "" || continued.Result.(app.Rollout).Hosts[1].State != "verified" ||
 		!reflect.DeepEqual(transport.calls, []string{"apply:fixture-target", "status:fixture-target", "status:fixture-target", "apply:second-target"}) {
 		t.Fatalf("unexpected canary sequence: %v (%+v)", transport.calls, continued)
@@ -214,33 +215,33 @@ func TestWebComposePlanAndVerifiedRollback(t *testing.T) {
 	d, transport := newUpdateFixture(t)
 	registered := postUpdate(t, d, "compose-register", map[string]any{
 		"host_id": "fixture", "project": "lab", "directory": "/srv/lab", "files": []string{"/srv/lab/compose.yaml"},
-	}, true, http.StatusAccepted)
+	}, http.StatusAccepted)
 	if registered.Error != "" {
 		t.Fatal(registered.Error)
 	}
 	candidate := fixtureRepository + "@sha256:" + strings.Repeat("c", 64)
 	input := map[string]string{"host_id": "fixture", "project": "lab", "container": "lab-web-1", "image": candidate}
-	postUpdate(t, d, "compose-plan", input, false, http.StatusForbidden)
-	created := postUpdate(t, d, "compose-plan", input, true, http.StatusAccepted)
+	postUpdateOrigin(t, d, "compose-plan", input, "http://different-origin.invalid", http.StatusForbidden)
+	created := postUpdate(t, d, "compose-plan", input, http.StatusAccepted)
 	if created.Error != "" {
 		t.Fatal(created.Error)
 	}
 	plan := created.Result.(app.ComposePlanRecord)
 	ref := map[string]string{"id": plan.Digest, "confirm": plan.Digest}
-	probe := postUpdate(t, d, "compose-start", ref, true, http.StatusAccepted)
+	probe := postUpdate(t, d, "compose-start", ref, http.StatusAccepted)
 	if probe.Error != app.ErrComposeApproval.Error() || len(transport.calls) != 0 {
 		t.Fatalf("unapproved Compose dispatch: %+v", probe)
 	}
-	approved := postUpdate(t, d, "compose-approve", ref, true, http.StatusAccepted)
+	approved := postUpdate(t, d, "compose-approve", ref, http.StatusAccepted)
 	if approved.Error != "" {
 		t.Fatal(approved.Error)
 	}
-	deployed := postUpdate(t, d, "compose-start", ref, true, http.StatusAccepted)
+	deployed := postUpdate(t, d, "compose-start", ref, http.StatusAccepted)
 	if deployed.Error != "" || deployed.Result.(app.ComposeRollout).Observation.Image != candidate {
 		t.Fatalf("replacement digest was not verified: %+v", deployed)
 	}
-	postUpdate(t, d, "compose-rollback", ref, false, http.StatusForbidden)
-	rollback := postUpdate(t, d, "compose-rollback", ref, true, http.StatusAccepted)
+	postUpdateOrigin(t, d, "compose-rollback", ref, "http://different-origin.invalid", http.StatusForbidden)
+	rollback := postUpdate(t, d, "compose-rollback", ref, http.StatusAccepted)
 	if rollback.Error != "" || rollback.Result.(app.ComposeRollout).State != "rolled_back" ||
 		rollback.Result.(app.ComposeRollout).Observation.Image != plan.Plan.Evidence.PreviousImage ||
 		!reflect.DeepEqual(transport.calls, []string{"apply", "status", "rollback"}) {
@@ -281,8 +282,8 @@ func TestWebVendorUsesSelectedHostRelease(t *testing.T) {
 		t.Fatalf("detected release: %+v (%d %v), fetches: %v", detected, discover.Code, err, sources)
 	}
 
-	postUpdate(t, d, "vendor-refresh", map[string]string{"host_id": "fixture", "distribution": "ubuntu", "release": "noble"}, false, http.StatusBadRequest)
-	postUpdate(t, d, "vendor-refresh", map[string]string{"host_id": "fixture", "url": "https://fixture.invalid"}, false, http.StatusBadRequest)
+	postUpdate(t, d, "vendor-refresh", map[string]string{"host_id": "fixture", "distribution": "ubuntu", "release": "noble"}, http.StatusBadRequest)
+	postUpdate(t, d, "vendor-refresh", map[string]string{"host_id": "fixture", "url": "https://fixture.invalid"}, http.StatusBadRequest)
 	req := authenticatedRequest(http.MethodPost, "/api/maintenance/vendor-refresh", `{"host_id":"fixture"}`)
 	req.Header.Set("Origin", "http://127.0.0.1:8000")
 	w := httptest.NewRecorder()
@@ -292,7 +293,7 @@ func TestWebVendorUsesSelectedHostRelease(t *testing.T) {
 	}
 
 	fixture.facts = discovery.Facts{OSID: "debian", OSVersion: "12", OSCodename: "bookworm", APTGetOnPath: true, DPKGOnPath: true}
-	job := postUpdate(t, d, "vendor-refresh", input, false, http.StatusAccepted)
+	job := postUpdate(t, d, "vendor-refresh", input, http.StatusAccepted)
 	refreshed := job.Result.(vendorRefresh)
 	if job.Error != "" || !reflect.DeepEqual(sources, []string{"debian/bookworm"}) ||
 		refreshed.Release.Codename != "bookworm" || refreshed.Snapshot == nil ||
@@ -301,7 +302,7 @@ func TestWebVendorUsesSelectedHostRelease(t *testing.T) {
 	}
 
 	fixture.facts.OSID = "fedora"
-	unsupported := postUpdate(t, d, "vendor-refresh", input, false, http.StatusAccepted)
+	unsupported := postUpdate(t, d, "vendor-refresh", input, http.StatusAccepted)
 	report := unsupported.Result.(vendorRefresh)
 	if unsupported.Error != errUnsupportedVendor.Error() || report.Release.Supported || report.Assessment != nil || len(sources) != 1 {
 		t.Fatalf("unsupported host triggered vendor refresh: %+v, fetches: %v", unsupported, sources)

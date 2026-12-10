@@ -133,6 +133,12 @@ fixture_password=$(openssl rand -hex 24)
 fixture_password_hash=$(printf '%s\n' "$fixture_password" | openssl passwd -6 -stdin)
 printf 'probe ALL=(root) PASSWD: /usr/libexec/serverupdateops-apt-helper "", /usr/libexec/serverupdateops-apt-helper-installer "", /usr/sbin/usermod -aG docker -- probe, /usr/bin/python3\nprobe ALL=(root) NOPASSWD: /usr/libexec/serverupdateops-agent-test-fixture ""\n' > "$fixture/sudoers"
 CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$fixture/host-agent" ./cmd/serverupdateops
+mkdir "$fixture/agent-v1-source"
+git archive a74ac3dcdb45f67f39776ccafe0825747b147b48 | tar -xf - -C "$fixture/agent-v1-source"
+(
+  cd "$fixture/agent-v1-source"
+  CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "$fixture/host-agent-v1" ./cmd/serverupdateops
+)
 cat > "$fixture/docker-version" <<'DATA'
 #!/usr/bin/python3
 import socket
@@ -227,7 +233,25 @@ done
 agent_repo="$fixture/agent/dists/$distribution"
 mkdir -p "$agent_repo/main/binary-amd64"
 agent_packages=main/binary-amd64/Packages
-sed -n '/^Package: serverupdateops-rollout-fixture$/,$p' "$fixture/fresh/dists/$distribution/$agent_packages" > "$agent_repo/$agent_packages"
+cp -R "$fixture/package-2.0" "$fixture/selected-package"
+printf '%s\n' 'Depends: serverupdateops-agent-dependency' >> "$fixture/selected-package/DEBIAN/control"
+mkdir -m 0755 -p "$fixture/dependency-package/DEBIAN"
+cat > "$fixture/dependency-package/DEBIAN/control" <<'DATA'
+Package: serverupdateops-agent-dependency
+Version: 1.0
+Architecture: amd64
+Maintainer: Synthetic fixture <fixture@example.invalid>
+Description: ServerUpdateOps dependency fixture
+DATA
+: > "$agent_repo/$agent_packages"
+for part in selected dependency; do
+  archive="$fixture/$part.deb"
+  dpkg-deb --root-owner-group --build "$fixture/$part-package" "$archive"
+  {
+    cat "$fixture/$part-package/DEBIAN/control"
+    printf 'Filename: pool/%s.deb\nSize: %s\nSHA256: %s\n\n' "$part" "$(wc -c < "$archive")" "$(sha256sum "$archive" | cut -d' ' -f1)"
+  } >> "$agent_repo/$agent_packages"
+done
 sed '/^SHA256:$/,$d' "$fixture/fresh/dists/$distribution/Release" > "$agent_repo/Release"
 agent_packages_sha=$(sha256sum "$agent_repo/$agent_packages" | cut -d' ' -f1)
 agent_packages_size=$(wc -c < "$agent_repo/$agent_packages")
@@ -278,7 +302,8 @@ seed_file() {
   seed_file "$fixture/agent-setup" /usr/libexec/serverupdateops-agent-test-fixture 0755
   seed_file "$agent_repo/$agent_packages" "$fixture_root/agent/dists/$distribution/$agent_packages"
   seed_file "$agent_repo/InRelease" "$fixture_root/agent/dists/$distribution/InRelease"
-  seed_file "$fixture/rollout-2.0.deb" "$fixture_root/agent/pool/rollout-2.0.deb"
+  seed_file "$fixture/selected.deb" "$fixture_root/agent/pool/selected.deb"
+  seed_file "$fixture/dependency.deb" "$fixture_root/agent/pool/dependency.deb"
   seed_file "$fixture/rollout-1.0.deb" "$fixture_root/rollout-1.0.deb"
   seed_file "$fixture/rollout-2.0.deb" "/var/lib/serverupdateops/apt-artifacts/$artifact.deb"
   for repo in fresh stale; do
@@ -335,7 +360,7 @@ qemu_pid=$!
 if ! SERVERUPDATEOPS_VM_CONFIG="$fixture/ssh_config" SERVERUPDATEOPS_VM_OS="$1" \
   SERVERUPDATEOPS_VM_VERSION="$version" SERVERUPDATEOPS_VM_HOST_KEY="$host_public" \
   SERVERUPDATEOPS_VM_QUALIFICATION="$fixture/qualification.tar.gz" \
-  SERVERUPDATEOPS_VM_AGENT="$fixture/host-agent" \
+  SERVERUPDATEOPS_VM_AGENT="$fixture/host-agent" SERVERUPDATEOPS_VM_AGENT_PREVIOUS="$fixture/host-agent-v1" \
   SERVERUPDATEOPS_VM_HELPER_FIRST="$fixture/helper-first.json" SERVERUPDATEOPS_VM_HELPER_UPDATE="$fixture/helper-update.json" \
   SERVERUPDATEOPS_VM_ARTIFACT="$artifact" SERVERUPDATEOPS_VM_PASSWORD="$fixture_password" go test -timeout 20m ./cmd/serverupdateops -run '^TestCloudVMProbe$' -v -count=1; then
   cat "$fixture/qemu.log" >&2

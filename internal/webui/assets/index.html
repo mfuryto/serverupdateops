@@ -161,7 +161,7 @@
           <section id="apt-workflow" class="panel">
             <h2>Available package updates</h2>
             <div class="action-row">
-              <button id="agent-apt-upgrade" class="primary" type="button" hidden>Update APT packages</button>
+              <button id="agent-apt-upgrade" class="primary" type="button" hidden>Update selected packages</button>
               <button id="agent-apt-refresh" class="secondary" type="button" hidden>Refresh package lists</button>
               <button id="list-apt-updates" class="secondary" type="button">Check cached package updates</button>
             </div>
@@ -179,11 +179,16 @@
             <p id="apt-updates-status" class="muted" role="status" hidden></p>
             <p id="apt-updates-evidence" class="muted" hidden></p>
             <div id="apt-updates-view" hidden>
+              <div id="apt-selection" class="action-row" hidden>
+                <label class="choice"><input id="apt-select-all" type="checkbox"> Select all candidates</label>
+                <span id="apt-selected-count" class="muted" role="status"></span>
+                <span class="muted">Updates may install required new dependencies.</span>
+              </div>
               <label for="apt-updates-filter">Filter packages</label>
               <input id="apt-updates-filter" type="search" autocomplete="off">
               <div class="table-scroll" tabindex="0" aria-label="Available APT updates">
                 <table>
-                  <thead><tr><th scope="col">Package</th><th scope="col">Installed</th><th scope="col">Candidate</th><th scope="col">Next step</th></tr></thead>
+                  <thead><tr><th scope="col" id="apt-package-selection" hidden>Select</th><th scope="col">Package</th><th scope="col">Installed</th><th scope="col">Candidate</th><th id="apt-package-action" scope="col">Next step</th></tr></thead>
                   <tbody id="apt-updates-list"></tbody>
                 </table>
               </div>
@@ -442,7 +447,7 @@
     <p id="password-help" class="muted">Check the exact SSH route for each password. Leave a field blank to use the configured authentication for that server.</p>
     <form id="password-form" autocomplete="off">
       <div id="password-routes"></div>
-      <label id="remember-password-option" class="password-choice"><input id="remember-passwords" type="checkbox"> Remember these passwords in this tab for 10 minutes</label>
+      <label class="password-choice"><input id="remember-passwords" type="checkbox"> Remember these passwords until the tab is closed or reloaded</label>
       <p id="password-status" class="notice" role="status" hidden></p>
       <div class="dialog-actions">
         <button id="add-password-route" class="secondary" type="button">Add another server</button>
@@ -456,7 +461,7 @@
       <legend>Server credentials</legend>
       <label>Server <select data-field="route"></select></label>
       <small class="muted" data-field="summary"></small>
-      <label>SSH password <input type="password" data-field="ssh" maxlength="512" autocomplete="off"></label>
+      <label data-field="ssh-label">SSH password <input type="password" data-field="ssh" maxlength="512" autocomplete="off"></label>
       <label data-field="sudo-label">Sudo password <input type="password" data-field="sudo" maxlength="512" autocomplete="off"></label>
       <button class="secondary" type="button" data-field="remove">Remove credentials</button>
     </fieldset>
@@ -479,10 +484,6 @@
         <input name="token-origin" type="url" maxlength="253" autocomplete="off">
         <small class="muted">Registry credentials may be sent to this issuer. Enter only an independently trusted origin.</small>
       </label>
-      <label>Maintenance code
-        <input name="code" type="password" required autocomplete="off" spellcheck="false">
-      </label>
-      <small class="muted">Read the separate code from the terminal, or use <code>serverupdateops web maintenance-code</code> for the user service.</small>
       <div class="dialog-actions">
         <button id="cancel-maintenance" class="secondary" type="button">Cancel</button>
         <button id="confirm-maintenance" class="primary" type="submit"></button>

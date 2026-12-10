@@ -40,12 +40,7 @@ export function initializeMaintenance(request, showAssessment) {
   let agentReady = false;
   let aptAgentAction = "";
   let aptAgentReport;
-  let agentAuthorization;
-  let agentAuthorizationTimer;
-  window.addEventListener("pagehide", () => {
-    agentAuthorization = undefined;
-    clearTimeout(agentAuthorizationTimer);
-  });
+  const selectedAPT = new Set();
   let dockerIssuer = "";
 
   const targetOf = (entry) => ({host_id: entry.id, destination: entry.destination, bastion: entry.bastion || ""});
@@ -74,7 +69,7 @@ export function initializeMaintenance(request, showAssessment) {
     reviewedFix = undefined;
     planFields().namedItem("artifact").value = "";
     setText("apt-fix-status", finding.advisory + " · Checking the cached APT candidate…");
-    run("apt-fix-check", {finding, security_only: securityOnly()}, undefined, [finding.target.host_id]);
+    run("apt-fix-check", {finding, security_only: securityOnly()}, [finding.target.host_id]);
   }
 
   function showFix(result) {
@@ -99,6 +94,35 @@ export function initializeMaintenance(request, showAssessment) {
     drawFix();
   }
 
+  const aptKey = (entry) => JSON.stringify([entry.package, entry.architecture, entry.candidate]);
+
+  function aptSelection() {
+    return sameRoute(updates?.target, host)
+      ? updates.updates.filter((pkg) => selectedAPT.has(aptKey(pkg)))
+      : [];
+  }
+
+  function drawAPTSelection() {
+    const rows = sameRoute(updates?.target, host) ? updates.updates : [];
+    const count = aptSelection().length;
+    show("apt-selection", agentReady && rows.length > 0);
+    show("apt-package-selection", agentReady);
+    show("apt-package-action", !agentReady);
+    const all = $("apt-select-all");
+    all.checked = count > 0 && count === rows.length;
+    all.indeterminate = count > 0 && count < rows.length;
+    all.disabled = busy || rows.length === 0 || rows.length > 256;
+    setText("apt-selected-count", count + " selected" + (rows.length > 256 ? " · Select up to 256 packages." : ""));
+    $("agent-apt-upgrade").disabled = busy || !agentReady || count === 0 || count > 256;
+  }
+
+  $("apt-select-all").addEventListener("change", (event) => {
+    if (busy || !sameRoute(updates?.target, host) || updates.updates.length > 256) return;
+    selectedAPT.clear();
+    if (event.currentTarget.checked) for (const row of updates.updates) selectedAPT.add(aptKey(row));
+    drawAPTUpdates();
+  });
+
   function drawAPTUpdates() {
     const active = sameRoute(updates?.target, host);
     show("apt-updates-view", Boolean(active && updates.updates.length));
@@ -107,6 +131,7 @@ export function initializeMaintenance(request, showAssessment) {
     $("list-apt-updates").disabled = busy || !host;
     const list = $("apt-updates-list");
     list.replaceChildren();
+    drawAPTSelection();
     if (!active) return;
     const filter = $("apt-updates-filter").value.trim().toLowerCase();
     const rows = updates.updates.filter((row) => (row.package + ":" + row.architecture).includes(filter));
@@ -124,6 +149,21 @@ export function initializeMaintenance(request, showAssessment) {
           : "No newer packages in the cached indexes.");
     for (const update of rows) {
       const row = element("tr", "");
+      if (agentReady) {
+        const cell = element("td", "");
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.setAttribute("aria-label", "Select " + update.package + " (" + update.architecture + ")");
+        checkbox.checked = selectedAPT.has(aptKey(update));
+        checkbox.disabled = busy;
+        checkbox.addEventListener("change", () => {
+          if (checkbox.checked) selectedAPT.add(aptKey(update));
+          else selectedAPT.delete(aptKey(update));
+          drawAPTSelection();
+        });
+        cell.append(checkbox);
+        row.append(cell);
+      }
       row.append(element("td", update.package + ":" + update.architecture),
         element("td", update.installed), element("td", update.candidate));
       const action = element("td", "");
@@ -139,8 +179,10 @@ export function initializeMaintenance(request, showAssessment) {
         showUpdateView("plans");
         $("apt-plan-form").requestSubmit();
       });
-      if (!agentReady) action.append(button);
-      row.append(action);
+      if (!agentReady) {
+        action.append(button);
+        row.append(action);
+      }
       list.append(row);
     }
   }
@@ -154,7 +196,7 @@ export function initializeMaintenance(request, showAssessment) {
       show("apt-agent-installed", false);
       show("apt-agent-installed-at", false);
       show("apt-agent-result-detail", false);
-      setText("apt-agent-result-status", aptAgentAction === "agent-apt-upgrade"
+      setText("apt-agent-result-status", aptAgentAction !== "agent-apt-refresh"
         ? "APT is refreshing sources, installing eligible updates, and verifying installed versions."
         : "APT is refreshing package lists.");
       return;
@@ -170,7 +212,9 @@ export function initializeMaintenance(request, showAssessment) {
     if (report.error) {
       status = report.action === "apt-upgrade" ? "APT upgrade could not be confirmed" : "APT refresh could not be confirmed";
     } else if (verified) {
-      status = counts(packages.length) + " updated and verified";
+      const dependencies = packages.filter((pkg) => !pkg.before).length;
+      status = counts(packages.length - dependencies) + " updated and verified";
+      if (dependencies) status += " · " + dependencies + (dependencies === 1 ? " dependency" : " dependencies") + " installed";
     } else if (receipt?.state === "current") {
       status = "No packages were installed";
     } else {
@@ -178,6 +222,12 @@ export function initializeMaintenance(request, showAssessment) {
     }
     const detail = [
       report.error,
+      ...(receipt?.skipped || []).map((pkg) => pkg.package + " (" + pkg.architecture + "): " + ({
+        held: "held on the server.",
+        phased: "waiting for phased rollout.",
+        candidate_changed: "candidate changed since selection. Check available updates again.",
+        not_selected: "APT could not select this version within the upgrade rules.",
+      }[pkg.reason] || "skipped.")),
       remaining && receipt?.state === "current"
         ? "APT still lists " + counts(remaining) + " with newer candidates. APT did not select them for this upgrade."
         : remaining ? counts(remaining) + " with newer candidates remain." : "",
@@ -194,7 +244,7 @@ export function initializeMaintenance(request, showAssessment) {
     show("apt-agent-installed", packages.length > 0);
     for (const pkg of packages) {
       const row = element("tr", "");
-      row.append(element("td", pkg.package), element("td", pkg.before), element("td", pkg.after));
+      row.append(element("td", pkg.package), element("td", pkg.before || "New dependency"), element("td", pkg.after));
       list.append(row);
     }
   }
@@ -291,7 +341,7 @@ export function initializeMaintenance(request, showAssessment) {
   $("review-docker-access").addEventListener("click", async () => {
     if (!host || busy) return;
     dockerAccess = undefined;
-    await run("docker-access-review", {target: targetOf(host)}, undefined, [host.id]);
+    await run("docker-access-review", {target: targetOf(host)}, [host.id]);
     if (busy || !dockerAccess?.reference || !sameRoute(dockerAccess.target, host)) return;
     if (Date.now() >= new Date(dockerAccess.expires_at).getTime()) {
       dockerAccess = undefined;
@@ -363,7 +413,7 @@ export function initializeMaintenance(request, showAssessment) {
   function checkDockerUpdate() {
     run("docker-check-update", {
       target: targetOf(host), container: dockerSelection.container.id, token_origin: dockerIssuer,
-    }, undefined, [host.id]);
+    }, [host.id]);
   }
 
   $("find-docker-tags").addEventListener("click", () => {
@@ -377,7 +427,7 @@ export function initializeMaintenance(request, showAssessment) {
 
   $("prepare-docker-rollout").addEventListener("click", () => {
     if (busy || !dockerCandidate || !sameRoute(dockerCandidate.target, host)) return;
-    run("docker-plan", dockerCandidate, undefined, [host.id]);
+    run("docker-plan", dockerCandidate, [host.id]);
   });
 
   function drawDockerRecord(record) {
@@ -422,7 +472,7 @@ export function initializeMaintenance(request, showAssessment) {
       false, [plan.target.host_id]);
   });
   $("reconcile-docker-rollout").addEventListener("click", () => {
-    if (dockerRecord) run("docker-reconcile", {id: dockerRecord.digest}, undefined, [dockerRecord.plan.target.host_id]);
+    if (dockerRecord) run("docker-reconcile", {id: dockerRecord.digest}, [dockerRecord.plan.target.host_id]);
   });
   $("load-docker-history").addEventListener("click", async () => {
     try {
@@ -452,7 +502,7 @@ export function initializeMaintenance(request, showAssessment) {
     dockerAccess = undefined;
     clearDockerComparison();
     clearDockerReview();
-    run("docker-inventory", {target: targetOf(host)}, undefined, [host.id]);
+    run("docker-inventory", {target: targetOf(host)}, [host.id]);
   });
 
   submit("docker-compare-form", (fields) => {
@@ -462,7 +512,7 @@ export function initializeMaintenance(request, showAssessment) {
     run("docker-compare", {
       target: targetOf(host), container: dockerSelection.container.id,
       image: value(fields, "image"), token_origin: dockerIssuer,
-    }, undefined, [host.id]);
+    }, [host.id]);
   });
 
   $("docker-to-compose").addEventListener("click", async () => {
@@ -488,7 +538,7 @@ export function initializeMaintenance(request, showAssessment) {
     if (!host || busy) return;
     updates = undefined;
     $("apt-updates-filter").value = "";
-    run("apt-list-updates", {target: targetOf(host)}, undefined, [host.id]);
+    run("apt-list-updates", {target: targetOf(host)}, [host.id]);
   });
   $("recheck-apt-fix").addEventListener("click", checkFix);
   $("clear-apt-fix").addEventListener("click", clearFix);
@@ -527,12 +577,13 @@ export function initializeMaintenance(request, showAssessment) {
 
   function drawHostAgent() {
     show("host-agent-panel", Boolean(host));
-    show("install-host-agent", Boolean(host) && !agentReady);
+    show("install-host-agent", Boolean(host));
+    setText("install-host-agent", agentReady ? "Update agent" : "Install agent");
     show("agent-latest", Boolean(host) && agentReady);
     show("agent-apt-upgrade", agentReady);
     show("agent-apt-refresh", agentReady);
     $("install-host-agent").disabled = busy || !host;
-    $("agent-apt-upgrade").disabled = busy || !agentReady;
+    drawAPTSelection();
     $("agent-apt-refresh").disabled = busy || !agentReady;
     $("agent-latest").disabled = busy || !agentReady;
     setText("host-agent-status", agentReady ? "Enrolled for updates" : "Install once to enable updates from the browser.");
@@ -541,8 +592,8 @@ export function initializeMaintenance(request, showAssessment) {
   function startAgentAction(action, fields, title, effect) {
     if (!host || busy) return;
     const input = {target: targetOf(host), ...fields};
-    if (action !== "agent-install" && agentAuthorization?.until > Date.now()) {
-      run(action, input, agentAuthorization.code, [host.id]);
+    if (action !== "agent-install") {
+      run(action, input, [host.id]);
     } else {
       ask(action, input, undefined, title, effect, false, [host.id]);
     }
@@ -550,14 +601,17 @@ export function initializeMaintenance(request, showAssessment) {
 
   $("install-host-agent").addEventListener("click", () => {
     if (!host) return;
-    startAgentAction("agent-install", {}, "Install host agent",
+    startAgentAction("agent-install", {}, agentReady ? "Update host agent" : "Install host agent",
       "Use administrator sudo on " + host.id + " (" + host.destination +
-      ") to install the agent and authorize its fixed update command.");
+      ") to install the current agent and authorize its fixed update command.");
   });
   $("agent-apt-upgrade").addEventListener("click", () => {
     if (!host) return;
-    startAgentAction("agent-apt-upgrade", {}, "Update APT packages",
-      "Refresh and upgrade eligible installed packages on " + host.id + ", then verify the installed versions.");
+    const selected = aptSelection();
+    if (!selected.length || selected.length > 256) return;
+    startAgentAction("agent-apt-upgrade-selected", {selected: selected.map(({package: name, architecture, candidate}) => ({
+      package: name, architecture, candidate,
+    }))}, "Update selected packages", "");
   });
   $("agent-apt-refresh").addEventListener("click", () => {
     if (!host) return;
@@ -565,7 +619,7 @@ export function initializeMaintenance(request, showAssessment) {
       "Refresh the configured APT sources on " + host.id + ".");
   });
   $("agent-latest").addEventListener("click", () => {
-    if (host) run("agent-latest", {target: targetOf(host)}, undefined, [host.id]);
+    if (host) run("agent-latest", {target: targetOf(host)}, [host.id]);
   });
 
   function drawAgentResult(result) {
@@ -851,10 +905,11 @@ export function initializeMaintenance(request, showAssessment) {
 
   async function display(job) {
     const result = job.result;
-    if (job.action === "agent-apt-upgrade" || job.action === "agent-apt-refresh") {
+    if (job.action === "agent-apt-upgrade" || job.action === "agent-apt-upgrade-selected" || job.action === "agent-apt-refresh") {
       if (sameRoute(result?.target, host)) {
-        if (job.action === "agent-apt-upgrade") aptAgentReport = result;
+        if (job.action !== "agent-apt-refresh") aptAgentReport = result;
         updates = result.updates;
+        selectedAPT.clear();
         drawAPTUpdates();
       }
       if (job.action === "agent-apt-refresh") {
@@ -915,6 +970,7 @@ export function initializeMaintenance(request, showAssessment) {
       message(job.error || (result.state === "verified" ? "Replacement is running and healthy." : ""));
     } else if (job.action === "apt-list-updates" && result) {
       updates = result;
+      selectedAPT.clear();
       drawAPTUpdates();
       message("");
     } else if (job.action === "apt-fix-check" && result) {
@@ -967,9 +1023,9 @@ export function initializeMaintenance(request, showAssessment) {
     return job;
   }
 
-  async function run(action, input, code, targets) {
+  async function run(action, input, targets) {
     if (busy) return;
-    if (action === "agent-apt-upgrade" || action === "agent-apt-refresh") {
+    if (action === "agent-apt-upgrade" || action === "agent-apt-upgrade-selected" || action === "agent-apt-refresh") {
       aptAgentAction = action;
       drawAPTAgentReport();
     }
@@ -978,15 +1034,15 @@ export function initializeMaintenance(request, showAssessment) {
       "agent-install": "Installing and verifying the host agent…",
       "agent-apt-refresh": "Refreshing the server’s package lists…",
       "agent-apt-upgrade": "Refreshing, updating and verifying packages…",
+      "agent-apt-upgrade-selected": "Checking and updating the selected package versions…",
       "agent-image-update": "Finding the image, applying the update and verifying health…",
     };
     message(activity[action] || "Operation in progress…");
     try {
-      const job = await request("/api/maintenance/" + action, input, code, targets);
+      const job = await request("/api/maintenance/" + action, input, targets);
       show("last-update-operation", true);
       return await watch(job);
     } catch (error) {
-      if (action.startsWith("agent-") && error.message === "Enter the separate maintenance code.") agentAuthorization = undefined;
       message(error.message);
     } finally {
       if (aptAgentAction === action) {
@@ -1006,7 +1062,7 @@ export function initializeMaintenance(request, showAssessment) {
       const scope = job.action.split("-")[0];
       show("last-update-operation", Boolean(job.id));
       if (job.id && (job.running || openCompleted)) {
-        if (job.running && (job.action === "agent-apt-upgrade" || job.action === "agent-apt-refresh")) {
+        if (job.running && (job.action === "agent-apt-upgrade" || job.action === "agent-apt-upgrade-selected" || job.action === "agent-apt-refresh")) {
           aptAgentAction = job.action;
           drawAPTAgentReport();
         }
@@ -1021,6 +1077,7 @@ export function initializeMaintenance(request, showAssessment) {
     } finally {
       if (aptAgentAction) {
         aptAgentAction = "";
+        selectedAPT.clear();
         drawAPTAgentReport();
       }
       setBusy(false);
@@ -1074,19 +1131,12 @@ export function initializeMaintenance(request, showAssessment) {
       input.setCustomValidity("");
       return;
     }
-    const code = value(fields, "code");
     if (reference) input.confirm = confirm;
     if (issuer) input.token_origin = value(fields, "token-origin");
     pending = undefined;
     dialog.close();
-    // Keep the separate code only for this request.
     confirmation.reset();
-    const result = await run(action, input, code, targets);
-    if (action.startsWith("agent-") && result) {
-      agentAuthorization = {code, until: Date.now() + 600000};
-      clearTimeout(agentAuthorizationTimer);
-      agentAuthorizationTimer = setTimeout(() => { agentAuthorization = undefined; }, 600000);
-    }
+    await run(action, input, targets);
   });
 
   function selectedHost() {
@@ -1138,7 +1188,7 @@ export function initializeMaintenance(request, showAssessment) {
       if (reviewedFix?.status !== "candidate_fixes") return;
       const fixInput = {finding, reviewed: reviewedFix, security_only: input.security_only, use_policy: !wantsExecution};
       if (wantsExecution) fixInput.execution = execution;
-      run("apt-fix-plan", fixInput, undefined, [id]);
+      run("apt-fix-plan", fixInput, [id]);
     } else {
       if (wantsExecution) {
         input.execution = execution;
@@ -1146,13 +1196,13 @@ export function initializeMaintenance(request, showAssessment) {
         delete input.host_id;
         input.target = targetOf(host);
       }
-      run("apt-plan", input, undefined, [id]);
+      run("apt-plan", input, [id]);
     }
   });
   $("check-apt-helper").addEventListener("click", () => {
     if (!selectedHost()) return;
     helperSetup = undefined;
-    run("apt-helper-setup", {target: targetOf(host)}, undefined, [host.id]);
+    run("apt-helper-setup", {target: targetOf(host)}, [host.id]);
   });
   submit("apt-helper-form", async (fields) => {
     if (!selectedHost()) return;
@@ -1240,7 +1290,7 @@ export function initializeMaintenance(request, showAssessment) {
   submit("open-rollout-form", (fields) => run(kind() + "-status", {id: value(fields, "id")}));
   $("reconcile-rollout").addEventListener("click", () => {
     if (reviewedRollout) {
-      run(kind() + "-reconcile", {id: reviewedRollout.id || reviewedRollout.plan_digest}, undefined, rolloutTargets(reviewedRollout));
+      run(kind() + "-reconcile", {id: reviewedRollout.id || reviewedRollout.plan_digest}, rolloutTargets(reviewedRollout));
     }
   });
   $("continue-rollout").addEventListener("click", () => {
@@ -1282,6 +1332,7 @@ export function initializeMaintenance(request, showAssessment) {
         dockerAccessNeeded = false;
         helperSetup = undefined;
         aptAgentReport = undefined;
+        selectedAPT.clear();
         aptAgentAction = "";
         agentReady = false;
         show("agent-result", false);

@@ -28,11 +28,6 @@ func runWeb(ctx context.Context, args []string, output, diagnostics io.Writer) i
 				return report(diagnostics, "web code", err)
 			}
 			return 0
-		case "maintenance-code":
-			if err := printWebServiceCode(output, webMaintenanceFile); err != nil {
-				return report(diagnostics, "web maintenance-code", err)
-			}
-			return 0
 		}
 	}
 
@@ -45,11 +40,11 @@ func runWeb(ctx context.Context, args []string, output, diagnostics io.Writer) i
 	}
 	a, err := app.FromEnvironment()
 	if err == nil {
-		var publishCodes func(string, string) error
+		var publishCode func(string) error
 		if *service {
-			publishCodes = saveWebServiceCodes
+			publishCode = saveWebServiceCode
 		}
-		err = webui.Serve(ctx, a, discovery.SSH{}, output, *port, publishCodes)
+		err = webui.Serve(ctx, a, discovery.SSH{}, output, *port, publishCode)
 	}
 	if err != nil {
 		return report(diagnostics, "web", err)

@@ -461,6 +461,8 @@ func updateError(err error) string {
 		return "APT did not confirm an upgrade of only the selected package. Plans require a single upgrade with no other installations, removals or configurations."
 	case errors.Is(err, discovery.ErrHelperInstall):
 		return discovery.ErrHelperInstall.Error()
+	case errors.Is(err, discovery.ErrAgentInstall) && errors.Is(err, discovery.ErrSudoAuth):
+		return "Sudo did not authorize agent installation. Check the administrator password and the target's sudo policy."
 	case errors.Is(err, discovery.ErrSudoAuth):
 		return "Sudo authentication or the APT helper handshake failed. Check the password and helper setup. Reconcile a paused rollout before continuing."
 	case errors.Is(err, app.ErrRolloutPaused):

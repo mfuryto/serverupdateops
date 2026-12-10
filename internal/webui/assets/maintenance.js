@@ -901,7 +901,13 @@ export function initializeMaintenance(request, showAssessment) {
   async function run(action, input, code, targets) {
     if (busy) return;
     setBusy(true);
-    message("Operation in progress…");
+    const activity = {
+      "agent-install": "Installing and verifying the host agent…",
+      "agent-apt-refresh": "Refreshing the server’s package lists…",
+      "agent-apt-upgrade": "Refreshing, updating and verifying packages…",
+      "agent-image-update": "Finding the image, applying the update and verifying health…",
+    };
+    message(activity[action] || "Operation in progress…");
     try {
       const job = await request("/api/maintenance/" + action, input, code, targets);
       show("last-update-operation", true);

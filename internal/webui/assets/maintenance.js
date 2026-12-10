@@ -138,6 +138,7 @@ export function initializeMaintenance(request, showAssessment) {
     show("docker-comparison", false);
     show("docker-to-compose", false);
     show("prepare-docker-rollout", false);
+    show("docker-plan-prerequisite", false);
     show("docker-update-form", false);
   }
 
@@ -204,6 +205,12 @@ export function initializeMaintenance(request, showAssessment) {
     const row = dockerSelection.container;
     show("docker-to-compose", Boolean(dockerSelection.compose_registered && row.compose_project));
     show("prepare-docker-rollout", !row.compose_project && row.state === "running" && row.health === "healthy");
+    const prerequisite = row.compose_project
+      ? dockerSelection.compose_registered ? "" : "Register the Compose project before creating a plan."
+      : row.state !== "running" ? "Start the container before creating an update plan."
+        : row.health !== "healthy" ? "Docker must report a healthy container with a working health check before you can create a plan." : "";
+    setText("docker-plan-prerequisite", prerequisite);
+    show("docker-plan-prerequisite", Boolean(prerequisite));
   }
 
   function showDockerTags(result) {
@@ -374,6 +381,7 @@ export function initializeMaintenance(request, showAssessment) {
     drawFix();
     drawAPTUpdates();
     drawDockerInventory();
+    $("check-apt-helper").disabled = value || !host;
   }
 
   function sameRoute(observation, entry) {
@@ -462,17 +470,18 @@ export function initializeMaintenance(request, showAssessment) {
     review("plan-review", [
       ["Reference", record.digest],
       ["Host", target.host_id + " · " + target.destination + (target.bastion ? " via " + target.bastion : "")],
-      ["Package / service", packageUpdate?.selector || compose?.registered_project.project + "/" + compose?.service],
+      ["Package / service", packageUpdate?.selector || (compose && compose.registered_project.project + "/" + compose.service)],
       ["Installed / previous", installed],
       ["Candidate", candidate],
       ["Advisory fix", plan.fix && plan.fix.advisory + " · " + plan.fix.fixed_version + " (" + plan.fix.version_basis + ")"],
       ["Approval", record.approval ? "Approved by UID " + record.approval.operator_uid : "Awaiting approval"],
       ["Expires", expires.toLocaleString()],
-      ["Execution", executable ? "Execution evidence recorded" : "Assessment plan"],
+      ["Execution", executable ? "Execution evidence recorded" : "Simulation only"],
       ["Artifact SHA-256", plan.execution?.artifact_sha256],
       ["Service check", plan.execution?.service],
     ], record);
     show("plan-actions", true);
+    show("apt-plan-rollout-requirements", kind() === "apt" && !executable);
     show("approve-plan", unexpired && !record.approval);
     show("use-apt-plan", kind() === "apt" && Boolean(record.approval) && unexpired && executable);
     show("deploy-compose", kind() === "compose" && Boolean(record.approval) && unexpired && executable);
@@ -564,7 +573,7 @@ export function initializeMaintenance(request, showAssessment) {
     aptPreview = undefined;
     $("open-plan-form").reset();
     $("open-rollout-form").reset();
-    for (const id of ["plan-review", "plan-actions", "rollout-preview", "deploy-apt", "rollout-review", "rollout-actions"]) show(id, false);
+    for (const id of ["plan-review", "plan-actions", "apt-plan-rollout-requirements", "rollout-preview", "deploy-apt", "rollout-review", "rollout-actions"]) show(id, false);
   }
 
   function showUpdateView(view) {
@@ -603,7 +612,7 @@ export function initializeMaintenance(request, showAssessment) {
   }
 
   function viewForAction(action) {
-    if (action === "apt-helper-install") return "helper";
+    if (action === "apt-helper-install" || action === "apt-helper-setup") return "helper";
     if (action === "apt-list-updates") return "packages";
     if (/-(preview|start|continue|reconcile|status|rollback)$/.test(action)) return "rollouts";
     return "plans";
@@ -613,7 +622,10 @@ export function initializeMaintenance(request, showAssessment) {
     const result = job.result;
     if (result && job.action.startsWith(kind() + "-")) {
       if (kind() !== "vendor") showUpdateView(viewForAction(job.action));
-      if (result.digest && result.plan) renderPlan(result);
+      if ((kind() === "apt" || kind() === "compose") && result.digest && result.plan) {
+        renderPlan(result);
+        $("plan-review").focus();
+      }
       if (result.plans?.length) renderPreview(result);
       if ((result.id && result.hosts) || (result.plan_digest && result.state)) renderRollout(result);
       if (job.action === "compose-register" && !job.error) await loadProjects();
@@ -642,7 +654,24 @@ export function initializeMaintenance(request, showAssessment) {
       setText("apt-fix-status", job.error);
       message(job.error);
     } else if (job.action === "apt-helper-install" && result) {
-      message("APT helper installed and verified at sequence " + result.sequence + " · " + result.sha256);
+      if (sameRoute(result.target, host)) {
+        setText("apt-helper-installation-result", "APT helper installation verified on " + host.id +
+          " · Sequence " + result.sequence + " · SHA-256 " + result.sha256);
+        show("apt-helper-installation-result", true);
+      }
+      message("");
+    } else if (job.action === "apt-helper-setup" && result) {
+      if (sameRoute(result.target, host)) {
+        review("apt-helper-setup", [
+          ["Server", result.target.host_id + " · " + result.target.destination],
+          ["Installer", result.installer ? "Executable" : "Missing or inaccessible"],
+          ["Enrolled signing key", result.trust_key ? "Present" : "Missing or inaccessible"],
+          ["APT helper", result.helper ? "Executable" : "Missing or inaccessible"],
+          ["Rollout policy file", result.policy ? "Present" : "Missing or inaccessible"],
+          ["Checked", new Date(result.observed_at).toLocaleString()],
+        ], result);
+      }
+      message("");
     } else if (job.action === "vendor-refresh" && result) {
       if (sameRoute(result.release, host)) {
         detected = result.release;
@@ -795,15 +824,27 @@ export function initializeMaintenance(request, showAssessment) {
     if (!id) return;
     const execution = {host_key: value(fields, "host-key"), artifact_sha256: value(fields, "artifact"), service: value(fields, "service")};
     const input = {host_id: id, package: value(fields, "package"), security_only: fields.namedItem("security-only").checked};
+    const wantsExecution = execution.host_key || execution.service || (!finding && execution.artifact);
+    if (wantsExecution && !Object.values(execution).every(Boolean)) {
+      message("Enter all three rollout fields, or clear them to create a simulation-only plan.");
+      return;
+    }
+    reviewedPlan = undefined;
+    for (const id of ["plan-review", "plan-actions", "apt-plan-rollout-requirements"]) show(id, false);
     if (finding) {
       if (reviewedFix?.status !== "candidate_fixes") return;
       const fixInput = {finding, reviewed: reviewedFix, security_only: input.security_only};
-      if (execution.host_key || execution.service) fixInput.execution = execution;
+      if (wantsExecution) fixInput.execution = execution;
       run("apt-fix-plan", fixInput, undefined, [id]);
     } else {
-      if (Object.values(execution).some(Boolean)) input.execution = execution;
+      if (wantsExecution) input.execution = execution;
       run("apt-plan", input);
     }
+  });
+  $("check-apt-helper").addEventListener("click", () => {
+    if (!selectedHost()) return;
+    show("apt-helper-setup", false);
+    run("apt-helper-setup", {target: targetOf(host)}, undefined, [host.id]);
   });
   submit("apt-helper-form", async (fields) => {
     if (!selectedHost()) return;
@@ -928,8 +969,13 @@ export function initializeMaintenance(request, showAssessment) {
         clearDockerComparison();
         resetReviews();
         clearFix();
+        $("apt-plan-form").reset();
+        $("apt-helper-form").reset();
+        show("apt-helper-setup", false);
+        show("apt-helper-installation-result", false);
       }
       host = selected;
+      $("check-apt-helper").disabled = busy || !host;
       drawAPTUpdates();
       drawDockerInventory();
       setText("maintenance-host", host ? "Selected host: " + host.id : "Select a host in Inventory.");

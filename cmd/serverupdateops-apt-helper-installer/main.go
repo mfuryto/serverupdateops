@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	trustPath  = "/etc/serverupdateops/apt-helper-signing.pem"
+	trustPath  = helperbundle.TrustPath
 	ledgerName = "apt-helper-installation.json"
 )
 

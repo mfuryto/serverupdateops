@@ -9,12 +9,51 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mfuryto/serverupdateops/internal/app"
+	"github.com/mfuryto/serverupdateops/internal/discovery"
 	"github.com/mfuryto/serverupdateops/internal/helperbundle"
 )
 
 type installerFixture struct {
 	*fixtureTransport
-	calls int
+	calls       int
+	setupChecks int
+}
+
+func (f *installerFixture) InspectAPTHelperSetup(_ context.Context, destination, bastion string) (discovery.APTHelperSetup, error) {
+	f.checkRoute(destination, bastion)
+	f.setupChecks++
+	return discovery.APTHelperSetup{Installer: true, TrustKey: true}, nil
+}
+
+func TestWebHelperSetupChecksReviewedRouteWithoutMaintenanceCode(t *testing.T) {
+	d, probe := newFixture(t)
+	d.ctx = t.Context()
+	d.maintenanceCode = fixtureMaintenanceCode
+	installer := &installerFixture{fixtureTransport: probe}
+	d.transport = installer
+	target := app.PlanTarget{HostID: "fixture", Destination: "fixture-target", Bastion: "fixture-jump"}
+	report := postUpdate(t, d, "apt-helper-setup", map[string]any{"target": target}, false, http.StatusAccepted)
+	if report.Error != "" || installer.setupChecks != 1 || installer.calls != 0 {
+		t.Fatalf("setup check did not complete read-only: %+v", report)
+	}
+	body, err := json.Marshal(report.Result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result struct {
+		Target app.PlanTarget `json:"target"`
+		discovery.APTHelperSetup
+	}
+	if err := json.Unmarshal(body, &result); err != nil || result.Target != target ||
+		!result.Installer || !result.TrustKey || result.Helper || result.Policy {
+		t.Fatalf("unexpected setup report: %s (%v)", body, err)
+	}
+	target.Bastion = "changed-jump"
+	report = postUpdate(t, d, "apt-helper-setup", map[string]any{"target": target}, false, http.StatusAccepted)
+	if report.Error != app.ErrHostEdited.Error() || installer.setupChecks != 1 {
+		t.Fatalf("changed route was not rejected: %+v", report)
+	}
 }
 
 func (f *installerFixture) InstallAPTHelper(_ context.Context, destination, bastion, _ string, b helperbundle.Bundle) (helperbundle.Result, error) {

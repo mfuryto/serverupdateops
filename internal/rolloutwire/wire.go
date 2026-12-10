@@ -10,6 +10,7 @@ import (
 )
 
 const HelperPath = "/usr/libexec/serverupdateops-apt-helper"
+const PolicyPath = "/etc/serverupdateops/apt-rollout.json"
 const HelperReady = "SERVERUPDATEOPS_APT_HELPER_READY_1\n"
 const HelperTransactionsDir = "/var/lib/serverupdateops/apt-transactions"
 const HelperTransactionsFile = "transactions.json"

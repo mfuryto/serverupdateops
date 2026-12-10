@@ -237,15 +237,23 @@ func verifyVMHelperInstallation(t *testing.T, ctx context.Context, a app.App, tr
 	}
 	first := loadBundle("SERVERUPDATEOPS_VM_HELPER_FIRST")
 	update := loadBundle("SERVERUPDATEOPS_VM_HELPER_UPDATE")
+	wantSetup := discovery.APTHelperSetup{Installer: true, TrustKey: true, Policy: true}
+	if setup, err := transport.InspectAPTHelperSetup(ctx, host.Destination, host.Bastion); err != nil || setup != wantSetup {
+		t.Fatalf("enrolled guest before helper installation: %+v (%v)", setup, err)
+	}
 	for _, bundle := range []helperbundle.Bundle{first, update} {
 		if result, err := a.InstallAPTHelper(ctx, host, key, bundle, transport); err != nil || result.Digest != bundle.Digest {
 			t.Fatalf("signed helper installation at sequence %d: %+v (%v)", bundle.Sequence, result, err)
 		}
 	}
+	wantSetup.Helper = true
+	if setup, err := transport.InspectAPTHelperSetup(ctx, host.Destination, host.Bastion); err != nil || setup != wantSetup {
+		t.Fatalf("enrolled guest after helper installation: %+v (%v)", setup, err)
+	}
 	if _, err := a.InstallAPTHelper(ctx, host, key, first, transport); !errors.Is(err, discovery.ErrHelperInstall) {
 		t.Fatalf("expected a rejected helper downgrade: %v", err)
 	}
-	t.Log("verified signed helper first installation, update, readback and downgrade rejection")
+	t.Log("verified read-only helper setup, signed installation, update, readback and downgrade rejection")
 }
 
 type lostVMReply struct{ discovery.SSH }

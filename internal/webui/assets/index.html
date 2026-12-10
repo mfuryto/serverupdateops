@@ -167,6 +167,7 @@
 
           <section id="apt-plan-workflow" class="panel" hidden>
             <h2>Create an APT plan</h2>
+            <p class="muted">Simulate one package update over SSH. This works without the APT helper or sudo.</p>
             <div id="apt-fix-view" hidden>
               <p id="apt-fix-status" class="notice" role="status" tabindex="-1"></p>
               <div class="action-row">
@@ -178,8 +179,8 @@
               <label>Package <input name="package" maxlength="160" placeholder="openssl:amd64" required></label>
               <label class="choice"><input name="security-only" type="checkbox" checked>Require a fresh security source</label>
               <details class="wide">
-                <summary>Execution prerequisites</summary>
-                <p class="muted">Supply the independently verified key, staged artifact digest and service required by the target's scoped APT helper.</p>
+                <summary>Make this plan eligible for rollout</summary>
+                <p class="muted">Provide all three fields for a rollout plan. Leave them blank for a simulation-only plan.</p>
                 <div class="operation-form">
                   <label class="wide">SSH host public key <input name="host-key" placeholder="ssh-ed25519 AAAA…" maxlength="128"></label>
                   <label>Artifact SHA-256 <input name="artifact" maxlength="64" spellcheck="false"></label>
@@ -194,6 +195,11 @@
             <h2>Docker images used by containers</h2>
             <button id="list-docker-images" class="primary" type="button">Load container images</button>
             <p id="docker-images-status" class="muted" role="status" hidden></p>
+            <details>
+              <summary>Docker access on the target</summary>
+              <p>From the registered SSH account on the target, run <code>docker --host unix:///var/run/docker.sock version</code> without sudo. Both Client and Server should be shown.</p>
+              <p>A target administrator must authorize access. Access to the system Docker socket grants root-equivalent privileges.</p>
+            </details>
             <div id="docker-images-view" class="table-scroll" tabindex="0" aria-label="Docker container images" hidden>
               <table>
                 <thead><tr><th scope="col">Container</th><th scope="col">Configured image</th><th scope="col">State</th><th scope="col">Next step</th></tr></thead>
@@ -217,6 +223,7 @@
             <div id="docker-comparison" hidden>
               <p id="docker-comparison-status" class="notice" role="status"></p>
               <p id="docker-candidate-digest"></p>
+              <p id="docker-plan-prerequisite" class="muted" hidden></p>
               <button id="docker-to-compose" class="secondary" type="button" hidden>Plan Compose update</button>
               <button id="prepare-docker-rollout" class="secondary" type="button" hidden>Plan Docker update</button>
             </div>
@@ -273,7 +280,8 @@
                 <button type="submit" class="secondary">Open plan</button>
               </form>
             </details>
-            <div id="plan-review" hidden></div>
+            <div id="plan-review" tabindex="-1" hidden></div>
+            <p id="apt-plan-rollout-requirements" class="notice" hidden>To add this package to a rollout, create a new plan with the verified SSH host key, staged artifact SHA-256 and systemd service. The target also needs the APT helper, rollout policy and scoped sudo authorization.</p>
             <div id="plan-actions" class="action-row" hidden>
               <button id="approve-plan" type="button" class="primary">Approve plan</button>
               <button id="use-apt-plan" type="button" class="secondary">Add to rollout</button>
@@ -283,6 +291,14 @@
 
           <section id="apt-helper-workflow" class="panel" hidden>
             <h2>Install or update the APT helper</h2>
+            <button id="check-apt-helper" class="primary" type="button">Check APT helper setup</button>
+            <p id="apt-helper-installation-result" role="status" hidden></p>
+            <div id="apt-helper-setup" hidden></div>
+            <details>
+              <summary>APT access on the target</summary>
+              <p>A target administrator enrolls the installer and signing key once and grants sudo for the exact installer command. Package rollouts also need a separate sudo rule for the helper and an administrator-managed rollout policy.</p>
+              <p>The setup check runs without sudo. It checks for files and executables visible to the SSH account. It cannot validate sudo authorization or the rollout policy.</p>
+            </details>
             <p class="muted">Select an enrolled server and a signed helper bundle. The server verifies its signature and sequence before replacing the helper.</p>
             <form id="apt-helper-form" class="operation-form">
               <label class="wide">Signed helper bundle <input name="bundle" type="file" accept=".json,application/json" required></label>

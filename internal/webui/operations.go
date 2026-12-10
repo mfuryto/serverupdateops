@@ -114,7 +114,7 @@ func (d *dashboard) maintenance(w http.ResponseWriter, r *http.Request, action s
 			d.maintenanceStatus(w, action)
 		}
 		return
-	case "vendor-detect", "vendor-refresh", "apt-helper-install", "apt-list-updates", "apt-fix-check", "apt-fix-plan", "docker-inventory", "docker-compare", "docker-find-tags", "docker-plan", "docker-approve",
+	case "vendor-detect", "vendor-refresh", "apt-helper-install", "apt-helper-setup", "apt-list-updates", "apt-fix-check", "apt-fix-plan", "docker-inventory", "docker-compare", "docker-find-tags", "docker-plan", "docker-approve",
 		"docker-start", "docker-reconcile", "docker-show", "apt-plan", "apt-show", "apt-approve", "apt-preview", "apt-start",
 		"apt-status", "apt-reconcile", "apt-continue", "compose-register", "compose-plan", "compose-show",
 		"compose-approve", "compose-start", "compose-status", "compose-reconcile", "compose-rollback":
@@ -202,6 +202,8 @@ func (d *dashboard) prepareAction(w http.ResponseWriter, r *http.Request, action
 	switch action {
 	case "apt-helper-install":
 		return d.prepareHelperInstall(w, r, passwords)
+	case "apt-helper-setup":
+		return d.prepareHelperSetup(w, r, passwords)
 	case "apt-list-updates":
 		return d.prepareAPTUpdates(w, r, passwords)
 	case "apt-fix-check", "apt-fix-plan":
@@ -419,6 +421,8 @@ func updateError(err error) string {
 		return "The official vendor data could not be fetched or validated. Existing data was preserved."
 	case errors.Is(err, discovery.ErrDockerSocket):
 		return "SSH connected, but the registered user cannot access /var/run/docker.sock. Check Docker access for that same account on the target."
+	case errors.Is(err, discovery.ErrSimulationScope):
+		return "APT did not confirm an upgrade of only the selected package. Plans require a single upgrade with no other installations, removals or configurations."
 	case errors.Is(err, discovery.ErrHelperInstall):
 		return discovery.ErrHelperInstall.Error()
 	case errors.Is(err, discovery.ErrSudoAuth):
@@ -447,12 +451,14 @@ var updateErrors = []error{
 	app.ErrPlanExpired,
 	app.ErrPlanDrift,
 	app.ErrPlanPackage,
+	app.ErrPlanExecution,
 	app.ErrPlanSource,
 	app.ErrPlanNotReady,
 	app.ErrFindingChanged,
 	app.ErrFindingStale,
 	app.ErrFixUnavailable,
 	discovery.ErrAPTUpdates,
+	discovery.ErrPackage,
 	discovery.ErrDockerClient,
 	discovery.ErrDockerDaemon,
 	discovery.ErrDockerLimit,

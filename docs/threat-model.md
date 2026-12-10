@@ -7,7 +7,7 @@ package repositories and registries, data importer to intelligence sources, and
 contributor to CI. A managed host can fabricate evidence about itself. Neither
 a successful SSH connection nor an intact local log proves host integrity.
 
-| Threat or failure | Proposed control and verification |
+| Threat or failure | Controls and verification targets |
 | --- | --- |
 | SSH interception or changed host key | Strict known_hosts validation and out-of-band enrollment. Test unknown and changed keys against disposable sshd fixtures. |
 | Compromised host, malicious output or parser injection | Closed command catalog, typed validation, bounded output and deadlines, schema validation and terminal sanitization. Fuzz payloads and reject truncation as incomplete evidence. |
@@ -28,7 +28,7 @@ incomplete remote evidence, local root tampering, compromised trusted signers,
 unreliable package simulations and application-specific data migrations.
 Qualify operation under those failure modes before offering write capability.
 
-## Phase 1 local storage
+## Local storage
 
 The Linux adapter traverses directories using file descriptors without
 following symlinks. It checks store and file ownership and permissions before
@@ -59,9 +59,8 @@ password choices in tab memory until reload, closure, or manual clearing. OpenSS
 one-use, same-user socket after verifying the host key. APT sudo uses the exact
 helper command with timestamp caching disabled. Wait for the sudo prompt
 before sending the password and for helper readiness before sending the
-transaction. Passwords remain in operation memory. An explicit browser
-opt-in remembers them in the current tab for up to ten minutes, scoped to
-the reviewed route and credential type. The local OS account, browser
+transaction. The optional remembered entries stay in tab memory and are
+scoped to the reviewed route and credential type. The local OS account, browser
 environment, OpenSSH configuration and authenticated target remain trusted.
 
 An enrolled installer uses its own no-arguments sudo rule. It verifies the
@@ -70,6 +69,23 @@ root-provisioned Ed25519 key and shares the root APT transaction lock.
 The browser confirms the exact digest and independently pinned host key,
 then checks the installed digest over that pinned route. The signing account
 and root provisioning are trusted to approve code that will run as root.
+
+## Standalone host agent
+
+The controller selects a static binary matching the target CPU and checks
+the companion file's ownership, permissions and build identity. It transfers
+that binary over pinned SSH. The authorized bootstrap verifies the checksum
+before installing the executable and the per-host enrollment key. The
+enrolled account can use a fixed sudo RPC command. RPC requests carry a
+recent authenticated envelope, and mutations use durable request IDs and a
+serial worker. Treat the controller account, trusted binaries and target
+administrator as privileged inputs. Review active or unresolved jobs before
+replacing the executable or rotating enrollment.
+
+APT simulation and exact installed-version checks keep the requested scope
+explicit. Compose checks root ownership and write permissions for project
+inputs, the effective model and the approved image digest. A health result
+is separate from image identity and from application data recovery.
 
 ## Standalone Docker replacement
 

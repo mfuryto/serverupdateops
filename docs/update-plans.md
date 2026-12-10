@@ -1,5 +1,8 @@
 # Update plans and local approval
 
+This guide covers the CLI workflow for an explicitly approved APT plan.
+For selected-package updates in the browser, use the [host agent](host-agent.md).
+
 Create a plan for one explicitly selected package on a registered host.
 
 ```sh

@@ -1,7 +1,7 @@
 # Upstream and technology assessment
 
-Research snapshot recorded December 9, 2026. The repository name is available in
-the owner's namespace and the repository is private. The public name collides
+Research snapshot recorded December 9, 2026, while the repository was private.
+The initial proposed public name collided
 with [PatchLens](https://github.com/PatchLens), a Go dependency-update risk
 product using patchlens.com. The owner selected ServerUpdateOps after documenting the collision.
 

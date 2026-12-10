@@ -1,9 +1,8 @@
-# Private qualification
+# Qualification and releases
 
-The review candidate is the exact Git SHA validated on the private staging
-branch. The initial runtime matrix is Debian 12 and Ubuntu 24.04 LTS on
-Linux amd64. Go builds for additional architectures can be checked
-separately before adding them to the runtime matrix.
+Review and promote the exact Git commit that passes staging CI. The full
+Linux amd64 guest matrix covers Debian 12, Ubuntu 22.04 LTS, and Ubuntu
+24.04 LTS. ARM smoke testing uses emulation of the distributed binaries.
 
 ## Evidence collected in CI
 
@@ -43,21 +42,30 @@ An operator should verify a signature over the archive digest using an
 independently trusted key before extraction. The internal checksums verify
 the extracted files against the archive manifest.
 
-## Gates for the first public release
+## Official Linux releases
 
-1. Verify CI on the exact candidate and record the archive digest and
-   toolchain. Record the qualified platforms and known limitations.
-2. Review Git history, Actions logs, and refs intended for public visibility
-   for secrets, internal data, and third-party material. Review dependency
-   vulnerability and license evidence. Resolve findings before publication.
-3. Obtain owner approval for public visibility and the release scope.
-   Establish the owner-controlled signing key and trusted public-key
-   distribution. Fixture keys are for automated tests.
-4. Promote the approved SHA to `main`, verify CI there, and reproduce
-   the qualified archive. Sign its external digest from a separate
-   trusted environment. Reserve the annotated `v0.1.0` tag for the
-   approved first release. Publish the archive, external checksums,
-   signature, and release notes together after owner release approval.
-5. Verify the published signature and archive digest from a fresh
-   consumer environment. Exercise offline installation, upgrade and
-   removal on each advertised platform using the published bytes.
+Build the reviewed commit using the exact Go toolchain in `go.mod`, GNU
+tar and gzip, and jq. The builder needs an existing output directory.
+
+```sh
+tests/build-release.sh REVISION VERSION OUTPUT_DIRECTORY
+```
+
+The builder emits amd64, arm64, and armv6 archives. Each contains a controller
+binary, matching APT helper, agent companions for the other two architectures,
+an exact source archive, distribution notices, a CycloneDX SBOM and an
+internal file checksum manifest. `BUILD-INFO` records the source commit
+and toolchain. The builder uses a clean checkout and disables Go downloads.
+
+1. Review the exact staging SHA, its CI results and release notes. Obtain
+   release approval before promotion and publication.
+2. Rebuild in independent directories and compare archive bytes. Check the
+   native and emulated binaries and inspect the checksums, SBOM and source.
+3. Fast-forward `main` and verify both remote tips and CI for the release commit.
+4. Sign the annotated tag and the external checksum manifest with the release
+   key. Publish the archives, manifest, signature, public key and notes.
+5. Verify the published tag, fingerprint, manifest signature and downloaded
+   bytes from a clean verification directory. Record platform coverage and
+   any distinction between physical and emulated tests.
+
+See the [installation guide](install.md) for consumer verification.

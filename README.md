@@ -26,6 +26,14 @@ vulnerability reassessment, and service health as separate evidence where
 available. Package and container write operations have separate prerequisites
 and explicit approval steps.
 
+## Install on Linux
+
+Download a signed Linux build for your workstation and follow the
+[installation guide](docs/install.md) to verify the archive, install the
+local dashboard service, and enroll a server. Each archive includes agents
+for the other supported CPU architectures. Get the archives from the
+[latest release](https://github.com/mfuryto/serverupdateops/releases/latest).
+
 ## Quick start from source
 
 Build on Linux with the Go version in [go.mod](go.mod). Run the controller as
@@ -67,11 +75,10 @@ isolated VMs. Host-agent enrollment supports **Linux amd64**, **arm64**, and
 and Trivy are optional tools for their respective workflows. The central
 API and worker are experimental.
 
-The published [v0.1.0 release](https://github.com/mfuryto/serverupdateops/releases/tag/v0.1.0)
-provides a signed **Linux amd64** archive. This README also describes work
-on `staging`. See [qualification](docs/qualification.md) for the test scope
-and [GitHub Releases](https://github.com/mfuryto/serverupdateops/releases)
-for published builds and verification instructions.
+[ServerUpdateOps v0.2.0](docs/release-notes-v0.2.0.md) packages Linux
+**amd64**, **arm64**, and **armv6** controller builds. Full guest lifecycle
+qualification covers amd64. ARM binary smoke tests use CPU emulation. See
+[qualification](docs/qualification.md) for the test scope.
 
 ## Project resources
 

@@ -1,8 +1,9 @@
 # Contributing
 
 Write source, documentation, interface text and development records in English.
-Work in `staging`, with review before promotion to `main`. After promotion,
-verify that both branches point at the reviewed commit.
+Work in `staging` and request review against its exact commit and CI results.
+After approval, fast-forward `main` and verify both remote branches point
+at the reviewed commit. See the [release checklist](docs/qualification.md).
 
 Use disposable infrastructure, synthetic data and sanitized fixtures. Keep
 credentials, keys, private infrastructure details and real host logs out of

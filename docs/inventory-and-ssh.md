@@ -48,6 +48,16 @@ Each host can select its own port, user, known_hosts and identity in OpenSSH
 configuration. Implicit ProxyJump and ProxyCommand settings are disabled for
 managed routes. Multi-hop chains are outside the current route format.
 
+Browser maintenance can use a raw Ed25519 host key from the same OpenSSH
+known-hosts files. Leave the Inventory key field blank to use this behavior.
+OpenSSH must authenticate the server on the registered route before
+ServerUpdateOps can bind the key to a plan or approval. This works with
+hashed host entries, SSH aliases and custom ports. Existing inventory
+pins take precedence. For a route relying on host certificates or a custom
+`KnownHostsCommand`, an independently verified raw key is required for
+operations that pin an exact Ed25519 key. Host keys unknown to OpenSSH must
+be verified through an independent channel before enrollment.
+
 The probe uses one fixed shell command, checks that the login identity is
 unprivileged, and reads OS identifier, version, codename, architecture,
 kernel and uptime. It checks

@@ -30,7 +30,7 @@ func TestPolicyAPTExecutionRequiresExactArchiveAndUnambiguousService(t *testing.
 		Artifact: archive, Service: "example.service",
 	}
 	pkg := PlanPackage{Selector: "example:amd64", Architecture: "amd64", Installed: "1.0", Candidate: "2.0"}
-	host := Host{HostKey: "enrolled-key"}
+	const key = "enrolled-key"
 	alternate := change
 	alternate.Service = "alternate.service"
 	for _, tc := range []struct {
@@ -45,11 +45,11 @@ func TestPolicyAPTExecutionRequiresExactArchiveAndUnambiguousService(t *testing.
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			transport := policyPlannerFixture{policy: rolloutwire.Policy{Version: 1, Allowed: tc.changes}, archive: tc.digest}
-			execution, note, err := policyAPTExecution(t.Context(), host, pkg, nil, transport)
+			execution, note, err := policyAPTExecution(t.Context(), PlanTarget{}, pkg, nil, transport, key)
 			if err != nil || tc.ready != (execution != nil) || tc.ready == (note != "") {
 				t.Fatalf("execution=%+v note=%q error=%v", execution, note, err)
 			}
-			if tc.ready && (execution.HostKey != host.HostKey || execution.Artifact != archive || execution.Service != change.Service) {
+			if tc.ready && (execution.HostKey != key || execution.Artifact != archive || execution.Service != change.Service) {
 				t.Fatalf("unexpected execution fields: %+v", execution)
 			}
 		})

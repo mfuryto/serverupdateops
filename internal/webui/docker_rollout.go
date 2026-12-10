@@ -28,8 +28,8 @@ func (d *dashboard) prepareDockerRollout(w http.ResponseWriter, r *http.Request,
 		if !readOperationJSON(w, r, 4096, &input) {
 			return nil, false
 		}
-		if !rolloutwire.ValidDigest(input.Container) || rolloutwire.ValidateHostKey(input.HostKey) != nil {
-			http.Error(w, "Select a container and enter its verified Ed25519 SSH host key.", http.StatusBadRequest)
+		if !rolloutwire.ValidDigest(input.Container) || (input.HostKey != "" && rolloutwire.ValidateHostKey(input.HostKey) != nil) {
+			http.Error(w, "Select a container and use a verified Ed25519 SSH host key.", http.StatusBadRequest)
 			return nil, false
 		}
 		resolver, ok := d.registryClient(w, input.TokenOrigin)
@@ -37,7 +37,18 @@ func (d *dashboard) prepareDockerRollout(w http.ResponseWriter, r *http.Request,
 			return nil, false
 		}
 		return func(ctx context.Context) (any, error) {
-			return d.app.CreateDockerUpdate(ctx, input.Target, input.Container, input.Image, input.Tracking, input.HostKey, transport, resolver)
+			key := input.HostKey
+			if key == "" {
+				host, err := d.reviewedMaintenanceHost(input.Target)
+				if err != nil {
+					return nil, err
+				}
+				key, err = app.EffectiveHostKey(ctx, host, transport)
+				if err != nil {
+					return nil, err
+				}
+			}
+			return d.app.CreateDockerUpdate(ctx, input.Target, input.Container, input.Image, input.Tracking, key, transport, resolver)
 		}, true
 	}
 	input := struct {

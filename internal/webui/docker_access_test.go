@@ -15,7 +15,16 @@ const dockerFixtureHostKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAA
 
 type dockerAccessFixture struct {
 	*fixtureTransport
-	grants int
+	grants   int
+	knownKey string
+}
+
+func (f *dockerAccessFixture) KnownHostKey(_ context.Context, destination, bastion string) (string, error) {
+	f.checkRoute(destination, bastion)
+	if f.knownKey == "" {
+		return "", discovery.ErrKnownHostKey
+	}
+	return f.knownKey, nil
 }
 
 func (f *dockerAccessFixture) InspectDockerAccess(_ context.Context, destination, bastion, _ string) (discovery.DockerAccess, error) {
@@ -46,7 +55,7 @@ func TestDockerAccessGrantRequiresUnexpiredSingleUseReviewAndMaintenanceCode(t *
 	}
 	target := map[string]any{"target": app.PlanTarget{HostID: host.ID, Destination: host.Destination, Bastion: host.Bastion}}
 	report := postUpdate(t, d, "docker-access-review", target, false, http.StatusAccepted)
-	if report.Error != errDockerAccessKey.Error() {
+	if report.Error != discovery.ErrKnownHostKey.Error() {
 		t.Fatalf("review without verified host key: %+v", report)
 	}
 	enrolled := host
@@ -82,12 +91,16 @@ func TestDockerAccessGrantRequiresUnexpiredSingleUseReviewAndMaintenanceCode(t *
 	if err := d.app.UpdateHost(enrolled, host); err != nil {
 		t.Fatal(err)
 	}
-	if report := grant(stale.Reference, stale.Reference, true, http.StatusAccepted); report.Error != errDockerAccessKey.Error() {
+	if report := grant(stale.Reference, stale.Reference, true, http.StatusAccepted); report.Error != discovery.ErrKnownHostKey.Error() {
 		t.Fatalf("grant with changed key: %+v", report)
 	}
-	if err := d.app.UpdateHost(host, enrolled); err != nil {
-		t.Fatal(err)
+	fixture.knownKey = dockerFixtureHostKey
+	replaced := review()
+	fixture.knownKey = "a different OpenSSH host key"
+	if report := grant(replaced.Reference, replaced.Reference, true, http.StatusAccepted); report.Error != app.ErrHostEdited.Error() {
+		t.Fatalf("grant kept using a stale OpenSSH key: %+v", report)
 	}
+	fixture.knownKey = dockerFixtureHostKey
 	ready := review()
 	grant(ready.Reference, ready.Reference, false, http.StatusForbidden)
 	grant(ready.Reference, unknown, true, http.StatusBadRequest)

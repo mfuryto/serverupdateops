@@ -266,9 +266,10 @@ func verifyVMHostAgent(t *testing.T, ctx, passwordContext context.Context, ssh d
 	var result struct {
 		State    string `json:"state"`
 		Packages []struct {
-			Package string `json:"package"`
-			Before  string `json:"before"`
-			After   string `json:"after"`
+			Package      string `json:"package"`
+			Before       string `json:"before"`
+			After        string `json:"after"`
+			Architecture string `json:"architecture"`
 		} `json:"packages"`
 		ServiceCheck string `json:"service_check"`
 	}

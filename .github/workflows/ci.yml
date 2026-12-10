@@ -56,7 +56,7 @@ jobs:
       - name: Test host agent Docker and Compose operations on the disposable runner
         run: |
           go test -c -o "$RUNNER_TEMP/discovery-agent.test" ./internal/discovery
-          sudo -- env PATH="$PATH" SERVERUPDATEOPS_TEST_DISPOSABLE_DOCKER=1 SERVERUPDATEOPS_TEST_ROOT_AGENT=1 +            "$RUNNER_TEMP/discovery-agent.test" -test.run '^TestDisposableComposeRollout$' -test.v
+          sudo -- env PATH="$PATH" SERVERUPDATEOPS_TEST_DISPOSABLE_DOCKER=1 SERVERUPDATEOPS_TEST_ROOT_AGENT=1 "$RUNNER_TEMP/discovery-agent.test" -test.run '^TestDisposableComposeRollout$' -test.v
       - name: Fuzz Docker inventory parsing
         run: go test ./internal/discovery -run '^$' -fuzz '^FuzzDocker$' -fuzztime 10s -parallel 2
       - name: Fuzz local document parsing

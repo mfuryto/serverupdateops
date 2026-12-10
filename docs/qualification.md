@@ -1,15 +1,16 @@
 # Qualification and releases
 
-Review and promote the exact Git commit that passes staging CI. The full
-Linux amd64 guest matrix covers Debian 12, Ubuntu 22.04 LTS, and Ubuntu
-24.04 LTS. ARM smoke testing uses emulation of the distributed binaries.
+Review and promote the exact Git commit that passes staging CI. Linux
+amd64 guest testing covers Debian 12 and Ubuntu 22.04 and 24.04 LTS.
+Debian 12 and Ubuntu 24.04 cover the complete offline binary lifecycle.
+ARM smoke testing uses emulation of the distributed binaries.
 
 ## Evidence collected in CI
 
 | Check | Evidence |
 | --- | --- |
 | Reproducible candidate | Build the compressed candidate twice from the same Git commit in separate build directories and compare the complete archives byte for byte. |
-| Offline binary lifecycle | Run the previously approved standalone binaries in an unprivileged temporary prefix inside each restricted guest. Initialize inventory and state, replace both binaries with the candidate from the archive, load the existing inventory, restore state, and prove removal leaves state intact. |
+| Offline binary lifecycle | Run the previously approved standalone binaries in an unprivileged temporary prefix inside the Debian and Ubuntu 24.04 guests. Initialize inventory and state, replace both binaries with the candidate from the archive, load the existing inventory, restore state, and prove removal leaves state intact. |
 | Integrity and component inventory | Generate a CycloneDX document from the candidate binaries and embedded Go build information. Sign the fixture manifest, including the compressed candidate digest, with the temporary test key. Verify the signature and the archive digest before extracting the candidate, check its contents, reject an altered manifest, and inspect the SBOM using the installed candidate. |
 | Go vulnerability gate | Run a version-pinned govulncheck against the source and the declared Go toolchain. |
 | Local, SSH and rollout behavior | Verify active local kernel evidence and baseline comparison in the guest. The SSH suite tests read-only evidence, then applies a signed synthetic APT upgrade with lost-reply reconciliation. The disposable Docker runner separately exercises digest-pinned Compose rollout, failed health and rollback. |
@@ -37,7 +38,7 @@ APT helper, a CycloneDX SBOM, the project GPL license, Go distribution
 notices, and `source.tar.gz` with the exact source and build scripts.
 `BUILD-INFO` records the commit and toolchain. `SHA256SUMS` covers each
 member. The builder installs no files and needs no signing or publishing
-credentials. CI uses the same builder for both VM tests.
+credentials. CI uses this builder for both offline lifecycle VM tests.
 An operator should verify a signature over the archive digest using an
 independently trusted key before extraction. The internal checksums verify
 the extracted files against the archive manifest.

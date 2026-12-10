@@ -62,8 +62,10 @@ installed binaries.
   done
   install -m 700 serverupdateops "$staged/serverupdateops"
   mv -fT -- "$staged/serverupdateops" "$bin/serverupdateops"
+  if systemctl --user is-active --quiet serverupdateops-web.service; then
+    systemctl --user restart serverupdateops-web.service
+  fi
   "$bin/serverupdateops" web install-service
-  systemctl --user restart serverupdateops-web.service
   "$bin/serverupdateops" web code
 )
 ```

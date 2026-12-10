@@ -29,7 +29,7 @@ configure OpenSSH key or certificate authentication on the client.
 After signing in to the dashboard, choose the update action to start it.
 
 - In **APT packages**, check available updates and select individual packages
-  or use **Select all candidates** for up to 512 packages per operation.
+  or use **Select all candidates** to select the complete available list.
   **Update selected packages** refreshes
   configured sources, simulates the selected exact versions, applies the
   eligible upgrades and verifies installed versions and dpkg audit. APT may

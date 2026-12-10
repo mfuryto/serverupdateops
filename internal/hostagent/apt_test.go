@@ -34,18 +34,20 @@ func TestAPTPlanRejectsUnsupportedChanges(t *testing.T) {
 }
 
 func TestLargeSelectedAPTPlanPreservesExactScope(t *testing.T) {
-	const count = 283
+	const count = 1700
 	selection := make([]agentwire.APTSelection, count)
 	approved := make([]aptChange, count)
 	var rows strings.Builder
+	var installed strings.Builder
 	for i := range selection {
 		pkg := fmt.Sprintf("fixture-%03d", i)
 		selection[i] = agentwire.APTSelection{Package: pkg, Architecture: "arm64", Candidate: "2.0"}
 		approved[i] = aptChange{pkg, "1.0", "2.0", "arm64"}
 		fmt.Fprintf(&rows, "Inst %s [1.0] (2.0 Debian [arm64])\nConf %s (2.0 Debian [arm64])\n", pkg, pkg)
+		fmt.Fprintf(&installed, "%s\tarm64\tinstall ok installed\t2.0\n", pkg)
 	}
 	if !validSelection(selection) {
-		t.Fatal("283 selected package updates were rejected")
+		t.Fatalf("the complete selection of %d package updates was rejected", count)
 	}
 	const dependency = "Inst fixture-dependency (1.0 Debian [all])\nConf fixture-dependency (1.0 Debian [all])\n"
 	output := fmt.Sprintf("%d upgraded, 1 newly installed, 0 to remove and 2 not upgraded.\n%s%s", count, rows.String(), dependency)
@@ -58,6 +60,13 @@ func TestLargeSelectedAPTPlanPreservesExactScope(t *testing.T) {
 	}
 	if _, err := readExactAPTPlan(output+"Remv another [1.0]\n", true); err == nil {
 		t.Fatal("accepted a package removal in a large plan")
+	}
+	installed.WriteString("fixture-dependency\tall\tinstall ok installed\t1.0\n")
+	if err := checkInstalledAPTChanges(installed.String(), changes); err != nil {
+		t.Fatalf("could not verify the combined version query: %v", err)
+	}
+	if err := checkInstalledAPTChanges(strings.Replace(installed.String(), "fixture-000\tarm64", "fixture-000\tarmhf", 1), changes); err == nil {
+		t.Fatal("accepted a package on a different architecture")
 	}
 }
 

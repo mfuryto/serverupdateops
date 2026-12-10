@@ -44,7 +44,6 @@ export function initializeMaintenance(request, showAssessment) {
   let aptProgress;
   let aptAgentReport;
   const selectedAPT = new Set();
-  const maxAPTSelections = 512;
   const selectedCompose = new Set();
   let composeProject = "";
   let composeStackResult;
@@ -134,14 +133,13 @@ export function initializeMaintenance(request, showAssessment) {
     const all = $("apt-select-all");
     all.checked = count > 0 && count === rows.length;
     all.indeterminate = count > 0 && count < rows.length;
-    all.disabled = busy || rows.length === 0 || rows.length > maxAPTSelections;
-    setText("apt-selected-count", count + " selected" + (rows.length > maxAPTSelections
-      ? " · Select up to " + maxAPTSelections + " packages." : ""));
-    $("agent-apt-upgrade").disabled = busy || !agentReady || count === 0 || count > maxAPTSelections;
+    all.disabled = busy || rows.length === 0;
+    setText("apt-selected-count", count + " of " + rows.length + " selected");
+    $("agent-apt-upgrade").disabled = busy || !agentReady || count === 0;
   }
 
   $("apt-select-all").addEventListener("change", (event) => {
-    if (busy || !sameRoute(updates?.target, host) || updates.updates.length > maxAPTSelections) return;
+    if (busy || !sameRoute(updates?.target, host)) return;
     selectedAPT.clear();
     if (event.currentTarget.checked) for (const row of updates.updates) selectedAPT.add(aptKey(row));
     drawAPTUpdates();
@@ -294,7 +292,7 @@ export function initializeMaintenance(request, showAssessment) {
     if (report?.advisory_fix || scope?.plan_changed || !scope?.additional?.length || !sameRoute(updates?.target, host)) return [];
     const selected = [...scope.selected, ...scope.additional];
     const available = new Set(updates.updates.map(aptKey));
-    return selected.length <= maxAPTSelections && selected.every((pkg) => available.has(aptKey(pkg))) ? selected : [];
+    return selected.every((pkg) => available.has(aptKey(pkg))) ? selected : [];
   }
 
   function drawAPTRequiredUpdates(report) {
@@ -925,7 +923,7 @@ export function initializeMaintenance(request, showAssessment) {
     const selected = aptSelection().map(({package: name, architecture, candidate}) => ({
       package: name, architecture, candidate,
     }));
-    if (!selected.length || selected.length > maxAPTSelections) return;
+    if (!selected.length) return;
     if ($("apt-override-phasing").checked) {
       ask("agent-apt-upgrade-selected", {target: targetOf(host), selected}, undefined,
         "Approve phased update override", "Install the selected versions on " + host.id + " (" + host.destination +

@@ -220,7 +220,7 @@ func status(store local.Store, id string) agentwire.Response {
 
 func readJob(tx local.Tx, id string) (job, error) {
 	var record job
-	data, err := tx.Read(id + ".json")
+	data, err := tx.ReadLimit(id+".json", agentwire.MaxMessage)
 	if err != nil {
 		return record, err
 	}
@@ -235,7 +235,7 @@ func writeJob(tx local.Tx, record job) error {
 	if err != nil {
 		return err
 	}
-	return tx.Replace(record.Request.ID+".json", data)
+	return tx.ReplaceLimit(record.Request.ID+".json", data, agentwire.MaxMessage)
 }
 
 func success(value any) agentwire.Response {
@@ -281,12 +281,12 @@ func execute(ctx context.Context, req agentwire.Request, report func(agentwire.A
 	var err error
 	switch req.Action {
 	case "ping":
-		return success(agentwire.ProtocolV10)
+		return success(agentwire.ProtocolV11)
 	case "apt-refresh", "apt-upgrade":
 		result, err = runAPTWorkflow(ctx, req.Action == "apt-upgrade", nil, false, report)
 	case agentwire.APTUpgradeSelected, agentwire.APTUpgradeOverridePhasing:
 		var selected []agentwire.APTSelection
-		if agentwire.Decode(req.Data, &selected) != nil || !validSelection(selected) {
+		if len(req.Data) > agentwire.MaxAPTSelectionBytes || agentwire.Decode(req.Data, &selected) != nil || !validSelection(selected) {
 			return failure(agentwire.ErrRequest.Error())
 		}
 		result, err = runAPTWorkflow(ctx, true, selected, req.Action == agentwire.APTUpgradeOverridePhasing, report)

@@ -65,15 +65,11 @@ func readAPTPlan(output string) ([]aptChange, error) {
 	return readAPTChanges(output, false, agentwire.LegacyMaxAPTSelections)
 }
 
-// Budget separately for the selected upgrades and the new dependencies APT
-// may have to install. The exact simulation still validates both categories.
-const maxSelectedAPTChanges = 2 * agentwire.MaxAPTSelections
-
 func readExactAPTPlan(output string, selected bool) ([]aptChange, error) {
 	if !selected {
 		return readAPTPlan(output)
 	}
-	return readAPTChanges(output, true, maxSelectedAPTChanges)
+	return readAPTChanges(output, true, 0)
 }
 
 func readAPTChanges(output string, allowNew bool, limit int) ([]aptChange, error) {
@@ -92,7 +88,7 @@ func readAPTChanges(output string, allowNew bool, limit int) ([]aptChange, error
 				return nil, aptScope
 			}
 			newCount, err = strconv.Atoi(summary[2])
-			if err != nil || (newCount != 0 && !allowNew) || count > limit || newCount > limit {
+			if err != nil || (newCount != 0 && !allowNew) || (limit > 0 && (count > limit || newCount > limit)) {
 				return nil, aptScope
 			}
 		}
@@ -127,7 +123,7 @@ func readAPTChanges(output string, allowNew bool, limit int) ([]aptChange, error
 			configured[match[1]] = true
 		}
 	}
-	if len(changes) != count+newCount || newCount != added || len(changes) != len(configured) || len(changes) > limit {
+	if count != len(changes)-added || newCount != added || len(changes) != len(configured) || (limit > 0 && len(changes) > limit) {
 		return nil, aptScope
 	}
 	result := make([]aptChange, 0, len(changes))
@@ -236,11 +232,8 @@ func runAPTWorkflow(ctx context.Context, upgrade bool, selected []agentwire.APTS
 		return aptResult{}, errors.New("APT did not complete. Inspect dpkg and the server's APT history before retrying")
 	}
 	report(agentwire.APTVerifying)
-	for _, change := range checked {
-		output, err := commandOutput(ctx, "/usr/bin/dpkg-query", "-W", "-f=${Status}\t${Version}", "--", change.Package)
-		if err != nil || output != "install ok installed\t"+change.After {
-			return aptResult{}, fmt.Errorf("Installed version could not be verified for %s", change.Package)
-		}
+	if err := verifyInstalledAPTChanges(ctx, checked); err != nil {
+		return aptResult{}, err
 	}
 	if output, err := commandOutput(ctx, "/usr/bin/dpkg", "--audit"); err != nil || strings.TrimSpace(output) != "" {
 		return aptResult{}, errors.New("The packages were applied but the post-update dpkg audit was not clean")
@@ -264,8 +257,45 @@ func runAPTWorkflow(ctx context.Context, upgrade bool, selected []agentwire.APTS
 	return aptResult{State: state, Packages: checked, ServiceCheck: check, Skipped: skipped, OverridePhasing: overridePhasing}, nil
 }
 
+func verifyInstalledAPTChanges(ctx context.Context, checked []aptChange) error {
+	args := []string{"-W", `-f=${Package}\t${Architecture}\t${Status}\t${Version}\n`, "--"}
+	for _, change := range checked {
+		key := aptChangeKey(change)
+		args = append(args, key[0]+":"+key[1])
+	}
+	output, err := commandOutput(ctx, "/usr/bin/dpkg-query", args...)
+	if err != nil {
+		return errors.New("APT completed but the installed package versions could not be read")
+	}
+	return checkInstalledAPTChanges(output, checked)
+}
+
+func checkInstalledAPTChanges(output string, checked []aptChange) error {
+	installed := make(map[[2]string]string, len(checked))
+	for line := range strings.SplitSeq(strings.TrimSuffix(output, "\n"), "\n") {
+		fields := strings.Split(line, "\t")
+		if len(fields) != 4 || fields[2] != "install ok installed" {
+			return errors.New("APT completed but dpkg did not confirm an installed package")
+		}
+		key := [2]string{fields[0], fields[1]}
+		if _, duplicate := installed[key]; duplicate {
+			return errors.New("APT completed but dpkg returned duplicate package evidence")
+		}
+		installed[key] = fields[3]
+	}
+	if len(installed) != len(checked) {
+		return errors.New("APT completed but dpkg reported a different set of packages")
+	}
+	for _, change := range checked {
+		if installed[aptChangeKey(change)] != change.After {
+			return fmt.Errorf("Installed version could not be verified for %s", change.Package)
+		}
+	}
+	return nil
+}
+
 func validSelection(selected []agentwire.APTSelection) bool {
-	if len(selected) < 1 || len(selected) > agentwire.MaxAPTSelections {
+	if len(selected) < 1 {
 		return false
 	}
 	seen := map[[2]string]bool{}
@@ -290,7 +320,7 @@ func selectAPTPlan(ctx context.Context, apt func(...string) (string, error), sel
 	if err != nil {
 		return nil, nil, errors.New("APT could not simulate eligible upgrades with new dependencies")
 	}
-	available, err := readAPTChanges(output, true, 4096)
+	available, err := readAPTChanges(output, true, 0)
 	if err != nil {
 		return nil, nil, fmt.Errorf("APT stopped before installation while checking upgrade eligibility: %w", err)
 	}
@@ -301,8 +331,9 @@ func selectAPTPlan(ctx context.Context, apt func(...string) (string, error), sel
 	held := strings.Fields(holdOutput)
 	planned := make([]aptChange, 0, len(selected))
 	var skipped []aptSkipped
+	eligible := installedAPTChangeIndex(available)
 	for _, pkg := range selected {
-		part, found := findAPTSelection(available, pkg)
+		part, found := eligible[[2]string{pkg.Package, pkg.Architecture}]
 		switch {
 		case slices.Contains(held, pkg.Package) || slices.Contains(held, pkg.Package+":"+pkg.Architecture):
 			skipped = append(skipped, aptSkipped{pkg, "held"})
@@ -318,9 +349,10 @@ func selectAPTPlan(ctx context.Context, apt func(...string) (string, error), sel
 		// Without explicit approval, the additional simulation is only diagnostic.
 		output, err := apt(append([]string{"-o", includePhasedUpdates}, simulation...)...)
 		if err == nil {
-			if phased, err := readAPTChanges(output, true, 4096); err == nil {
+			if phased, err := readAPTChanges(output, true, 0); err == nil {
+				phasedUpdates := installedAPTChangeIndex(phased)
 				for i, entry := range skipped {
-					if change, found := findAPTSelection(phased, entry.APTSelection); entry.Reason == "not_selected" && found && change.After == entry.Candidate {
+					if change, found := phasedUpdates[[2]string{entry.Package, entry.Architecture}]; entry.Reason == "not_selected" && found && change.After == entry.Candidate {
 						skipped[i].Reason = "phased"
 					}
 				}
@@ -329,6 +361,16 @@ func selectAPTPlan(ctx context.Context, apt func(...string) (string, error), sel
 	}
 	slices.SortFunc(planned, func(a, b aptChange) int { return strings.Compare(a.Package, b.Package) })
 	return planned, skipped, nil
+}
+
+func installedAPTChangeIndex(changes []aptChange) map[[2]string]aptChange {
+	index := make(map[[2]string]aptChange, len(changes))
+	for _, change := range changes {
+		if change.Before != "" {
+			index[aptChangeKey(change)] = change
+		}
+	}
+	return index
 }
 
 func findAPTSelection(changes []aptChange, pkg agentwire.APTSelection) (aptChange, bool) {
@@ -395,7 +437,7 @@ func failedUnits(output string) map[string]bool {
 type boundedOutput struct{ bytes.Buffer }
 
 func (b *boundedOutput) Write(data []byte) (int, error) {
-	if b.Len()+len(data) > 2<<20 {
+	if b.Len()+len(data) > agentwire.MaxMessage {
 		return 0, errors.New("command output exceeds limit")
 	}
 	return b.Buffer.Write(data)

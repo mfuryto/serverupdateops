@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/mfuryto/serverupdateops/internal/agentwire"
 	"github.com/mfuryto/serverupdateops/internal/app"
 	"github.com/mfuryto/serverupdateops/internal/discovery"
 	"github.com/mfuryto/serverupdateops/internal/local"
@@ -60,6 +61,8 @@ type aptAgentClient interface {
 	Call(context.Context, string, any, any) error
 }
 
+const maxAPTAgentReportSize = 2 * agentwire.MaxMessage
+
 func (d *dashboard) runAgentAPT(ctx context.Context, target app.PlanTarget, client aptAgentClient, action string) (aptAgentReport, error) {
 	return d.recordAgentAPT(ctx, target, client, action, action, nil)
 }
@@ -90,7 +93,7 @@ func (d *dashboard) recordAgentAPTWithVerification(ctx context.Context, target a
 	}
 	saveErr := d.app.StateDir.WithLock(true, func(tx local.Tx) error {
 		file := "agent-apt-" + target.StorageKey() + ".json"
-		previous, readErr := tx.ReadLimit(file, local.MaxSnapshotSize)
+		previous, readErr := tx.ReadLimit(file, maxAPTAgentReportSize)
 		if readErr == nil {
 			var stored aptAgentReport
 			if err := json.Unmarshal(previous, &stored); err != nil {
@@ -117,7 +120,7 @@ func (d *dashboard) recordAgentAPTWithVerification(ctx context.Context, target a
 		if err != nil {
 			return err
 		}
-		return tx.ReplaceLimit(file, data, local.MaxSnapshotSize)
+		return tx.ReplaceLimit(file, data, maxAPTAgentReportSize)
 	})
 	if err == nil && saveErr != nil {
 		err = errAPTAgentReport
@@ -138,7 +141,7 @@ func (d *dashboard) aptAgentReport(w http.ResponseWriter, r *http.Request) {
 	}
 	var report *aptAgentReport
 	err := d.app.StateDir.WithLock(false, func(tx local.Tx) error {
-		data, err := tx.ReadLimit("agent-apt-"+target.StorageKey()+".json", local.MaxSnapshotSize)
+		data, err := tx.ReadLimit("agent-apt-"+target.StorageKey()+".json", maxAPTAgentReportSize)
 		if err != nil {
 			return err
 		}

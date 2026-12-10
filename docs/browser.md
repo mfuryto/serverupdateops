@@ -1,6 +1,8 @@
 # Local browser dashboard
 
-For updates from one button, use the optional [host agent](host-agent.md).
+Use the dashboard for SSH inventory and assessment. Enroll the
+[host agent](host-agent.md) to apply reviewed APT, Docker and Compose updates
+from the browser.
 
 Run the dashboard on the Linux workstation that has OpenSSH access to the
 servers. Open `http://127.0.0.1:8765/` in a browser on the same workstation
@@ -30,27 +32,6 @@ file. Use `web code` to retrieve it. Restarting rotates the access code.
 After replacing the binary, restart the service with
 `systemctl --user restart serverupdateops-web.service`. To stop it and
 disable startup, run `systemctl --user disable --now serverupdateops-web.service`.
-
-In **Updates → APT packages → APT helper**, choose **Check APT helper setup**
-to see whether the selected SSH account can observe the target's installer,
-enrolled signing key, helper and rollout policy file. The check runs without
-sudo. File presence does not verify its contents, permissions or sudo
-authorization. See [APT helper enrollment](apt-helper-installation.md) and
-[rollout authorization](update-plans.md) for the target administrator's setup.
-
-ServerUpdateOps reuses an Ed25519 key authenticated by the local OpenSSH
-client. Leave **Inventory → Edit server → Verified SSH key for updates** blank
-to use the configured known-hosts files. **Available updates → Plan update**
-simulates the selected upgrade and reads the protected rollout policy over
-the pinned connection. The plan uses the service from the policy when its
-package, architecture, versions and archive checksum match the cached APT
-metadata. The policy must be readable by the SSH account. When setup is
-incomplete, the review shows a simulation-only plan and explains why.
-
-Approve an eligible plan, then use **Review this rollout** to preview that
-update. The
-helper checks the policy and staged archive again before applying the update.
-Docker plans use the same host key selection.
 
 The user service uses the systemd user manager's environment. If your
 OpenSSH agent is available only in the terminal, run
@@ -90,6 +71,10 @@ and enroll each SSH host key through a trusted channel as described in the
 [inventory and SSH guide](inventory-and-ssh.md). Use an OpenSSH alias
 to configure a nondefault port, key or certificate. Assessments run with an
 ordinary SSH user's permissions.
+Leave **Verified SSH key for updates** blank to use an eligible Ed25519 host
+key authenticated through the configured OpenSSH known-hosts files. The
+workspace header stays visible while the inventory and the selected view
+scroll independently.
 
 If **Assessment** reports missing or stale vendor data, use **Fetch vendor
 data and reassess**. The dashboard detects the release, refreshes that
@@ -114,13 +99,12 @@ password. Leave it blank to use the configured key or certificate. Password
 login requires OpenSSH password authentication on the destination. Bastions
 use their configured keys or certificates.
 
-For APT start, reconciliation and continuation, enter a **Sudo password**
-when the server requires it. The remote account still needs the
-[command-specific sudo rule and current APT helper](update-plans.md).
-Keep the password blank for a helper already authorized with `NOPASSWD`.
-An ordered APT rollout can use separate credential entries for each server.
-Include credentials for previously verified members when continuing a rollout
-because their results are checked again.
+Supply a **Sudo password** for agent installation, re-enrollment, Docker
+group changes, or a scoped helper operation when the target requires it.
+Routine agent updates use the enrolled RPC rule. A helper-based APT rollout
+uses its own [command-specific authorization](update-plans.md). An ordered
+rollout can use separate credential entries for each server, including any
+previously verified members that will be checked again.
 
 The password fields are cleared on submission or cancel. ServerUpdateOps uses
 the credentials in process memory for that operation, including any follow-up
@@ -149,7 +133,25 @@ for application exposure or business impact. A version in the advisory
 describes a vendor fix, and available APT candidates require a separate
 [APT assessment](apt-assessment.md).
 
-## Install or update the APT helper
+## Update packages with the host agent
+
+Select the server and open **Host agent** at the top of **Updates**. Choose
+**Install agent** or **Update agent** and review the route before granting
+sudo. **Last agent update** shows the most recent receipt or reconciliation
+status. See [host agent enrollment](host-agent.md) for target prerequisites,
+mixed-architecture setup and re-enrollment.
+
+Under **Updates → APT packages**, choose **Refresh package lists** for a
+fresh view or **Check cached package updates** to inspect existing indexes.
+Select packages individually or choose **Select all candidates** to select
+the complete list. Choose **Update selected packages** to start the reviewed
+selection. If simulation requires upgrades to additional installed packages,
+open the result details and choose **Include required updates in selection**
+to review the exact combined selection before starting again. The progress
+display and receipt distinguish simulation, installation, version checks and
+service evidence. Phased rollout overrides require separate confirmation.
+
+## Install or update the scoped APT helper
 
 Enroll each Debian or Ubuntu target once using trusted provisioning. Deploy
 the [scoped installer, signing key and sudo rule](apt-helper-installation.md)
@@ -165,8 +167,10 @@ reporting success. A helper installation does not authorize a package update.
 
 ## Check Docker images
 
-In **Updates → Docker images**, choose **Load containers**. If the registered
-SSH account lacks access to the system socket, choose **Set up Docker access**.
+In **Updates → Docker containers** or **Compose services**, choose **Check for
+updates**. Use **Container tools and history → Load inventory only** to list
+containers with no registry comparison. For direct SSH without the host agent,
+choose **Set up Docker access** if the SSH account lacks system socket access.
 The check uses the verified Ed25519 host key from OpenSSH or Inventory. It
 offers the group change only for a local account and a root-owned socket
 writable by the local Docker group.
@@ -185,7 +189,7 @@ grants root-equivalent privileges. Only authorize accounts intended to have
 that access. The dashboard checks the account again before issuing the command
 and verifies group membership and Docker access without sudo in a fresh SSH
 session. After a verified grant, the dashboard loads containers over SSH.
-If verification is uncertain, try **Load containers** again to check access.
+If verification is uncertain, load the inventory again to check access.
 
 Individual container checks use the tracked image. For numeric tags the check
 looks for newer compatible tags in the same major release with the same prefix
@@ -206,9 +210,15 @@ Docker Hub uses its official token issuer automatically. With an enrolled
 agent, the candidate's tag, platform and exact digest appear before you
 approve the update. The receipt shows the resulting image and health.
 
-Registry requests only occur when you submit a comparison, tag search or plan. The observer
-requires the registered SSH account to have access to the target's system Docker
-socket at `/var/run/docker.sock`. Docker socket access is administrative. Use a
+In **Compose services**, choose a stack and select the services to update
+individually or use **Select all updatable**. **Review stack update** shows
+the order and exact digests. Later services wait for verification of the
+preceding one. A failure stops the remaining selection. The result shows an
+outcome for each service.
+
+Direct SSH Docker inventory requires access to the target system socket at
+`/var/run/docker.sock`. The host agent uses its enrolled operations to reach
+the engine. Docker socket access is administrative. Use a
 dedicated account or host where that access is appropriate. Registry credentials
 come from the controller's configured credential provider. Enter a separate
 HTTPS token issuer only if you trust that origin. The check does not pull
@@ -247,10 +257,10 @@ remains unresolved, investigate the active and retained containers before
 trying another change. Shared volume data follows the application's own
 migration and backup procedures.
 
-## Plan and execute updates
+## Plan and execute CLI-style rollouts in the browser
 
 Under **Updates → APT packages → Available updates**, select a server and
-choose **Check for package updates**. This lists newer versions from that server's local APT indexes,
+choose **Check cached package updates**. This lists newer versions from that server's local APT indexes,
 including packages without a matching advisory. **Plan update** opens the plan
 form in **Plans**. Use **Rollouts** to review and start the ordered rollout or
 check rollout history. The list reads existing indexes without refreshing them.
@@ -276,12 +286,11 @@ image. Registry credentials remain in the configured credential provider.
 An optional separate HTTPS token issuer uses the same explicit trust rule
 as the CLI. Confirm it independently before entering it.
 
-Approved actions in progress continue when a browser tab is closed. The
-service cancels actively running operations when it stops. Dispatch intent
-and verification results use the existing durable records. Open rollout
-history after restart to review outcomes before reconciling. The browser
-keeps only the latest operation result for the running instance. Saved plans
-can be reopened by their full digest.
+Closing the browser tab leaves an accepted action running. Stopping the
+dashboard cancels its local operation context. Agent mutations already
+dispatched to the target run in transient systemd units and record a durable
+receipt. Use **Last agent update** or rollout history to inspect the outcome
+before reconciling or retrying. Saved plans can be reopened by full digest.
 
 ## Security boundary
 

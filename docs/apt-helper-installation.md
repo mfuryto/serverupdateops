@@ -1,5 +1,8 @@
 # Install the APT helper from the browser
 
+For routine browser APT updates, use the [host agent](host-agent.md). This
+guide covers the separate scoped APT helper used for reviewed artifact plans.
+
 The browser can install or replace the APT helper on an enrolled target.
 Enrollment establishes an independent trust anchor and can be applied in
 bulk using your existing trusted root provisioning, image build or

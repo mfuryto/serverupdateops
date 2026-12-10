@@ -1,0 +1,77 @@
+# Install ServerUpdateOps on Linux
+
+Download the [release archive](https://github.com/mfuryto/serverupdateops/releases/latest)
+for the Linux workstation running the dashboard. Use `linux-amd64` for a
+64-bit x86 system, `linux-arm64` for a 64-bit ARM userspace, or `linux-armv6`
+for a 32-bit ARMv6 or newer userspace. The archive includes companion agent
+binaries for the other architectures. Keep them next to the workstation
+binary as shown below.
+
+## Verify the release
+
+Download `SHA256SUMS`, `SHA256SUMS.asc` and the public key listed in the
+same release. Confirm the OpenPGP key fingerprint through a trusted channel
+before using it. Use these commands in the download directory, replacing
+the public key and archive names with the files you downloaded.
+
+```sh
+gpg --show-keys --fingerprint RELEASE-SIGNING-KEY.asc
+```
+
+After confirming the fingerprint, verify and extract the selected archive.
+
+```sh
+(
+  set -eu
+  archive=ARCHIVE.tar.gz
+  gpg --dearmor --output ./release-keyring.gpg RELEASE-SIGNING-KEY.asc
+  gpgv --keyring ./release-keyring.gpg SHA256SUMS.asc SHA256SUMS
+  awk -v name="$archive" '$2 == name { print }' SHA256SUMS > archive.sha256
+  test "$(wc -l < archive.sha256)" -eq 1
+  sha256sum --check --strict archive.sha256
+  mkdir verified
+  tar -xzf "$archive" -C verified
+  cd verified
+  sha256sum --check --strict SHA256SUMS
+)
+```
+
+Check that `sha256sum` reports `OK` for your downloaded archive before
+extracting it. Start in an empty download directory so the extracted files
+and their internal manifest have a dedicated location. The archive's
+`BUILD-INFO` identifies the source commit and toolchain.
+
+## Install and start the dashboard
+
+Run these steps as your regular workstation user from the `verified` directory.
+The temporary directory keeps replacements on the same filesystem as the
+installed binaries.
+
+```sh
+(
+  set -eu
+  bin="$HOME/.local/bin"
+  install -d "$bin"
+  install -d -m 700 "$bin/serverupdateops-agents"
+  staged=$(mktemp -d "$bin/.serverupdateops-install.XXXXXX")
+  trap 'rm -rf -- "$staged"' EXIT
+  for companion in serverupdateops-agents/*; do
+    name=${companion##*/}
+    install -m 700 "$companion" "$staged/$name"
+    mv -fT -- "$staged/$name" "$bin/serverupdateops-agents/$name"
+  done
+  install -m 700 serverupdateops "$staged/serverupdateops"
+  mv -fT -- "$staged/serverupdateops" "$bin/serverupdateops"
+  "$bin/serverupdateops" web install-service
+  systemctl --user restart serverupdateops-web.service
+  "$bin/serverupdateops" web code
+)
+```
+
+Open `http://127.0.0.1:8765/` on that workstation. Register and verify the
+target's SSH route. Choose **Updates → Host agent → Install agent** for a
+new server or **Update agent** for an enrolled one. See the
+[browser guide](https://github.com/mfuryto/serverupdateops/blob/v0.2.0/docs/browser.md) and [agent prerequisites](https://github.com/mfuryto/serverupdateops/blob/v0.2.0/docs/host-agent.md).
+
+The separately supplied `serverupdateops-apt-helper` is for the scoped
+helper workflow described in [APT helper installation](https://github.com/mfuryto/serverupdateops/blob/v0.2.0/docs/apt-helper-installation.md).

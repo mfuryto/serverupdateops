@@ -1,5 +1,9 @@
 # Controlled Compose rollout planning
 
+For selecting and updating multiple services in one stack, see the
+[browser host-agent workflow](host-agent.md#start-an-update). This guide
+covers the standalone CLI workflow.
+
 Create and approve a plan for one service in a registered Compose project. Register the ordered Compose file set first.
 Supply the exact platform manifest digest for the candidate image.
 

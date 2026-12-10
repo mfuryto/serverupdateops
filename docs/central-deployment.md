@@ -1,8 +1,9 @@
-# Optional central deployment proposal
+# Experimental central deployment
 
-Status is proposed for owner review. The implementation gate in the roadmap
-requires approval of this design. Standalone CLI, TUI, local state and direct
-OpenSSH remain supported deployment paths.
+The read-only central lab is implemented. The design below also records
+requirements for a future production deployment and centrally dispatched
+writes, both subject to owner approval. The standalone browser, CLI and TUI
+continue to use local state and direct OpenSSH.
 
 ## Initial deployment
 

@@ -6,7 +6,9 @@ choose **Install agent** and confirm with the target administrator's sudo
 credentials.
 The dashboard detects the target's Linux CPU and userspace bit width over
 SSH. It supports `amd64`, `arm64` and 32-bit ARMv6 or later. A matching client
-can supply its own static executable. For other architectures, put static
+can supply its own static executable. Official [Linux archives](install.md)
+include matching companions for the other supported architectures. For
+custom builds, put static
 companion binaries built from the same revision in `serverupdateops-agents`
 next to the client executable, named `serverupdateops-linux-amd64`,
 `serverupdateops-linux-arm64` and `serverupdateops-linux-arm`. Build 32-bit

@@ -1,85 +1,54 @@
 # Roadmap and acceptance gates
 
-Each implementation phase requires automated acceptance evidence, a threat
-review, documented limitations, and resource measurements where relevant.
-Use disposable Debian and Ubuntu VMs, local registries and synthetic fixtures.
-Exercise the public CLI/TUI routes as well as underlying adapters.
+The product uses Go, system OpenSSH and local state. The primary operator
+interface is the browser dashboard on a workstation. The CLI and TUI remain
+available for discovery, scripted assessment and reviewed maintenance plans.
 
-| Phase | Priority and exit evidence |
+## Available workflows
+
+| Area | Current capabilities |
 | --- | --- |
-| 0. Design | Review the upstream assessment, architecture, threats, budgets and open decisions. Owner approves before application foundation starts. |
-| 1. Foundation | Versioned configuration, shared core, CLI/TUI skeleton, transactional state and read-only CI. Verify atomic writes, version migrations, corrupt-state reporting, backup/restore, redaction, concurrent access and nonzero error statuses. |
-| 2. Inventory and SSH | Register diverse Debian/Ubuntu hosts, tags, groups and bastion routes. Verify IPv4/IPv6, discovery without elevation, unreachable host, changed key and authentication failure. Reject injected arguments, terminal escapes, oversized output and unapproved commands. |
-| 3. APT assessment | Validate native candidate, origins, holds, pins, architecture, backports and security-only scope. Demonstrate distinct metadata refresh, disk/lock/interrupted-state reporting and separate approval for removals. Include EOL/unsupported classification. |
-| 4. Controlled updates | Verify plan drift, expiry and privilege denial before mutation. Exercise failed canary, interrupted SSH, ambiguous remote state, two conflicting jobs, rolling availability, reboot required and post-update health failure. Prove jobs are paused where state is unknown and that successful verification gates the next batch. |
-| 5. Docker inventory | Resolve runtime and Compose membership, manifest platform and digest change. Exercise private registry auth with zero credential leakage in errors, logs and exports. |
-| 6. Intelligence | Normalize Debian tracker JSON and Ubuntu OVAL fixtures and match installed package versions. Assert provenance, atomic activation, stale warnings and rejection of corrupt or replayed vendor and signed offline imports without losing the last good snapshot. |
-| 7. Vulnerability assessment | Exercise vendor backports, a just-published advisory, unsupported coverage and an image SBOM. Show that successful remediation is followed by reassessment with evidence. |
-| 8. Compose rollout | Update only approved services to the approved digest. Exercise unhealthy containers, reviewed vendor-specific updates, irreversible schema warnings and distinct authorization for data restore. |
-| 9. Configuration assessment | Use versioned profiles, baseline and recheck. Test insufficient permission, missing evidence, failed remediation and successful post-remediation verification. |
-| 10. Scheduling and reporting | Verify timezone/DST, blackout, expiration, event ordering and no overlapping jobs. Compare JSON and TUI outcomes and confirm redacted presentation and retention rules. |
-| 11. Central deployment | Owner approves design first. Test role and approval separation, scoped worker credentials, lease recovery, idempotent submission, audit export and backup/restore. |
-| 12. Qualification | Run [private binary qualification](qualification.md) for offline installation, upgrade, removal, checksums, SBOM and isolated rollout with failure injection. Qualify every advertised release and architecture before publishing. Owner authorizes packages and release. |
+| Local foundation and inventory | Versioned files, atomic writes, backups, explicit inventory, SSH host-key verification and a single bastion hop. The browser supports inventory editing and exposes assessment and maintenance separately. |
+| APT assessment and updates | Debian and Ubuntu package evidence, candidate and source freshness checks, complete list selection, version-specific scope checks, progress and installed-version receipts. The scoped helper workflow supports canary plans and reconciliation. |
+| Vulnerability management | Debian tracker and Ubuntu OVAL evidence, signed offline feeds, package-version matches, reviewed APT remediation and a post-update advisory check. Trivy and CycloneDX cover separate container evidence workflows. |
+| Docker and Compose | Read-only inventory, registry checks for the running platform, exact-digest approval, health checks and guarded rollback. The dashboard can update selected services in one Compose project sequentially. |
+| Configuration and scheduling | Read-only profiles, saved baselines, verification after remediation, and operator-configured local assessment schedules. |
+| Host agent | Optional enrollment over pinned SSH for browser-driven writes. Static Linux builds are available for amd64, arm64 and ARMv6, with automatic matching to the target. |
+| Central lab | Experimental read-only controller and worker, with scoped mTLS, leases, audit export and journal backup/restore. The production design and any central mutations have a separate owner approval gate. |
 
-For any optional integration, test a supported local format, an unsupported
-schema version and absent upstream software. Verify that ServerUpdateOps and the
-upstream product remain independently usable and that imported evidence
-retains its source, timestamp and coverage.
+## Review priorities
 
-## Proposed measurable budgets
-
-Baseline on a 2-vCPU Linux VM with 2 GiB RAM, SSD-backed state and local
-synthetic SSH targets. Measure cold and warm runs separately. Record p50/p95,
-peak RSS, CPU time, bytes transferred, retained data and scanner results.
-
-| Workload | Target for qualification |
+| Area | Acceptance evidence for further changes |
 | --- | --- |
-| Standalone CLI help, cold local invocation | p95 under 150 ms, peak RSS under 35 MiB |
-| TUI local inventory, first usable view with 1,000 hosts | p95 under 500 ms, idle RSS under 80 MiB |
-| Standalone inventory/discovery across 100 responsive fixtures | Under 120 s at 8 concurrent SSH sessions, controller RSS under 128 MiB |
-| Read-only discovery on each fixture | Under 2 CPU seconds, at most 5 MiB combined captured output |
-| Local records for 100 hosts at default 30-day retention | At most 1 GiB excluding feeds and explicitly retained artifacts |
-| Optional scanner cache and process | Propose 2 GiB disk and 512 MiB peak RSS per scan where fixture coverage permits. Measure per adapter and make caps configurable. |
+| Standalone operations | Repeat tests for stale plans, solver or model drift, lost SSH replies, conflicting jobs and failed health checks. Keep each rollout bounded to reviewed targets and exact approved changes. |
+| Portability | Extend native testing beyond the Debian and Ubuntu amd64 VM matrix. Confirm enrollment, update, recovery and removal on representative physical ARM systems. |
+| Coverage | Measure package and image advisory matching and record coverage for unsupported releases, unavailable sources and software installed outside the system package manager. |
+| Performance and retention | Measure cold and warm invocation latency, memory, concurrent SSH throughput and retained state. Establish retention defaults from operator requirements and test rotations and restores. |
+| Optional integrations | Use versioned local formats with provenance and coverage. Keep Faultlens, UserDock and Authward independently usable. |
+| Central deployment | Qualify host-side exclusion, scoped worker authority, lost leases, backup and recovery before enabling any shared mutation workflow. |
 
-These are design targets. No performance measurements have been taken.
+## Resource targets
 
-## Repository and CI/CD
+Use a 2-vCPU Linux VM with 2 GiB RAM, SSD-backed state and synthetic SSH
+targets. Record p50/p95, peak RSS, CPU time, bytes transferred and retained
+data for cold and warm runs. These figures are qualification targets.
 
-Keep the repo private. Develop in `staging`, review the exact SHA and verify
-the validation gates, then promote that SHA to `main` using a fast-forward.
-Verify both branch tips after promotion. If branch tips diverge, reconcile in
-`staging` and review again. GitHub's current plan does not enforce branch
-protection for this repo. Treat promotion as an explicit owner-controlled
-process and enable required checks and force-push protections when available.
+| Workload | Target |
+| --- | --- |
+| Cold standalone CLI help | p95 under 150 ms and peak RSS under 35 MiB |
+| First usable TUI inventory with 1,000 hosts | p95 under 500 ms and idle RSS under 80 MiB |
+| Discovery across 100 responsive fixtures at eight concurrent SSH sessions | Under 120 seconds and controller RSS under 128 MiB |
+| Read-only discovery per fixture | Under 2 CPU seconds and at most 5 MiB of captured output |
+| Local records for 100 hosts over a 30-day measurement window | At most 1 GiB, excluding feeds and retained artifacts |
+| Optional scanner | Target 2 GiB for its cache and peak RSS under 512 MiB per scan |
 
-Use read-only workflow permissions by default, with approvals disabled for
-workflow tokens and commit-SHA-pinned Actions. Run formatting, lint, vet,
-tests, race and parser fuzz tests on synthetic runners. Evaluate CodeQL or
-an equivalent static gate, review dependency changes and run vulnerability,
-secret and license scanning in CI. Use package lifecycle tests on disposable
-Debian/Ubuntu images. Keep release signing and publishing separated from PR
-execution. Require reviewed source SHA, reproducible-build checks, SBOM,
-checksums and approval before signing and publishing immutable artifacts.
-Review feature eligibility for private repositories. Use local checks where
-GitHub plan limits prevent equivalent enforcement.
+## Repository and releases
 
-## Owner decisions
+Develop on `staging` in the public repository. Review the exact commit and
+verify CI before promoting it to `main` by fast-forward with owner approval.
+Confirm both branches point to the reviewed commit after promotion.
 
-1. The owner approved Phase 0 and the Go and system OpenSSH direction.
-2. The owner selected ServerUpdateOps. The CLI is named `serverupdateops`.
-3. Confirm initial Linux release and architecture matrix. Start qualification
-   with Ubuntu 24.04 LTS and Debian 12 on amd64, evaluate newer supported
-   releases and arm64 against the same gates.
-4. Choose acceptable scheduling defaults, audit retention, and external feed
-   endpoints. Decide whether to support delegated root helpers alongside
-   interactive elevation before enabling write operations.
-5. Approve selected datasets, distribution terms, and any scanner or dependency
-   bundled in packages. The owner selected GPL-3.0 for ServerUpdateOps.
-6. Set the review policy for promotion with the current GitHub plan. Approve
-   central mode and official releases separately.
-
-Open technical risks include unsupported distro variants, feed correctness
-and terms, end-to-end SSH cancellation during mutation, cross-controller
-exclusion, APT solver drift, Compose flag parity, resource targets and a
-recovery process that varies by service. Resolve each in its implementation
-phase with fixture evidence before enabling the corresponding capability.
+CI uses read-only permissions, commit-pinned actions and disposable fixtures
+for tests, race detection, fuzzing, dependency vulnerability checks and VM
+qualification. Follow the [release qualification guide](qualification.md)
+for reproducible artifacts, SBOMs, signing and published verification.

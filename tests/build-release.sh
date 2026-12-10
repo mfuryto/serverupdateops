@@ -17,8 +17,9 @@ output=$(cd -- "$3" && pwd -P)
 work=$(mktemp -d "$output/.release.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 trap 'exit 130' INT TERM
+export GOMODCACHE="$work/module-cache"
 
-git clone --quiet --shared --no-checkout "$repository" "$work/source"
+git clone --quiet --shared --no-checkout --no-tags "$repository" "$work/source"
 git -c core.hooksPath=/dev/null -C "$work/source" checkout --quiet --detach "$revision"
 git -C "$repository" archive --format=tar --output="$work/source.tar" "$revision"
 gzip -n -c "$work/source.tar" > "$work/source.tar.gz"

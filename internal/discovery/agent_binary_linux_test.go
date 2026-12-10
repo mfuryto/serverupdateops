@@ -1,9 +1,49 @@
 package discovery
 
 import (
+	"debug/buildinfo"
 	"errors"
+	"runtime/debug"
 	"testing"
 )
+
+func TestMatchingAgentBuildInfo(t *testing.T) {
+	controller := buildinfo.BuildInfo{
+		Path:      "example.org/ops/cmd/ops",
+		GoVersion: "go1.26.12",
+		Main:      debug.Module{Path: "example.org/ops", Version: "v0.2.0"},
+		Settings: []debug.BuildSetting{
+			{Key: "vcs.revision", Value: "reviewed-commit"},
+			{Key: "vcs.modified", Value: "false"},
+		},
+	}
+	agent := controller
+	if !matchingAgentBuildInfo(&controller, &agent) {
+		t.Fatal("versioned binaries from the same clean checkout should match")
+	}
+	for _, setting := range []debug.BuildSetting{
+		{Key: "vcs.revision", Value: "different-commit"},
+		{Key: "vcs.modified", Value: "true"},
+	} {
+		agent.Settings = append(append([]debug.BuildSetting(nil), setting), controller.Settings...)
+		if matchingAgentBuildInfo(&controller, &agent) {
+			t.Fatalf("unexpected match for %s=%s", setting.Key, setting.Value)
+		}
+	}
+	agent.Settings = nil
+	if matchingAgentBuildInfo(&controller, &agent) {
+		t.Fatal("a version number alone should not identify a build")
+	}
+	controller.Main.Sum, agent.Main.Sum = "h1:fixture", "h1:fixture"
+	if !matchingAgentBuildInfo(&controller, &agent) {
+		t.Fatal("matching module checksums should identify a build")
+	}
+	agent.Main.Sum = "h1:different"
+	agent.Settings = controller.Settings
+	if matchingAgentBuildInfo(&controller, &agent) {
+		t.Fatal("different module checksums should block a match even with the same revision")
+	}
+}
 
 func TestAgentInstallationUsesTargetKernelAndUserspace(t *testing.T) {
 	for _, tc := range []struct {

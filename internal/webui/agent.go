@@ -35,6 +35,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 		TokenOrigin            string                   `json:"token_origin,omitempty"`
 		Selected               []agentwire.APTSelection `json:"selected,omitempty"`
 		ApprovePhasingOverride bool                     `json:"approve_phasing_override,omitempty"`
+		Confirm                string                   `json:"confirm,omitempty"`
 	}{operationPasswords: passwords}
 	limit := int64(4096)
 	if action == "agent-apt-upgrade-selected" {
@@ -51,6 +52,12 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 		http.Error(w, "Phasing override requires a selected package update.", http.StatusBadRequest)
 		return nil, false
 	}
+	reenroll := action == "agent-reenroll"
+	if reenroll && (input.Target.Registration == "" || input.Target.HostID == "" || input.Confirm != input.Target.HostID) {
+		http.Error(w, "Select a reused Host ID and confirm the exact ID to re-enroll its agent.", http.StatusBadRequest)
+		return nil, false
+	}
+	install := action == "agent-install" || reenroll
 	var resolver registry.Resolver
 	if action == "agent-image-update" {
 		ref, err := registry.ParseReference(input.Image)
@@ -85,18 +92,22 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 		if err != nil {
 			return nil, err
 		}
-		enrolled, err := d.app.HostAgent(input.Target, key, action == "agent-install")
+		enrolled, err := d.app.HostAgent(input.Target, key, install)
 		if err != nil {
 			return nil, err
 		}
 		client := discovery.AgentClient{SSH: ssh, Destination: host.Destination, Bastion: host.Bastion, HostKey: key, Key: enrolled.Key}
 		result := agentUpdateResult{Target: input.Target}
 		switch action {
-		case "agent-install", "agent-state":
+		case "agent-install", "agent-reenroll", "agent-state":
 			var version string
 			err := client.Call(ctx, "ping", nil, &version)
-			if (err != nil || version != agentwire.ProtocolV5) && action == "agent-install" {
-				if err := ssh.InstallHostAgent(ctx, host.Destination, host.Bastion, key, enrolled.Key); err != nil {
+			if (err != nil || version != agentwire.ProtocolV5) && install {
+				bootstrap := ssh.InstallHostAgent
+				if reenroll {
+					bootstrap = ssh.ReenrollHostAgent
+				}
+				if err := bootstrap(ctx, host.Destination, host.Bastion, key, enrolled.Key); err != nil {
 					return nil, err
 				}
 				err = client.Call(ctx, "ping", nil, &version)
@@ -104,16 +115,19 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			if err != nil {
 				return nil, err
 			}
-			if version != agentwire.ProtocolV5 && (action == "agent-install" ||
+			if version != agentwire.ProtocolV5 && (install ||
 				(version != agentwire.ProtocolV1 && version != agentwire.ProtocolV2 && version != agentwire.ProtocolV3 && version != agentwire.ProtocolV4)) {
 				return nil, discovery.ErrAgentUnavailable
 			}
-			if action == "agent-install" && !enrolled.Installed {
+			if install && !enrolled.Installed {
 				if err := d.app.MarkHostAgentInstalled(enrolled); err != nil {
 					return nil, err
 				}
 			}
 			result.State = "ready"
+			if reenroll {
+				result.Detail = "Agent re-enrolled and authenticated for this registration."
+			}
 			return result, nil
 		case "agent-latest":
 			return d.lastAgentUpdate(ctx, input.Target, client)

@@ -35,9 +35,9 @@ import { initializeMaintenance } from "/maintenance.js";
     "docker-approve", "docker-start", "docker-reconcile", "docker-access-review", "docker-access-grant", "apt-plan", "apt-approve", "apt-start", "apt-continue",
     "apt-reconcile", "apt-helper-install", "apt-helper-setup", "compose-register", "compose-plan", "compose-approve", "compose-start",
     "compose-reconcile", "compose-rollback",
-    "agent-state", "agent-install", "agent-latest", "agent-apt-refresh", "agent-apt-upgrade", "agent-apt-upgrade-selected", "agent-image-update",
+    "agent-state", "agent-install", "agent-reenroll", "agent-latest", "agent-apt-refresh", "agent-apt-upgrade", "agent-apt-upgrade-selected", "agent-image-update",
   ]);
-  const sudoActions = new Set(["apt-start", "apt-continue", "apt-reconcile", "apt-helper-install", "docker-access-grant", "agent-install"]);
+  const sudoActions = new Set(["apt-start", "apt-continue", "apt-reconcile", "apt-helper-install", "docker-access-grant", "agent-install", "agent-reenroll"]);
   const passwordDialog = byID("password-dialog");
   const passwordRoutes = byID("password-routes");
   const passwordForm = byID("password-form");
@@ -197,7 +197,7 @@ import { initializeMaintenance } from "/maintenance.js";
       const choices = ids ? [...new Set(ids)].map((id) => hosts.find((host) => host.id === id)) : hosts.slice();
       if (choices.some((host) => !host)) throw new Error("Refresh the inventory and review the operation's server routes.");
       const sudo = sudoActions.has(action);
-      const forced = action === "docker-access-grant" || action === "agent-install";
+      const forced = action === "docker-access-grant" || action === "agent-install" || action === "agent-reenroll";
       if (choices.length && (forced || byID("use-passwords").checked)) {
         credentials = await collectPasswords(choices, sudo);
       } else if (ids) {

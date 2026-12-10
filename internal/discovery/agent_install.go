@@ -23,6 +23,7 @@ var (
 	ErrAgentArchitecture = errors.New("agent installation needs a controller and server with the same supported Linux CPU architecture")
 	ErrAgentBinary       = errors.New("install a static ServerUpdateOps build (CGO_ENABLED=0) before enrolling a host agent")
 	ErrAgentInstall      = errors.New("agent enrollment failed; check administrator sudo, Python 3, systemd and any existing enrollment")
+	ErrAgentBusy         = errors.New("an agent request is active or its outcome is unresolved; wait for it to finish or reconcile it before re-enrolling")
 )
 
 // The root bootstrap is a fixed program. The operator's authorized sudo
@@ -38,6 +39,8 @@ os.write(2, b"SERVERUPDATEOPS_APT_HELPER_READY_1\n")
 header = json.loads(sys.stdin.buffer.readline(4096))
 key = header["key"]
 user = header["user"]
+reenroll = header.get("reenroll", False)
+assert type(reenroll) is bool
 assert re.fullmatch("[a-f0-9]{64}", key)
 assert re.fullmatch("[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}", user)
 assert os.environ.get("SUDO_USER") == user
@@ -82,15 +85,31 @@ os.makedirs(root, mode=0o700, exist_ok=True)
 protected_dir(root)
 assert stat.S_IMODE(os.lstat(root).st_mode) == 0o700
 import fcntl
-lock = os.open(root + "/installation.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+def lock_file(path):
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    protected_file(path, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        busy()
+    return fd
+
+def busy():
+    print("serverupdateops-agent-busy-v1")
+    sys.exit(0)
+
+lock = lock_file(root + "/installation.lock")
 controller = root + "/controller.key"
 owner = root + "/operator"
 for file, expected in [(controller, key), (owner, user)]:
     if os.path.lexists(file):
         protected_file(file, 0o600)
         with open(file, encoding="ascii") as stored:
-            assert stored.read() == expected
+            value = stored.read(128)
+        if reenroll and file == controller:
+            assert re.fullmatch("[a-f0-9]{64}", value)
+        else:
+            assert value == expected
 data = sys.stdin.buffer.read(header["size"])
 assert len(data) == header["size"] and not sys.stdin.buffer.read(1)
 assert hashlib.sha256(data).hexdigest() == header["sha256"]
@@ -101,11 +120,13 @@ if os.path.lexists(rule):
     protected_file(rule, 0o440)
     with open(rule, "rb") as current:
         assert current.read() == fragment
+if reenroll:
+    for path, mode in [(binary, 0o755), (rule, 0o440), (controller, 0o600), (owner, 0o600)]:
+        protected_file(path, mode)
 if os.path.lexists(binary):
     protected_file(binary, 0o755)
     assert os.path.exists(controller) and os.path.exists(owner)
-    state_lock = os.open(root + "/.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-    fcntl.flock(state_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    state_lock = lock_file(root + "/.lock")
     latest = root + "/current.json"
     if os.path.lexists(latest):
         protected_file(latest, 0o600)
@@ -115,15 +136,39 @@ if os.path.lexists(binary):
         job = root + "/" + identifier + ".json"
         protected_file(job, 0o600)
         with open(job, encoding="utf-8") as saved:
-            assert json.load(saved)["response"]["state"] != "running"
-atomic(controller, key.encode("ascii"), 0o600)
-atomic(owner, user.encode("ascii"), 0o600)
-atomic(binary, data, 0o755)
-atomic(rule, fragment, 0o440, verify_rule)
+            if json.load(saved)["response"]["state"] == "running":
+                busy()
+if reenroll:
+    # A legacy RPC can have read the old key before taking the state lock
+    # to reserve a job. Let those processes exit before replacing the key.
+    for pid in os.listdir("/proc"):
+        if pid.isdigit():
+            try:
+                image = os.readlink("/proc/" + pid + "/exe")
+            except (FileNotFoundError, PermissionError, ProcessLookupError):
+                continue
+            if image in (binary, binary + " (deleted)"):
+                busy()
+    verify_rule(rule)
+    atomic(binary, data, 0o755)
+    atomic(controller, key.encode("ascii"), 0o600)
+else:
+    atomic(controller, key.encode("ascii"), 0o600)
+    atomic(owner, user.encode("ascii"), 0o600)
+    atomic(binary, data, 0o755)
+    atomic(rule, fragment, 0o440, verify_rule)
 print("serverupdateops-agent-installed-v1")
 `
 
 func (s SSH) InstallHostAgent(ctx context.Context, destination, bastion, key, secret string) error {
+	return s.installHostAgent(ctx, destination, bastion, key, secret, false)
+}
+
+func (s SSH) ReenrollHostAgent(ctx context.Context, destination, bastion, key, secret string) error {
+	return s.installHostAgent(ctx, destination, bastion, key, secret, true)
+}
+
+func (s SSH) installHostAgent(ctx context.Context, destination, bastion, key, secret string, reenroll bool) error {
 	binary, err := os.Open("/proc/self/exe")
 	if err != nil {
 		return err
@@ -138,11 +183,20 @@ func (s SSH) InstallHostAgent(ctx context.Context, destination, bastion, key, se
 			return ErrAgentBinary
 		}
 	}
-	return s.InstallHostAgentBinary(ctx, destination, bastion, key, secret, binary)
+	return s.installHostAgentBinary(ctx, destination, bastion, key, secret, binary, reenroll)
 }
 
 // InstallHostAgentBinary accepts a locally trusted, matching Linux executable.
 func (s SSH) InstallHostAgentBinary(ctx context.Context, destination, bastion, key, secret string, binary io.Reader) error {
+	return s.installHostAgentBinary(ctx, destination, bastion, key, secret, binary, false)
+}
+
+// ReenrollHostAgentBinary replaces the controller key on an idle existing agent.
+func (s SSH) ReenrollHostAgentBinary(ctx context.Context, destination, bastion, key, secret string, binary io.Reader) error {
+	return s.installHostAgentBinary(ctx, destination, bastion, key, secret, binary, true)
+}
+
+func (s SSH) installHostAgentBinary(ctx context.Context, destination, bastion, key, secret string, binary io.Reader, reenroll bool) error {
 	if rolloutwire.ValidateHostKey(key) != nil || !agentwire.Token(secret) {
 		return ErrAgentUnavailable
 	}
@@ -168,7 +222,7 @@ func (s SSH) InstallHostAgentBinary(ctx context.Context, destination, bastion, k
 		return ErrAgentUnavailable
 	}
 	sum := sha256.Sum256(data)
-	header, err := json.Marshal(map[string]any{"user": fields[0], "key": secret, "size": len(data), "sha256": hex.EncodeToString(sum[:])})
+	header, err := json.Marshal(map[string]any{"user": fields[0], "key": secret, "size": len(data), "sha256": hex.EncodeToString(sum[:]), "reenroll": reenroll})
 	if err != nil {
 		return err
 	}
@@ -179,6 +233,9 @@ func (s SSH) InstallHostAgentBinary(ctx context.Context, destination, bastion, k
 		return errors.Join(err, ErrAgentInstall)
 	}
 	if output != "serverupdateops-agent-installed-v1\n" {
+		if output == "serverupdateops-agent-busy-v1\n" {
+			return ErrAgentBusy
+		}
 		return ErrAgentInstall
 	}
 	return nil

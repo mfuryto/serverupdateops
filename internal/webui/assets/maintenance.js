@@ -692,11 +692,13 @@ export function initializeMaintenance(request, showAssessment) {
   function drawHostAgent() {
     show("host-agent-panel", Boolean(host));
     show("install-host-agent", Boolean(host));
+    show("reenroll-host-agent", Boolean(host?.registration && !agentReady));
     setText("install-host-agent", agentReady ? "Update agent" : "Install agent");
     show("agent-latest", Boolean(host) && agentReady);
     show("agent-apt-upgrade", agentReady);
     show("agent-apt-refresh", agentReady);
     $("install-host-agent").disabled = busy || !host;
+    $("reenroll-host-agent").disabled = busy || !host?.registration;
     drawAPTSelection();
     $("agent-apt-refresh").disabled = busy || !agentReady;
     $("agent-latest").disabled = busy || !agentReady;
@@ -718,6 +720,13 @@ export function initializeMaintenance(request, showAssessment) {
     startAgentAction("agent-install", {}, agentReady ? "Update host agent" : "Install host agent",
       "Use administrator sudo on " + host.id + " (" + host.destination +
       ") to install the current agent and authorize its fixed update command.");
+  });
+  $("reenroll-host-agent").addEventListener("click", () => {
+    if (!host?.registration || busy) return;
+    const route = host.destination + (host.bastion ? " via " + host.bastion : "");
+    ask("agent-reenroll", {target: targetOf(host)}, host.id, "Re-enroll existing agent",
+      "Replace the existing agent controller key on " + route + " for the same SSH account. The previous controller key will stop working.",
+      false, [host.id]);
   });
   $("agent-apt-upgrade").addEventListener("click", () => {
     if (!host) return;
@@ -1189,6 +1198,7 @@ export function initializeMaintenance(request, showAssessment) {
     const activity = {
       "docker-check-all": "Checking tracked images for all Docker and Compose containers…",
       "agent-install": "Installing and verifying the host agent…",
+      "agent-reenroll": "Re-enrolling and verifying the host agent…",
       "agent-apt-refresh": "Refreshing the server’s package lists…",
       "agent-apt-upgrade": "Refreshing, updating and verifying packages…",
       "agent-apt-upgrade-selected": "Checking and updating the selected package versions…",
@@ -1258,6 +1268,7 @@ export function initializeMaintenance(request, showAssessment) {
     setText("confirmation-title", title);
     setText("confirmation-effect", effect);
     setText("confirmation-digest", reference || "");
+    setText("confirmation-reference-label", action === "agent-reenroll" ? "Type the Host ID" : "Type or paste the full reference");
     setText("confirm-maintenance", title);
     show("confirmation-reference", Boolean(reference) && !acknowledge);
     confirmation.elements.namedItem("confirm").required = Boolean(reference) && !acknowledge;

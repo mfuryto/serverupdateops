@@ -40,6 +40,7 @@
       </div>
       <p id="inventory-count" class="muted"></p>
       <ul id="hosts" class="hosts"></ul>
+      <p id="inventory-action-status" class="notice" role="status" hidden></p>
       <label class="password-choice"><input id="use-passwords" type="checkbox"> Use passwords for remote actions</label>
       <button id="forget-passwords" class="secondary" type="button" hidden>Forget remembered passwords</button>
       <p id="inventory-empty" class="muted" hidden>Add a server using an SSH alias or IP address.</p>
@@ -53,8 +54,6 @@
           <p id="host-route" class="muted">Select a registered host from the inventory.</p>
         </div>
         <div class="action-row host-actions">
-          <button id="edit-host" class="secondary" type="button" disabled>Edit server</button>
-          <button id="delete-host" class="danger" type="button" disabled>Delete server</button>
           <button id="test-ssh" class="secondary" type="button" disabled>Test SSH</button>
           <button id="assess" class="primary" type="button" disabled>Run assessment</button>
         </div>
@@ -443,6 +442,7 @@
 
       <p id="add-host-status" class="notice" role="status" hidden></p>
       <div class="dialog-actions">
+        <button id="delete-host" class="danger" type="button" hidden>Delete server</button>
         <button id="cancel-host" class="secondary" type="button">Cancel</button>
         <button id="save-host" class="primary" type="submit">Add server</button>
       </div>

@@ -72,9 +72,22 @@ func pinPlanTransport(spec *ExecutionSpec, transport APTPlanner) (APTPlanner, er
 }
 
 type PlanTarget struct {
-	HostID      string `json:"host_id"`
-	Destination string `json:"destination"`
-	Bastion     string `json:"bastion,omitempty"`
+	HostID       string `json:"host_id"`
+	Destination  string `json:"destination"`
+	Bastion      string `json:"bastion,omitempty"`
+	Registration string `json:"registration,omitempty"`
+}
+
+func (h Host) PlanTarget() PlanTarget {
+	return PlanTarget{HostID: h.ID, Destination: h.Destination, Bastion: h.Bastion, Registration: h.Registration}
+}
+
+// StorageKey keeps host-scoped records separate when a retired ID is reused.
+func (p PlanTarget) StorageKey() string {
+	if p.Registration == "" {
+		return p.HostID
+	}
+	return "registration-" + p.Registration
 }
 
 type PlanPackage struct {
@@ -119,7 +132,7 @@ func (a App) CreatePlanWithExecution(ctx context.Context, id, selector string, s
 	if err != nil {
 		return PlanRecord{}, err
 	}
-	target := PlanTarget{HostID: host.ID, Destination: host.Destination, Bastion: host.Bastion}
+	target := host.PlanTarget()
 	pkg, err := inspectUpgrade(ctx, target, selector, securityOnly, transport)
 	if err != nil {
 		return PlanRecord{}, err
@@ -179,17 +192,16 @@ func (a App) ApprovePlan(ctx context.Context, digest string, transport APTPlanne
 	if err := record.checkTime(time.Now().UTC()); err != nil {
 		return PlanRecord{}, err
 	}
-	if record.Approval != nil {
-		return record, nil
-	}
-
 	plan := record.Plan
 	host, err := a.Host(plan.Target.HostID)
 	if err != nil {
 		return PlanRecord{}, err
 	}
-	if host.Destination != plan.Target.Destination || host.Bastion != plan.Target.Bastion {
+	if host.PlanTarget() != plan.Target {
 		return PlanRecord{}, ErrPlanDrift
+	}
+	if record.Approval != nil {
+		return record, nil
 	}
 	transport, err = pinPlanTransport(plan.Execution, transport)
 	if err != nil {

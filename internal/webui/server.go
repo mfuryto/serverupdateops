@@ -230,12 +230,12 @@ func (d *dashboard) addHost(w http.ResponseWriter, r *http.Request) {
 	switch err := d.app.AddHost(host); {
 	case errors.Is(err, app.ErrInvalidHost):
 		http.Error(w, err.Error(), http.StatusBadRequest)
-	case errors.Is(err, app.ErrHostExists), errors.Is(err, app.ErrHostRetired):
+	case errors.Is(err, app.ErrHostExists):
 		http.Error(w, err.Error(), http.StatusConflict)
 	case err != nil:
 		http.Error(w, "The local inventory could not be updated.", http.StatusInternalServerError)
 	default:
-		writeJSONStatus(w, http.StatusCreated, host)
+		d.writeSavedHost(w, http.StatusCreated, host.ID)
 	}
 }
 
@@ -247,7 +247,7 @@ func (d *dashboard) editHost(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, 2*local.MaxSize+128, &input) {
 		return
 	}
-	d.changeInventory(w, func() error { return d.app.UpdateHost(input.Before, input.After) }, input.After)
+	d.changeInventory(w, func() error { return d.app.UpdateHost(input.Before, input.After) }, input.After.ID)
 }
 
 func (d *dashboard) deleteHost(w http.ResponseWriter, r *http.Request) {
@@ -262,10 +262,10 @@ func (d *dashboard) deleteHost(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Type the exact host ID to remove this server.", http.StatusBadRequest)
 		return
 	}
-	d.changeInventory(w, func() error { return d.app.DeleteHost(input.Before) }, nil)
+	d.changeInventory(w, func() error { return d.app.DeleteHost(input.Before) }, "")
 }
 
-func (d *dashboard) changeInventory(w http.ResponseWriter, change func() error, result any) {
+func (d *dashboard) changeInventory(w http.ResponseWriter, change func() error, id string) {
 	select {
 	case d.running <- struct{}{}:
 		defer func() { <-d.running }()
@@ -279,15 +279,28 @@ func (d *dashboard) changeInventory(w http.ResponseWriter, change func() error, 
 	case errors.Is(err, app.ErrNoHost):
 		http.Error(w, "That server is no longer in the inventory. Refresh and try again.", http.StatusNotFound)
 	case errors.Is(err, app.ErrHostEdited), errors.Is(err, app.ErrHostRollout), errors.Is(err, app.ErrHostProject),
-		errors.Is(err, app.ErrHostExists), errors.Is(err, app.ErrHostRetired):
+		errors.Is(err, app.ErrHostExists):
 		http.Error(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, local.ErrLocked):
 		http.Error(w, "A rollout is active. Try again when it finishes.", http.StatusConflict)
 	case err != nil:
 		http.Error(w, "The local inventory could not be updated.", http.StatusInternalServerError)
 	default:
-		writeJSON(w, result)
+		if id == "" {
+			writeJSON(w, nil)
+		} else {
+			d.writeSavedHost(w, http.StatusOK, id)
+		}
 	}
+}
+
+func (d *dashboard) writeSavedHost(w http.ResponseWriter, status int, id string) {
+	saved, err := d.app.Host(id)
+	if err != nil {
+		http.Error(w, "The inventory changed. Reload the host list.", http.StatusConflict)
+		return
+	}
+	writeJSONStatus(w, status, saved)
 }
 
 func (d *dashboard) assess(w http.ResponseWriter, r *http.Request, sshCheck bool) {

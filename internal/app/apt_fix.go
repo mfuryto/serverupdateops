@@ -60,7 +60,7 @@ func (a App) assessAPTFix(ctx context.Context, request APTFixRequest, securityOn
 	if err != nil {
 		return check, evidence, err
 	}
-	if host.Destination != request.Target.Destination || host.Bastion != request.Target.Bastion {
+	if host.PlanTarget() != request.Target {
 		return check, evidence, ErrHostEdited
 	}
 	selector := request.Package + ":" + request.Architecture

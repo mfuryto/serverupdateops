@@ -65,20 +65,20 @@ func (a App) inspectComposeTarget(ctx context.Context, id, project, container st
 	if !target.ValidLabel(id) || !projectName.MatchString(project) {
 		return composeObservation{}, ErrComposeMissing
 	}
-	registered, err := a.ComposeProjects()
-	if err != nil {
-		return composeObservation{}, err
-	}
-	index, found := slices.BinarySearchFunc(registered.Projects, ComposeProject{HostID: id, Name: project}, compareProjects)
-	if !found {
-		return composeObservation{}, ErrComposeMissing
-	}
-	entry := registered.Projects[index]
 	host, err := a.Host(id)
 	if err != nil {
 		return composeObservation{}, err
 	}
-	if expected != nil && (host.Destination != expected.Target.Destination || host.Bastion != expected.Target.Bastion || !reflect.DeepEqual(entry, expected.Project)) {
+	registered, err := a.ComposeProjects()
+	if err != nil {
+		return composeObservation{}, err
+	}
+	index, found := slices.BinarySearchFunc(registered.Projects, ComposeProject{HostID: id, Name: project, HostRegistration: host.Registration}, compareProjects)
+	if !found {
+		return composeObservation{}, ErrComposeMissing
+	}
+	entry := registered.Projects[index]
+	if expected != nil && (host.PlanTarget() != expected.Target || !reflect.DeepEqual(entry, expected.Project)) {
 		return composeObservation{}, ErrComposePlanDrift
 	}
 	snapshot, err := transport.InspectDocker(ctx, host.Destination, host.Bastion)

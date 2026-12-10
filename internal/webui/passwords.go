@@ -24,11 +24,12 @@ const maxPasswords = 32
 const maxPasswordBytes = 512
 
 type submittedPassword struct {
-	HostID      string `json:"host_id"`
-	Destination string `json:"destination"`
-	Bastion     string `json:"bastion,omitempty"`
-	SSH         string `json:"ssh_password,omitempty"`
-	Sudo        string `json:"sudo_password,omitempty"`
+	Registration string `json:"registration,omitempty"`
+	HostID       string `json:"host_id"`
+	Destination  string `json:"destination"`
+	Bastion      string `json:"bastion,omitempty"`
+	SSH          string `json:"ssh_password,omitempty"`
+	Sudo         string `json:"sudo_password,omitempty"`
 }
 
 type operationPasswords struct {
@@ -60,7 +61,7 @@ func (d *dashboard) bindPasswords(w http.ResponseWriter, input *operationPasswor
 			return nil, false
 		}
 		host, err := d.app.Host(item.HostID)
-		if err != nil || host.Destination != item.Destination || host.Bastion != item.Bastion {
+		if err != nil || host.Destination != item.Destination || host.Bastion != item.Bastion || host.Registration != item.Registration {
 			clearPasswords(passwords)
 			http.Error(w, "A password's inventory route changed. Refresh and review the route before continuing.", http.StatusConflict)
 			return nil, false

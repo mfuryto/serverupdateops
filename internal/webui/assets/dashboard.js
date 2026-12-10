@@ -47,7 +47,7 @@ import { initializeMaintenance } from "/maintenance.js";
 
   const remembered = new Map();
   const passwordAttempts = new Map();
-  const routeKey = (host) => JSON.stringify([host.id, host.destination, host.bastion || ""]);
+  const routeKey = (host) => JSON.stringify([host.id, host.destination, host.bastion || "", host.registration || ""]);
 
   function forgetPasswords() {
     remembered.clear();
@@ -100,7 +100,8 @@ import { initializeMaintenance } from "/maintenance.js";
       const ssh = roles?.ssh || "";
       const elevation = sudo ? roles?.sudo || "" : "";
       if (ssh || elevation) entries.set(route(host), {
-        host_id: host.id, destination: host.destination, bastion: host.bastion || "", ssh_password: ssh, sudo_password: elevation,
+        host_id: host.id, destination: host.destination, bastion: host.bastion || "",
+        registration: host.registration || undefined, ssh_password: ssh, sudo_password: elevation,
       });
     }
     return [...entries.values()];
@@ -204,7 +205,7 @@ import { initializeMaintenance } from "/maintenance.js";
       }
     }
     const attempt = credentials.flatMap((item) => {
-      const key = routeKey({id: item.host_id, destination: item.destination, bastion: item.bastion});
+      const key = routeKey({id: item.host_id, destination: item.destination, bastion: item.bastion, registration: item.registration});
       const roles = remembered.get(key);
       const sent = {ssh: Boolean(item.ssh_password), sudo: Boolean(item.sudo_password)};
       return roles ? [{key, roles, sent}] : [];
@@ -226,10 +227,10 @@ import { initializeMaintenance } from "/maintenance.js";
       throw new Error((await response.text()).trim());
     }
     const result = await response.json();
-    if (result.running && body && result.id) {
+    if (result?.running && body && result.id) {
       passwordAttempts.clear();
       passwordAttempts.set(result.id, attempt);
-    } else if (!result.running && result.id) {
+    } else if (result?.id && !result.running) {
       discardRejected(body ? attempt : passwordAttempts.get(result.id), result.error_code?.replace("_auth_failed", ""));
       passwordAttempts.delete(result.id);
     }
@@ -249,6 +250,7 @@ import { initializeMaintenance } from "/maintenance.js";
       button.type = "button";
       button.disabled = busy;
       button.setAttribute("aria-pressed", String(selected?.id === host.id));
+      button.setAttribute("aria-haspopup", "dialog");
       const name = document.createElement("span");
       const destination = document.createElement("span");
       name.className = "host-name";
@@ -257,8 +259,8 @@ import { initializeMaintenance } from "/maintenance.js";
       destination.textContent = route(host);
       button.append(name, destination);
       button.addEventListener("click", () => {
-        selectHost(host);
-        byID("host-title").focus();
+        if (selected !== host) selectHost(host);
+        openHostForm(host);
       });
       item.append(button);
       list.append(item);
@@ -277,8 +279,6 @@ import { initializeMaintenance } from "/maintenance.js";
     text("host-route", host ? [route(host), host.environment, ...(host.groups || []), ...(host.tags || [])].filter(Boolean).join(" · ")
       : "Select a registered host from the inventory.");
     byID("assess").disabled = busy || !host;
-    byID("edit-host").disabled = busy || !host;
-    byID("delete-host").disabled = busy || !host;
     byID("test-ssh").disabled = busy || !host;
     notice("assessment-status", "");
     show("empty-report", Boolean(host));
@@ -291,8 +291,7 @@ import { initializeMaintenance } from "/maintenance.js";
     byID("reload").disabled = busy;
     byID("add-host").disabled = busy;
     byID("assess").disabled = busy || !selected;
-    byID("edit-host").disabled = busy || !selected;
-    byID("delete-host").disabled = busy || !selected;
+    byID("delete-host").disabled = busy;
     byID("test-ssh").disabled = busy || !selected;
     for (const button of byID("findings").querySelectorAll("button")) button.disabled = busy;
     drawInventory();
@@ -346,10 +345,12 @@ import { initializeMaintenance } from "/maintenance.js";
   function openHostForm(host) {
     if (busy) return;
     previousHost = host;
+    notice("inventory-action-status", "");
     hostForm.reset();
     for (const panel of dialog.querySelectorAll("details")) panel.open = false;
     text("add-host-title", host ? "Edit server" : "Add server");
     text("save-host", host ? "Save changes" : "Add server");
+    show("delete-host", Boolean(host));
     text("host-id-help", host ? "Changing the Host ID requires new plans. Saved records keep the old ID."
       : "A name you choose for the inventory. Use lowercase letters, numbers, hyphens or underscores.");
     if (host) {
@@ -370,9 +371,6 @@ import { initializeMaintenance } from "/maintenance.js";
   }
 
   byID("add-host").addEventListener("click", () => openHostForm(null));
-  byID("edit-host").addEventListener("click", () => {
-    if (selected) openHostForm(selected);
-  });
 
   byID("cancel-host").addEventListener("click", () => dialog.close());
   dialog.addEventListener("cancel", (event) => {
@@ -410,7 +408,7 @@ import { initializeMaintenance } from "/maintenance.js";
         .sort((left, right) => left.id.localeCompare(right.id));
       dialog.close();
       selectHost(added);
-      notice("assessment-status", previousHost ? "Changes saved. Test SSH to check the route." : "Server added. Test SSH to check the route.");
+      notice("inventory-action-status", previousHost ? "Changes saved." : "Server added.");
       byID("host-title").focus();
     } catch (error) {
       notice("add-host-status", error.message);
@@ -429,8 +427,8 @@ import { initializeMaintenance } from "/maintenance.js";
   let hostToDelete = null;
 
   byID("delete-host").addEventListener("click", () => {
-    if (!selected || busy) return;
-    hostToDelete = selected;
+    if (!previousHost || busy || !dialog.open) return;
+    hostToDelete = previousHost;
     deleteForm.reset();
     notice("delete-host-status", "");
     text("delete-host-target", hostToDelete.id + " · " + route(hostToDelete));
@@ -458,9 +456,12 @@ import { initializeMaintenance } from "/maintenance.js";
     try {
       await request("/api/inventory/hosts/delete", {before: hostToDelete, confirm});
       hosts = hosts.filter((host) => host.id !== hostToDelete.id);
+      remembered.delete(routeKey(hostToDelete));
+      show("forget-passwords", remembered.size > 0);
       deleteDialog.close();
+      dialog.close();
       selectHost(hosts[0] || null);
-      notice("assessment-status", hostToDelete.id + " was removed from the local inventory.");
+      notice("inventory-action-status", hostToDelete.id + " was removed from the local inventory.");
       removed = true;
     } catch (error) {
       notice("delete-host-status", error.message);

@@ -125,7 +125,7 @@ func (a App) collectComposePlanEvidence(ctx context.Context, id, project, contai
 	host := observation.host
 	repo := ref.Registry + "/" + ref.Repository
 	evidence := ComposePlanEvidence{
-		Target:  PlanTarget{HostID: host.ID, Destination: host.Destination, Bastion: host.Bastion},
+		Target:  host.PlanTarget(),
 		Project: observation.project, Service: baseline.ComposeService, ContainerID: baseline.ID,
 		PreviousImage: repo + "@" + comparison.ObservedManifest, PreviousConfigDigest: comparison.ObservedConfigDigest,
 		CandidateImage: repo + "@" + resolved.ManifestDigest, Candidate: resolved,
@@ -241,7 +241,7 @@ func (record ComposePlanRecord) checkTime(now time.Time) error {
 func validComposePlanEvidence(evidence ComposePlanEvidence) bool {
 	target := evidence.Target
 	if (Host{ID: target.HostID, Destination: target.Destination, Bastion: target.Bastion}).validate() != nil ||
-		evidence.Project.HostID != target.HostID || !validComposeProject(evidence.Project) ||
+		evidence.Project.HostID != target.HostID || evidence.Project.HostRegistration != target.Registration || !validComposeProject(evidence.Project) ||
 		!composeServicePattern.MatchString(evidence.Service) || !planDigestPattern.MatchString(evidence.ContainerID) ||
 		!registry.ValidDigest(evidence.PreviousConfigDigest) || !registry.ValidDigest(evidence.Candidate.ConfigDigest) ||
 		(evidence.PreviousImageID != "" && !registry.ValidDigest(evidence.PreviousImageID)) ||

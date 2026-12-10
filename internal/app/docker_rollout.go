@@ -146,7 +146,7 @@ func (a App) checkDockerRoute(target PlanTarget) error {
 	if err != nil {
 		return err
 	}
-	if host.Destination != target.Destination || host.Bastion != target.Bastion {
+	if host.PlanTarget() != target {
 		return ErrHostEdited
 	}
 	return nil

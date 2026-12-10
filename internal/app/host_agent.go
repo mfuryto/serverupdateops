@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"os"
+	"slices"
 
 	"github.com/mfuryto/serverupdateops/internal/agentwire"
 	"github.com/mfuryto/serverupdateops/internal/local"
@@ -34,10 +35,10 @@ func (a App) HostAgent(target PlanTarget, key string, create bool) (AgentEnrollm
 			if host.ID != target.HostID {
 				continue
 			}
-			if host.Destination != target.Destination || host.Bastion != target.Bastion {
+			if host.PlanTarget() != target {
 				return ErrHostEdited
 			}
-			file := "agent-" + host.ID + ".json"
+			file := "agent-" + target.StorageKey() + ".json"
 			data, err := tx.Read(file)
 			if err == nil {
 				if agentwire.Decode(data, &enrollment) != nil || !agentwire.Token(enrollment.Key) {
@@ -67,7 +68,15 @@ func (a App) HostAgent(target PlanTarget, key string, create bool) (AgentEnrollm
 func (a App) HasHostAgent(target PlanTarget) bool {
 	var enrollment AgentEnrollment
 	err := a.ConfigDir.WithLock(false, func(tx local.Tx) error {
-		data, err := tx.Read("agent-" + target.HostID + ".json")
+		inventory, err := readInventory(tx)
+		if err != nil {
+			return err
+		}
+		index, found := slices.BinarySearchFunc(inventory.Hosts, target.HostID, compareHostID)
+		if !found || inventory.Hosts[index].PlanTarget() != target {
+			return ErrHostEdited
+		}
+		data, err := tx.Read("agent-" + target.StorageKey() + ".json")
 		if err != nil {
 			return err
 		}
@@ -78,7 +87,15 @@ func (a App) HasHostAgent(target PlanTarget) bool {
 
 func (a App) MarkHostAgentInstalled(enrollment AgentEnrollment) error {
 	return a.ConfigDir.WithLock(false, func(tx local.Tx) error {
-		file := "agent-" + enrollment.Target.HostID + ".json"
+		inventory, err := readInventory(tx)
+		if err != nil {
+			return err
+		}
+		index, found := slices.BinarySearchFunc(inventory.Hosts, enrollment.Target.HostID, compareHostID)
+		if !found || inventory.Hosts[index].PlanTarget() != enrollment.Target {
+			return ErrHostEdited
+		}
+		file := "agent-" + enrollment.Target.StorageKey() + ".json"
 		data, err := tx.Read(file)
 		if err != nil {
 			return err

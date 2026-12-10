@@ -44,7 +44,8 @@ export function initializeMaintenance(request, showAssessment) {
   const selectedAPT = new Set();
   let dockerIssuer = "";
 
-  const targetOf = (entry) => ({host_id: entry.id, destination: entry.destination, bastion: entry.bastion || ""});
+  const targetOf = (entry) => ({host_id: entry.id, destination: entry.destination,
+    bastion: entry.bastion || "", registration: entry.registration || undefined});
   const selector = (pkg, arch) => arch === "all" ? pkg : pkg + ":" + arch;
   const planFields = () => form("apt-plan-form");
   const securityOnly = () => planFields().namedItem("security-only").checked;
@@ -791,6 +792,7 @@ export function initializeMaintenance(request, showAssessment) {
 
   function sameRoute(observation, entry) {
     return entry && observation && observation.host_id === entry.id &&
+      (observation.registration || "") === (entry.registration || "") &&
       observation.destination === entry.destination && (observation.bastion || "") === (entry.bastion || "");
   }
 
@@ -1357,6 +1359,7 @@ export function initializeMaintenance(request, showAssessment) {
     } else {
       if (wantsExecution) {
         input.execution = execution;
+        input.registration = host.registration || undefined;
       } else {
         delete input.host_id;
         input.target = targetOf(host);
@@ -1384,7 +1387,8 @@ export function initializeMaintenance(request, showAssessment) {
       if (reviewed !== host) throw new Error("The selected server changed. Review the helper installation again.");
       const destination = reviewed.destination + (reviewed.bastion ? " via " + reviewed.bastion : "");
       ask("apt-helper-install", {
-        host_id: reviewed.id, destination: reviewed.destination, bastion: reviewed.bastion || "", host_key: key, bundle,
+        host_id: reviewed.id, destination: reviewed.destination, bastion: reviewed.bastion || "",
+        registration: reviewed.registration || undefined, host_key: key, bundle,
       }, bundle.sha256, "Install APT helper",
       "Sequence " + bundle.sequence + " · " + bundle.architecture + " · " + reviewed.id + " (" + destination + ").");
     } catch (error) {
@@ -1394,14 +1398,14 @@ export function initializeMaintenance(request, showAssessment) {
   submit("compose-register-form", (fields) => {
     const id = selectedHost();
     if (!id) return;
-    ask("compose-register", {host_id: id, project: value(fields, "project"), directory: value(fields, "directory"),
+    ask("compose-register", {host_id: id, registration: host.registration || undefined, project: value(fields, "project"), directory: value(fields, "directory"),
       files: lines(value(fields, "files")), replace: fields.namedItem("replace").checked}, null,
     "Save Compose registration", "Record the reviewed file fingerprints for this project on " + id + ".");
   });
   submit("compose-plan-form", (fields) => {
     const id = selectedHost();
     if (!id) return;
-    ask("compose-plan", {host_id: id, project: value(fields, "project"), container: value(fields, "container"),
+    ask("compose-plan", {host_id: id, registration: host.registration || undefined, project: value(fields, "project"), container: value(fields, "container"),
       image: value(fields, "image")}, null, "Create Compose plan", "Check the registered project and the exact image digest for " + id + ".", true);
   });
   submit("open-plan-form", (fields) => run(kind() + "-show", {id: value(fields, "id")}));
@@ -1485,7 +1489,8 @@ export function initializeMaintenance(request, showAssessment) {
     },
     setHost(selected) {
       if (selected?.id !== host?.id || selected?.destination !== host?.destination ||
-          selected?.bastion !== host?.bastion || selected?.host_key !== host?.host_key) {
+          selected?.bastion !== host?.bastion || selected?.registration !== host?.registration ||
+          selected?.host_key !== host?.host_key) {
         detected = undefined;
         detectionError = "";
         detectionAttempted = false;

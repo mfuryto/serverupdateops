@@ -14,6 +14,7 @@ type detectedRelease struct {
 	HostID       string `json:"host_id"`
 	Destination  string `json:"destination"`
 	Bastion      string `json:"bastion,omitempty"`
+	Registration string `json:"registration,omitempty"`
 	Distribution string `json:"distribution"`
 	Version      string `json:"version,omitempty"`
 	Codename     string `json:"codename,omitempty"`
@@ -47,6 +48,7 @@ func (d *dashboard) observeRelease(ctx context.Context, id string) (detectedRele
 	_, sourceErr := intelligence.VendorSource(facts.OSID, facts.OSCodename)
 	return detectedRelease{
 		HostID: host.ID, Destination: host.Destination, Bastion: host.Bastion,
+		Registration: host.Registration,
 		Distribution: facts.OSID, Version: facts.OSVersion, Codename: facts.OSCodename,
 		Supported: sourceErr == nil && facts.APTGetOnPath && facts.DPKGOnPath,
 	}, host, nil
@@ -102,7 +104,7 @@ func (d *dashboard) refreshVendor(ctx context.Context, id string) (any, error) {
 	if err != nil {
 		return report, err
 	}
-	if current.Destination != before.Destination || current.Bastion != before.Bastion {
+	if current.PlanTarget() != before.PlanTarget() {
 		return report, app.ErrHostEdited
 	}
 	assessment := d.assessment(ctx, id)

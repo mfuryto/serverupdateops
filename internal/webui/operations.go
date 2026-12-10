@@ -172,7 +172,7 @@ func (d *dashboard) maintenanceStatus(w http.ResponseWriter, action string) {
 		}
 		ready := make([]string, 0)
 		for _, host := range inventory.Hosts {
-			if d.app.HasHostAgent(app.PlanTarget{HostID: host.ID, Destination: host.Destination, Bastion: host.Bastion}) {
+			if d.app.HasHostAgent(host.PlanTarget()) {
 				ready = append(ready, host.ID)
 			}
 		}
@@ -261,6 +261,7 @@ func (d *dashboard) prepareAction(w http.ResponseWriter, r *http.Request, action
 		input := struct {
 			*operationPasswords
 			HostID       string             `json:"host_id"`
+			Registration string             `json:"registration,omitempty"`
 			Target       *app.PlanTarget    `json:"target,omitempty"`
 			Package      string             `json:"package"`
 			SecurityOnly bool               `json:"security_only"`
@@ -276,6 +277,9 @@ func (d *dashboard) prepareAction(w http.ResponseWriter, r *http.Request, action
 		return func(ctx context.Context) (any, error) {
 			if input.Target != nil {
 				return d.app.CreateAssistedAPTPlan(ctx, *input.Target, input.Package, input.SecurityOnly, transport)
+			}
+			if err := d.checkHostRegistration(input.HostID, input.Registration); err != nil {
+				return nil, err
 			}
 			return d.app.CreatePlanWithExecution(ctx, input.HostID, input.Package, input.SecurityOnly, input.Execution, transport)
 		}, true
@@ -308,26 +312,31 @@ func (d *dashboard) prepareAction(w http.ResponseWriter, r *http.Request, action
 	case "compose-register":
 		input := struct {
 			*operationPasswords
-			HostID    string   `json:"host_id"`
-			Project   string   `json:"project"`
-			Directory string   `json:"directory"`
-			Files     []string `json:"files"`
-			Replace   bool     `json:"replace"`
+			HostID       string   `json:"host_id"`
+			Registration string   `json:"registration,omitempty"`
+			Project      string   `json:"project"`
+			Directory    string   `json:"directory"`
+			Files        []string `json:"files"`
+			Replace      bool     `json:"replace"`
 		}{operationPasswords: passwords}
 		if !readOperationJSON(w, r, 8192, &input) {
 			return nil, false
 		}
 		return func(ctx context.Context) (any, error) {
+			if err := d.checkHostRegistration(input.HostID, input.Registration); err != nil {
+				return nil, err
+			}
 			return d.app.RegisterCompose(ctx, input.HostID, input.Project, input.Directory, input.Files, input.Replace, transport)
 		}, true
 	case "compose-plan":
 		input := struct {
 			*operationPasswords
-			HostID      string `json:"host_id"`
-			Project     string `json:"project"`
-			Container   string `json:"container"`
-			Image       string `json:"image"`
-			TokenOrigin string `json:"token_origin,omitempty"`
+			HostID       string `json:"host_id"`
+			Registration string `json:"registration,omitempty"`
+			Project      string `json:"project"`
+			Container    string `json:"container"`
+			Image        string `json:"image"`
+			TokenOrigin  string `json:"token_origin,omitempty"`
 		}{operationPasswords: passwords}
 		if !readOperationJSON(w, r, 4096, &input) {
 			return nil, false
@@ -337,11 +346,25 @@ func (d *dashboard) prepareAction(w http.ResponseWriter, r *http.Request, action
 			return nil, false
 		}
 		return func(ctx context.Context) (any, error) {
+			if err := d.checkHostRegistration(input.HostID, input.Registration); err != nil {
+				return nil, err
+			}
 			return d.app.CreateComposePlan(ctx, input.HostID, input.Project, input.Container, input.Image, transport, client)
 		}, true
 	default:
 		return d.referenceAction(w, r, action, transport, passwords)
 	}
+}
+
+func (d *dashboard) checkHostRegistration(id, registration string) error {
+	host, err := d.app.Host(id)
+	if err != nil {
+		return err
+	}
+	if host.Registration != registration {
+		return app.ErrHostEdited
+	}
+	return nil
 }
 
 func (d *dashboard) registryClient(w http.ResponseWriter, value string) (registry.Resolver, bool) {

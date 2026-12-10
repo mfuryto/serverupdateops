@@ -65,7 +65,7 @@ func (a App) CaptureConfigurationBaseline(ctx context.Context, name, id, profile
 	if err != nil {
 		return ConfigurationBaseline{}, err
 	}
-	baseline := ConfigurationBaseline{SchemaVersion: 1, Name: name, Target: PlanTarget{HostID: host.ID, Destination: host.Destination, Bastion: host.Bastion}, Assessment: assessment}
+	baseline := ConfigurationBaseline{SchemaVersion: 1, Name: name, Target: host.PlanTarget(), Assessment: assessment}
 	return a.saveConfigurationBaseline(ctx, baseline)
 }
 
@@ -234,7 +234,7 @@ func (a App) recheckConfigurationBaseline(ctx context.Context, baseline Configur
 	if err != nil {
 		return ConfigurationAssessment{}, err
 	}
-	if host.Destination != baseline.Target.Destination || host.Bastion != baseline.Target.Bastion {
+	if host.PlanTarget() != baseline.Target {
 		return ConfigurationAssessment{}, ErrBaselineRoute
 	}
 	return assessLinuxConfiguration(ctx, host, transport)

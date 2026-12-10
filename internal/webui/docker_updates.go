@@ -101,7 +101,7 @@ func (d *dashboard) prepareDockerUpdates(w http.ResponseWriter, r *http.Request,
 		if err != nil {
 			return nil, err
 		}
-		if host.Destination != input.Target.Destination || host.Bastion != input.Target.Bastion {
+		if host.PlanTarget() != input.Target {
 			return nil, app.ErrHostEdited
 		}
 		observer := transport

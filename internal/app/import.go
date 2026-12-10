@@ -59,9 +59,6 @@ func (a App) ImportInventory(source io.Reader, apply bool) (ImportResult, error)
 func mergeInventory(current, incoming inventoryStore) (inventoryStore, ImportResult, error) {
 	result := ImportResult{SchemaVersion: SchemaVersion, Additions: []Host{}}
 	for _, host := range incoming.Hosts {
-		if _, retired := slices.BinarySearch(current.RetiredIDs, host.ID); retired {
-			return inventoryStore{}, ImportResult{}, fmt.Errorf("%w: %s", ErrHostRetired, host.ID)
-		}
 		index, found := slices.BinarySearchFunc(current.Hosts, host.ID, compareHostID)
 		if found {
 			existing := current.Hosts[index]
@@ -72,11 +69,12 @@ func mergeInventory(current, incoming inventoryStore) (inventoryStore, ImportRes
 			}
 			result.Unchanged++
 		} else {
+			if err := current.insertHost(host); err != nil {
+				return inventoryStore{}, ImportResult{}, err
+			}
 			result.Additions = append(result.Additions, host)
 		}
 	}
-	current.Hosts = append(current.Hosts, result.Additions...)
-	slices.SortFunc(current.Hosts, func(a, b Host) int { return compareHostID(a, b.ID) })
 	data, err := json.MarshalIndent(current, "", "  ")
 	if err != nil || len(data)+1 > local.MaxSize {
 		return inventoryStore{}, ImportResult{}, errors.New("merged inventory exceeds its size limit")

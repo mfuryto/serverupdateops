@@ -225,7 +225,7 @@ func (a App) checkComposeJob(digest string) (ComposePlanRecord, ComposeRollout, 
 		return record, job, err
 	}
 	i, found := slices.BinarySearchFunc(projects.Projects, evidence.Project, compareProjects)
-	if host.Destination != job.Target.Destination || host.Bastion != job.Target.Bastion ||
+	if host.PlanTarget() != job.Target ||
 		!found || !reflect.DeepEqual(projects.Projects[i], evidence.Project) {
 		return record, job, ErrComposePlanDrift
 	}

@@ -243,6 +243,8 @@ import { initializeMaintenance } from "/maintenance.js";
 
   function drawInventory() {
     const list = byID("hosts");
+    const inventory = byID("workspace-inventory");
+    const scrollTop = inventory.scrollTop;
     const editControl = byID("host-edit-control").content.firstElementChild;
     list.replaceChildren();
     for (const host of hosts) {
@@ -264,7 +266,7 @@ import { initializeMaintenance } from "/maintenance.js";
       button.addEventListener("click", () => {
         if (active) return;
         selectHost(host);
-        list.querySelector('.host-select[aria-pressed="true"]').focus();
+        list.querySelector('.host-select[aria-pressed="true"]').focus({preventScroll: true});
       });
       const edit = editControl.cloneNode(true);
       edit.disabled = busy;
@@ -276,9 +278,11 @@ import { initializeMaintenance } from "/maintenance.js";
     }
     text("inventory-count", hosts.length === 1 ? "1 registered host" : number(hosts.length) + " registered hosts");
     show("inventory-empty", hosts.length === 0);
+    inventory.scrollTop = scrollTop;
   }
 
   function selectHost(host) {
+    if (selected?.id !== host?.id) byID("workspace-detail").scrollTop = 0;
     selected = host;
     current = [];
     maintenance.setHost(host);
@@ -322,9 +326,10 @@ import { initializeMaintenance } from "/maintenance.js";
     try {
       await reloadInventory();
       show("unlock", false);
+      document.body.classList.add("workspace-open");
       show("workspace", true);
       show("workspace-nav", true);
-      byID("host-title").focus();
+      focusViewTitle("host-title");
     } catch (error) {
       code = "";
       notice("unlock-status", error.message);
@@ -517,12 +522,17 @@ import { initializeMaintenance } from "/maintenance.js";
     }
   });
 
+  function focusViewTitle(id) {
+    byID("workspace-detail").scrollTop = 0;
+    byID(id).focus({preventScroll: true});
+  }
+
   function openMaintenance(resume) {
     show("assessment-page", false);
     show("maintenance-page", true);
     byID("show-assessment").setAttribute("aria-pressed", "false");
     byID("show-maintenance").setAttribute("aria-pressed", "true");
-    byID("maintenance-title").focus();
+    focusViewTitle("maintenance-title");
     if (resume) maintenance.resume();
   }
   byID("show-maintenance").addEventListener("click", () => openMaintenance(true));
@@ -532,7 +542,7 @@ import { initializeMaintenance } from "/maintenance.js";
     show("assessment-page", true);
     byID("show-assessment").setAttribute("aria-pressed", "true");
     byID("show-maintenance").setAttribute("aria-pressed", "false");
-    byID("host-title").focus();
+    focusViewTitle("host-title");
   });
 
   function cell(row, value) {

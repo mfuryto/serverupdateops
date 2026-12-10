@@ -1,0 +1,174 @@
+package discovery
+
+import (
+	"context"
+	"crypto/sha256"
+	"debug/elf"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"regexp"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/mfuryto/serverupdateops/internal/agentwire"
+	"github.com/mfuryto/serverupdateops/internal/rolloutwire"
+)
+
+var agentLogin = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,62}$`)
+var (
+	ErrAgentArchitecture = errors.New("agent installation needs a controller and server with the same supported Linux CPU architecture")
+	ErrAgentBinary       = errors.New("install a static ServerUpdateOps build (CGO_ENABLED=0) before enrolling a host agent")
+	ErrAgentInstall      = errors.New("agent enrollment failed; check administrator sudo, Python 3, systemd and any existing enrollment")
+)
+
+// The root bootstrap is a fixed program. The operator's authorized sudo
+// installation verifies the controller executable before placing it on disk.
+const agentBootstrap = `
+import hashlib, json, os, re, stat, subprocess, sys, tempfile
+
+root = "/var/lib/serverupdateops-agent"
+binary = "/usr/libexec/serverupdateops-agent"
+rule = "/etc/sudoers.d/serverupdateops-agent"
+os.umask(0o077)
+os.write(2, b"SERVERUPDATEOPS_APT_HELPER_READY_1\n")
+header = json.loads(sys.stdin.buffer.readline(4096))
+key = header["key"]
+user = header["user"]
+assert re.fullmatch("[a-f0-9]{64}", key)
+assert re.fullmatch("[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}", user)
+assert os.environ.get("SUDO_USER") == user
+assert 0 < header["size"] <= 48 * 1024 * 1024
+assert re.fullmatch("[a-f0-9]{64}", header["sha256"])
+
+def protected_dir(path):
+    for part in [path, *list_parents(path)]:
+        s = os.lstat(part)
+        assert stat.S_ISDIR(s.st_mode) and s.st_uid == 0 and s.st_mode & 0o022 == 0
+
+def list_parents(path):
+    while path != "/":
+        path = os.path.dirname(path)
+        yield path
+
+def protected_file(path, mode):
+    s = os.lstat(path)
+    assert stat.S_ISREG(s.st_mode) and s.st_uid == 0 and s.st_nlink == 1 and stat.S_IMODE(s.st_mode) == mode
+
+def atomic(path, data, mode, verify=None):
+    with tempfile.NamedTemporaryFile(dir=os.path.dirname(path), delete=False) as f:
+        staged = f.name
+        try:
+            os.fchmod(f.fileno(), mode)
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+            if verify:
+                verify(staged)
+            os.replace(staged, path)
+        finally:
+            if os.path.exists(staged):
+                os.unlink(staged)
+
+protected_dir("/usr")
+os.makedirs("/usr/libexec", mode=0o755, exist_ok=True)
+protected_dir("/usr/libexec")
+protected_dir("/etc/sudoers.d")
+protected_dir("/var/lib")
+os.makedirs(root, mode=0o700, exist_ok=True)
+protected_dir(root)
+assert stat.S_IMODE(os.lstat(root).st_mode) == 0o700
+import fcntl
+lock = os.open(root + "/installation.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+controller = root + "/controller.key"
+owner = root + "/operator"
+for file, expected in [(controller, key), (owner, user)]:
+    if os.path.lexists(file):
+        protected_file(file, 0o600)
+        with open(file, encoding="ascii") as stored:
+            assert stored.read() == expected
+data = sys.stdin.buffer.read(header["size"])
+assert len(data) == header["size"] and not sys.stdin.buffer.read(1)
+assert hashlib.sha256(data).hexdigest() == header["sha256"]
+fragment = ("%s ALL=(root) NOPASSWD: %s agent-rpc\n" % (user, binary)).encode("ascii")
+def verify_rule(path):
+    subprocess.run(["/usr/sbin/visudo", "-cf", path], check=True, stdout=subprocess.DEVNULL)
+if os.path.lexists(rule):
+    protected_file(rule, 0o440)
+    with open(rule, "rb") as current:
+        assert current.read() == fragment
+if os.path.lexists(binary):
+    protected_file(binary, 0o755)
+    with open(binary, "rb") as current:
+        assert hashlib.sha256(current.read(48 * 1024 * 1024 + 1)).hexdigest() == header["sha256"]
+atomic(controller, key.encode("ascii"), 0o600)
+atomic(owner, user.encode("ascii"), 0o600)
+atomic(binary, data, 0o755)
+atomic(rule, fragment, 0o440, verify_rule)
+print("serverupdateops-agent-installed-v1")
+`
+
+func (s SSH) InstallHostAgent(ctx context.Context, destination, bastion, key, secret string) error {
+	binary, err := os.Open("/proc/self/exe")
+	if err != nil {
+		return err
+	}
+	defer binary.Close()
+	elfFile, err := elf.NewFile(binary)
+	if err != nil {
+		return ErrAgentBinary
+	}
+	for _, segment := range elfFile.Progs {
+		if segment.Type == elf.PT_INTERP {
+			return ErrAgentBinary
+		}
+	}
+	return s.InstallHostAgentBinary(ctx, destination, bastion, key, secret, binary)
+}
+
+// InstallHostAgentBinary accepts a locally trusted, matching Linux executable.
+func (s SSH) InstallHostAgentBinary(ctx context.Context, destination, bastion, key, secret string, binary io.Reader) error {
+	if rolloutwire.ValidateHostKey(key) != nil || !agentwire.Token(secret) {
+		return ErrAgentUnavailable
+	}
+	s.hostKey = key
+	output, err := s.runBounded(ctx, destination, bastion,
+		`[ "$(id -u)" -gt 0 ] && id -un && uname -m && test -x /usr/bin/python3 && test -x /usr/bin/systemd-run`, "", 2048)
+	if err != nil {
+		return errors.Join(err, ErrAgentInstall)
+	}
+	fields := strings.Fields(output)
+	machine := map[string]string{"amd64": "x86_64", "arm64": "aarch64"}[runtime.GOARCH]
+	if len(fields) != 2 || !agentLogin.MatchString(fields[0]) {
+		return ErrAgentInstall
+	}
+	if fields[1] != machine || machine == "" {
+		return ErrAgentArchitecture
+	}
+	data, err := io.ReadAll(io.LimitReader(binary, agentwire.MaxBinary+1))
+	if err != nil {
+		return err
+	}
+	if len(data) == 0 || len(data) > agentwire.MaxBinary {
+		return ErrAgentUnavailable
+	}
+	sum := sha256.Sum256(data)
+	header, err := json.Marshal(map[string]any{"user": fields[0], "key": secret, "size": len(data), "sha256": hex.EncodeToString(sum[:])})
+	if err != nil {
+		return err
+	}
+	s.timeout = 3 * time.Minute
+	command := "/usr/bin/python3 -I -S -c '" + strings.ReplaceAll(agentBootstrap, "'", "'\"'\"'") + "'"
+	output, err = s.runPrivileged(ctx, destination, bastion, command, string(header)+"\n"+string(data))
+	if err != nil {
+		return errors.Join(err, ErrAgentInstall)
+	}
+	if output != "serverupdateops-agent-installed-v1\n" {
+		return ErrAgentInstall
+	}
+	return nil
+}

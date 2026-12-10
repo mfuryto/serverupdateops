@@ -284,7 +284,7 @@ func ValidDockerUpdateName(name string) bool {
 
 func (s SSH) RunDockerUpdate(ctx context.Context, destination, bastion, key string, request DockerUpdateRequest) (DockerUpdateRuntime, error) {
 	if (request.NetworkDigest != "" && !rolloutwire.ValidDigest(request.NetworkDigest)) ||
-		rolloutwire.ValidateHostKey(key) != nil || !ValidDockerUpdateName(request.Name) ||
+		(!s.agentLocal && rolloutwire.ValidateHostKey(key) != nil) || !ValidDockerUpdateName(request.Name) ||
 		!containerID.MatchString(request.OldID) || !registry.ValidDigest(request.OldConfig) {
 		return DockerUpdateRuntime{}, ErrDockerUpdate
 	}

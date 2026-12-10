@@ -37,6 +37,13 @@ export function initializeMaintenance(request, showAssessment) {
   let dockerAccess;
   let dockerAccessNeeded = false;
   let helperSetup;
+  let agentReady = false;
+  let agentAuthorization;
+  let agentAuthorizationTimer;
+  window.addEventListener("pagehide", () => {
+    agentAuthorization = undefined;
+    clearTimeout(agentAuthorizationTimer);
+  });
   let dockerIssuer = "";
 
   const targetOf = (entry) => ({host_id: entry.id, destination: entry.destination, bastion: entry.bastion || ""});
@@ -130,7 +137,7 @@ export function initializeMaintenance(request, showAssessment) {
         showUpdateView("plans");
         $("apt-plan-form").requestSubmit();
       });
-      action.append(button);
+      if (!agentReady) action.append(button);
       row.append(action);
       list.append(row);
     }
@@ -159,7 +166,9 @@ export function initializeMaintenance(request, showAssessment) {
     show("docker-images-view", Boolean(active && dockerInventory.images.length));
     show("docker-advanced", Boolean(active && dockerSelection));
     if (!active) return;
-    const rows = dockerInventory.images;
+    const rows = kind() === "compose"
+      ? dockerInventory.images.filter((entry) => entry.container.compose_project)
+      : dockerInventory.images;
     setText("docker-images-status", rows.length ? rows.length + " containers on " + host.id : "No containers found on " + host.id + ".");
     for (const entry of rows) {
       const container = entry.container;
@@ -185,6 +194,19 @@ export function initializeMaintenance(request, showAssessment) {
         checkDockerUpdate();
       });
       action.append(button);
+      if (dockerInventory.agent && container.state === "running" && container.health === "healthy" && entry.suggested) {
+        const update = element("button", container.compose_project ? "Update Compose service" : "Update container");
+        update.type = "button";
+        update.className = "primary";
+        update.disabled = busy;
+        update.addEventListener("click", () => {
+          clearDockerReview();
+          startAgentAction("agent-image-update", {container: container.id}, "Update " + container.name,
+            "Select the platform image for " + container.name + " on " + host.id +
+              ", verify the replacement, and restore the previous image if the health check fails.");
+        });
+        action.append(update);
+      }
       row.append(action);
       list.append(row);
     }
@@ -260,10 +282,10 @@ export function initializeMaintenance(request, showAssessment) {
     if (!sameRoute(target, host) || dockerSelection?.container.id !== container) return;
     dockerCandidate = {target, container, image, tracking, token_origin: dockerIssuer};
     const row = dockerSelection.container;
-    show("docker-to-compose", Boolean(dockerSelection.compose_registered && row.compose_project));
-    show("prepare-docker-rollout", !row.compose_project && row.state === "running" && row.health === "healthy");
+    show("docker-to-compose", !dockerInventory?.agent && Boolean(dockerSelection.compose_registered && row.compose_project));
+    show("prepare-docker-rollout", !dockerInventory?.agent && !row.compose_project && row.state === "running" && row.health === "healthy");
     const prerequisite = row.compose_project
-      ? dockerSelection.compose_registered ? "" : "Register the Compose project before creating a plan."
+      ? dockerInventory?.agent || dockerSelection.compose_registered ? "" : "Register the Compose project before creating a plan."
       : row.state !== "running" ? "Start the container before creating an update plan."
         : row.health !== "healthy" ? "Docker must report a healthy container with a working health check before you can create a plan." : "";
     setText("docker-plan-prerequisite", prerequisite);
@@ -447,6 +469,76 @@ export function initializeMaintenance(request, showAssessment) {
     ], helperSetup);
   }
 
+  function drawHostAgent() {
+    show("host-agent-panel", Boolean(host));
+    show("install-host-agent", Boolean(host) && !agentReady);
+    show("agent-latest", Boolean(host) && agentReady);
+    show("agent-apt-upgrade", agentReady);
+    show("agent-apt-refresh", agentReady);
+    $("install-host-agent").disabled = busy || !host;
+    $("agent-apt-upgrade").disabled = busy || !agentReady;
+    $("agent-apt-refresh").disabled = busy || !agentReady;
+    $("agent-latest").disabled = busy || !agentReady;
+    setText("host-agent-status", agentReady ? "Enrolled for updates" : "Install once to enable updates from the browser.");
+  }
+
+  function startAgentAction(action, fields, title, effect) {
+    if (!host || busy) return;
+    const input = {target: targetOf(host), ...fields};
+    if (action !== "agent-install" && agentAuthorization?.until > Date.now()) {
+      run(action, input, agentAuthorization.code, [host.id]);
+    } else {
+      ask(action, input, undefined, title, effect, false, [host.id]);
+    }
+  }
+
+  $("install-host-agent").addEventListener("click", () => {
+    if (!host) return;
+    startAgentAction("agent-install", {}, "Install host agent",
+      "Use administrator sudo on " + host.id + " (" + host.destination +
+      ") to install the agent and authorize its fixed update command.");
+  });
+  $("agent-apt-upgrade").addEventListener("click", () => {
+    if (!host) return;
+    startAgentAction("agent-apt-upgrade", {}, "Update APT packages",
+      "Refresh and upgrade eligible installed packages on " + host.id + ", then verify the installed versions.");
+  });
+  $("agent-apt-refresh").addEventListener("click", () => {
+    if (!host) return;
+    startAgentAction("agent-apt-refresh", {}, "Refresh package lists",
+      "Refresh the configured APT sources on " + host.id + ".");
+  });
+  $("agent-latest").addEventListener("click", () => {
+    if (host) run("agent-latest", {target: targetOf(host)}, undefined, [host.id]);
+  });
+
+  function drawAgentResult(result) {
+    if (!sameRoute(result.target, host)) return;
+    const receipt = result.receipt?.result || result.receipt;
+    const evidence = receipt?.data || receipt;
+    const summary = {
+      refreshed: "Package lists refreshed.",
+      current: "Already up to date.",
+      verified: "Update verified.",
+      rolled_back: "The replacement failed its health check. The previous Compose image is running.",
+      packages_verified_with_new_failed_services: "Package versions verified. One or more systemd units are newly failed.",
+      running: "The agent is still working on this update.",
+      complete: "Agent response received.",
+    };
+    const state = evidence?.state || receipt?.state || result.state;
+    if (result.state === "ready") {
+      agentReady = true;
+      drawHostAgent();
+      showUpdateView("packages");
+    }
+    review("agent-result", [
+      ["Server", result.target.host_id],
+      ["Result", receipt?.detail || result.detail || summary[state] || (result.state === "ready" ? "Agent installed and authenticated." : state)],
+      ["Packages verified", evidence?.packages?.length],
+      ["Service check", evidence?.service_check?.replaceAll("_", " ")],
+    ], result);
+  }
+
   function setBusy(value) {
     busy = value;
     for (const control of $("maintenance-page").querySelectorAll("button, select")) {
@@ -459,6 +551,7 @@ export function initializeMaintenance(request, showAssessment) {
     drawDockerAccess();
     $("check-apt-helper").disabled = value || !host;
     drawHelperSetup();
+    drawHostAgent();
   }
 
   function sameRoute(observation, entry) {
@@ -661,7 +754,7 @@ export function initializeMaintenance(request, showAssessment) {
     const apt = kind() === "apt";
     const vendor = kind() === "vendor";
     const compose = kind() === "compose";
-    show("update-views", apt || compose);
+    show("update-views", (apt || compose) && !agentReady);
     for (const button of workflowButtons) {
       button.setAttribute("aria-pressed", String(button.dataset.workflow === kind()));
     }
@@ -670,14 +763,15 @@ export function initializeMaintenance(request, showAssessment) {
       button.setAttribute("aria-pressed", String(button.dataset.updateView === updateView));
     }
     show("vendor-workflow", vendor);
-    show("apt-workflow", apt && view === "packages");
-    show("apt-plan-workflow", apt && view === "plans");
-    show("apt-rollout-workflow", apt && view === "rollouts");
-    show("apt-helper-workflow", apt && view === "helper");
-    show("docker-workflow", kind() === "docker");
-    show("compose-workflow", compose && view === "plans");
-    show("plan-workflow", (apt || compose) && view === "plans");
-    show("rollout-workflow", (apt || compose) && view === "rollouts");
+    show("apt-workflow", apt && (agentReady || view === "packages"));
+    show("apt-plan-workflow", apt && !agentReady && view === "plans");
+    show("apt-rollout-workflow", apt && !agentReady && view === "rollouts");
+    show("apt-helper-workflow", apt && !agentReady && view === "helper");
+    show("docker-workflow", kind() === "docker" || (compose && agentReady));
+    setText("container-update-heading", compose && agentReady ? "Compose service updates" : "Container updates");
+    show("compose-workflow", compose && !agentReady && view === "plans");
+    show("plan-workflow", (apt || compose) && !agentReady && view === "plans");
+    show("rollout-workflow", (apt || compose) && !agentReady && view === "rollouts");
   }
 
   function selectWorkflow(value, view = value === "apt" ? "packages" : "plans") {
@@ -689,6 +783,7 @@ export function initializeMaintenance(request, showAssessment) {
     showUpdateView(view);
     drawHistory();
     drawProjects();
+    drawDockerInventory();
   }
 
   function viewForAction(action) {
@@ -700,6 +795,11 @@ export function initializeMaintenance(request, showAssessment) {
 
   async function display(job) {
     const result = job.result;
+    if (job.action.startsWith("agent-")) {
+      if (result) drawAgentResult(result);
+      message(job.error);
+      return;
+    }
     if (result && job.action.startsWith(kind() + "-")) {
       if (kind() !== "vendor") showUpdateView(viewForAction(job.action));
       if ((kind() === "apt" || kind() === "compose") && result.digest && result.plan) {
@@ -807,6 +907,7 @@ export function initializeMaintenance(request, showAssessment) {
       show("last-update-operation", true);
       return await watch(job);
     } catch (error) {
+      if (action.startsWith("agent-") && error.message === "Enter the separate maintenance code.") agentAuthorization = undefined;
       message(error.message);
     } finally {
       setBusy(false);
@@ -822,7 +923,7 @@ export function initializeMaintenance(request, showAssessment) {
       const scope = job.action.split("-")[0];
       show("last-update-operation", Boolean(job.id));
       if (job.id && (job.running || openCompleted)) {
-        selectWorkflow(scope, viewForAction(job.action));
+        if (scope !== "agent") selectWorkflow(scope, viewForAction(job.action));
         if (job.running) message("Operation in progress…");
         await watch(job);
       }
@@ -870,7 +971,7 @@ export function initializeMaintenance(request, showAssessment) {
     pending = undefined;
     confirmation.reset();
   });
-  submit("maintenance-confirmation", (fields) => {
+  submit("maintenance-confirmation", async (fields) => {
     if (!pending) return;
     const {action, input, reference, issuer, targets, acknowledge} = pending;
     if (acknowledge && !fields.namedItem("acknowledge").checked) return;
@@ -889,7 +990,12 @@ export function initializeMaintenance(request, showAssessment) {
     dialog.close();
     // Keep the separate code only for this request.
     confirmation.reset();
-    run(action, input, code, targets);
+    const result = await run(action, input, code, targets);
+    if (action.startsWith("agent-") && result) {
+      agentAuthorization = {code, until: Date.now() + 600000};
+      clearTimeout(agentAuthorizationTimer);
+      agentAuthorizationTimer = setTimeout(() => { agentAuthorization = undefined; }, 600000);
+    }
   });
 
   function selectedHost() {
@@ -1084,6 +1190,8 @@ export function initializeMaintenance(request, showAssessment) {
         dockerAccess = undefined;
         dockerAccessNeeded = false;
         helperSetup = undefined;
+        agentReady = false;
+        show("agent-result", false);
         clearDockerReview();
         $("docker-history").replaceChildren();
         clearDockerComparison();
@@ -1096,6 +1204,17 @@ export function initializeMaintenance(request, showAssessment) {
         show("apt-helper-installation-result", false);
       }
       host = selected;
+      if (selected) {
+        request("/api/maintenance/agents").then((ready) => {
+          if (selected !== host) return;
+          agentReady = ready.includes(selected.id);
+          showUpdateView(updateView);
+          drawHostAgent();
+          drawAPTUpdates();
+        }).catch((error) => message(error.message));
+      }
+      showUpdateView(updateView);
+      drawHostAgent();
       $("check-apt-helper").disabled = busy || !host;
       drawAPTUpdates();
       drawDockerInventory();

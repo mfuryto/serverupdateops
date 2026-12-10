@@ -17,13 +17,23 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mfuryto/serverupdateops/internal/agentwire"
 )
 
 func TestDisposableComposeRollout(t *testing.T) {
 	if os.Getenv("SERVERUPDATEOPS_TEST_DISPOSABLE_DOCKER") != "1" {
 		t.Skip("requires a disposable Docker runner")
 	}
-	if os.Geteuid() == 0 {
+	agent := os.Getenv("SERVERUPDATEOPS_TEST_ROOT_AGENT") == "1"
+	if agent {
+		if os.Geteuid() != 0 {
+			t.Fatal("the agent adapter test requires root on a disposable runner")
+		}
+		if err := os.MkdirAll(agentwire.State, 0700); err != nil {
+			t.Fatal(err)
+		}
+	} else if os.Geteuid() == 0 {
 		t.Fatal("use an unprivileged account with disposable Docker socket access")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
@@ -180,6 +190,13 @@ func main(){
 		lines := []string{op, dir, project, "web", request.Registration, request.ModelSHA256,
 			fmt.Sprint(time.Now().Add(time.Minute).Unix()), request.SourceID, request.SourceConfig, request.SourceImage,
 			request.Image, request.Config, "1", file, request.Files.Files[0].SHA256}
+		if agent {
+			output, err := LocalAgentDocker().runOnAgent(ctx, composeTransactionCommand, strings.Join(lines, "\n")+"\n", outputLimit)
+			if err != nil {
+				t.Fatalf("agent Compose operation %s: %v", op, err)
+			}
+			return output
+		}
 		cmd := exec.CommandContext(ctx, "/bin/sh", "-c", composeTransactionCommand)
 		cmd.Stdin = strings.NewReader(strings.Join(lines, "\n") + "\n")
 		out, err := cmd.Output()
@@ -266,9 +283,17 @@ func main(){
 				t.Helper()
 				lines := []string{op, name, oldID, oldConfig, checksum, identity,
 					fmt.Sprint(time.Now().Add(90 * time.Second).Unix()), image, config, image, networkDigest}
-				cmd := exec.CommandContext(ctx, "/bin/sh", "-x", "-c", dockerUpdateCommand)
-				cmd.Stdin = strings.NewReader(strings.Join(lines, "\n") + "\n")
-				out, err := cmd.Output()
+				var out []byte
+				var err error
+				if agent {
+					var raw string
+					raw, err = LocalAgentDocker().runOnAgent(ctx, dockerUpdateCommand, strings.Join(lines, "\n")+"\n", outputLimit)
+					out = []byte(raw)
+				} else {
+					cmd := exec.CommandContext(ctx, "/bin/sh", "-x", "-c", dockerUpdateCommand)
+					cmd.Stdin = strings.NewReader(strings.Join(lines, "\n") + "\n")
+					out, err = cmd.Output()
+				}
 				if err != nil {
 					if exit, ok := err.(*exec.ExitError); ok {
 						t.Logf("synthetic standalone transaction diagnostics: %s", exit.Stderr)

@@ -137,6 +137,17 @@
         <p id="maintenance-status" class="notice" role="status" hidden></p>
 
         <div class="maintenance-panels">
+          <section id="host-agent-panel" class="panel" hidden>
+            <div class="section-heading">
+              <h2>Host agent</h2>
+              <p id="host-agent-status" class="muted" role="status"></p>
+            </div>
+            <div class="action-row">
+              <button id="install-host-agent" class="primary" type="button">Install agent</button>
+              <button id="agent-latest" class="secondary" type="button" hidden>Last agent update</button>
+            </div>
+            <div id="agent-result" hidden></div>
+          </section>
           <section id="vendor-workflow" class="panel" hidden>
             <h2>Vulnerability data</h2>
             <p id="detected-vendor-release" class="muted" role="status"></p>
@@ -149,8 +160,11 @@
 
           <section id="apt-workflow" class="panel">
             <h2>Available package updates</h2>
-            <p class="muted">Newer versions in the selected server's cached APT indexes.</p>
-            <button id="list-apt-updates" class="primary" type="button">Check for package updates</button>
+            <div class="action-row">
+              <button id="agent-apt-upgrade" class="primary" type="button" hidden>Update APT packages</button>
+              <button id="agent-apt-refresh" class="secondary" type="button" hidden>Refresh package lists</button>
+              <button id="list-apt-updates" class="secondary" type="button">Check cached package updates</button>
+            </div>
             <p id="apt-updates-status" class="muted" role="status" hidden></p>
             <p id="apt-updates-evidence" class="muted" hidden></p>
             <div id="apt-updates-view" hidden>
@@ -192,7 +206,7 @@
           </section>
 
           <section id="docker-workflow" class="panel" hidden>
-            <h2>Container updates</h2>
+            <h2 id="container-update-heading">Container updates</h2>
             <button id="list-docker-images" class="primary" type="button">Load containers</button>
             <p id="docker-images-status" class="muted" role="status" hidden></p>
             <div id="docker-access-panel" hidden>

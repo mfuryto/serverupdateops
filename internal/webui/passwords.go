@@ -76,9 +76,10 @@ func clearPasswords(passwords []discovery.Password) {
 
 func passwordAction(action string) (ssh, sudo bool) {
 	switch action {
-	case "apt-start", "apt-continue", "apt-reconcile", "apt-helper-install", "docker-access-grant":
+	case "apt-start", "apt-continue", "apt-reconcile", "apt-helper-install", "docker-access-grant", "agent-install":
 		return true, true
 	case "vendor-refresh", "apt-helper-setup", "apt-list-updates", "apt-fix-check", "apt-fix-plan", "docker-inventory", "docker-check-update", "docker-compare", "docker-find-tags", "docker-access-review", "docker-plan", "docker-approve", "docker-start", "docker-reconcile", "apt-plan", "apt-approve", "compose-register", "compose-plan",
+		"agent-state", "agent-latest", "agent-apt-refresh", "agent-apt-upgrade", "agent-image-update",
 		"compose-approve", "compose-start", "compose-reconcile", "compose-rollback":
 		return true, false
 	default:

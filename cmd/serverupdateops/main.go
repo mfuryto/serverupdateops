@@ -13,6 +13,7 @@ import (
 
 	"github.com/mfuryto/serverupdateops/internal/app"
 	"github.com/mfuryto/serverupdateops/internal/discovery"
+	"github.com/mfuryto/serverupdateops/internal/hostagent"
 	"github.com/mfuryto/serverupdateops/internal/ui"
 )
 
@@ -146,6 +147,18 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, input io.Reader, output, diagnostics io.Writer) int {
+	if len(args) == 1 && args[0] == "agent-rpc" {
+		if err := hostagent.Serve(ctx, input, output); err != nil {
+			return report(diagnostics, "agent request", err)
+		}
+		return 0
+	}
+	if len(args) == 2 && args[0] == "agent-worker" {
+		if err := hostagent.Worker(ctx, args[1]); err != nil {
+			return report(diagnostics, "agent worker", err)
+		}
+		return 0
+	}
 	if len(args) != 0 && args[0] == "web" {
 		return runWeb(ctx, args[1:], output, diagnostics)
 	}

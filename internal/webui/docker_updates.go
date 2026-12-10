@@ -19,6 +19,7 @@ type dockerUpdateRow struct {
 type dockerUpdateInventory struct {
 	Target app.PlanTarget    `json:"target"`
 	Images []dockerUpdateRow `json:"images"`
+	Agent  bool              `json:"agent,omitempty"`
 }
 
 type dockerUpdateComparison struct {
@@ -80,8 +81,17 @@ func (d *dashboard) prepareDockerUpdates(w http.ResponseWriter, r *http.Request,
 		if host.Destination != input.Target.Destination || host.Bastion != input.Target.Bastion {
 			return nil, app.ErrHostEdited
 		}
+		observer := transport
+		agent := d.app.HasHostAgent(input.Target)
+		if agent {
+			client, err := d.hostAgentClient(ctx, host)
+			if err != nil {
+				return nil, err
+			}
+			observer = client
+		}
 		if action == "docker-check-update" {
-			check, err := app.CheckDockerUpdate(ctx, host, input.Container, transport, resolver)
+			check, err := app.CheckDockerUpdate(ctx, host, input.Container, observer, resolver)
 			if err != nil {
 				return nil, err
 			}
@@ -100,7 +110,7 @@ func (d *dashboard) prepareDockerUpdates(w http.ResponseWriter, r *http.Request,
 			if !ok {
 				return nil, registry.ErrRegistry
 			}
-			finding, err := app.FindDockerTags(ctx, host, input.Container, input.Image, transport, resolver, lister)
+			finding, err := app.FindDockerTags(ctx, host, input.Container, input.Image, observer, resolver, lister)
 			if err != nil {
 				return nil, err
 			}
@@ -110,13 +120,15 @@ func (d *dashboard) prepareDockerUpdates(w http.ResponseWriter, r *http.Request,
 			}{input.Target, finding}, nil
 		}
 		if action == "docker-compare" {
-			comparison, err := app.CompareDockerImageAt(ctx, host, input.Container, input.Image, ref, transport, resolver)
+			comparison, err := app.CompareDockerImageAt(ctx, host, input.Container, input.Image, ref, observer, resolver)
 			if err != nil {
 				return nil, err
 			}
 			return dockerUpdateComparison{input.Target, comparison, ref.Registry + "/" + ref.Repository + "@" + comparison.Registry.ManifestDigest}, nil
 		}
-		return d.dockerUpdateInventory(ctx, input.Target, transport)
+		inventory, err := d.dockerUpdateInventory(ctx, input.Target, observer)
+		inventory.Agent = agent
+		return inventory, err
 	}, true
 }
 
@@ -140,5 +152,5 @@ func (d *dashboard) dockerUpdateInventory(ctx context.Context, target app.PlanTa
 		suggested, _ := app.DockerTrackingReference(container.ImageReference, container.TrackingImage)
 		rows = append(rows, dockerUpdateRow{container, suggested, projects[container.ComposeProject]})
 	}
-	return dockerUpdateInventory{target, rows}, nil
+	return dockerUpdateInventory{Target: target, Images: rows}, nil
 }

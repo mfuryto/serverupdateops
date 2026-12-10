@@ -233,9 +233,10 @@ done
 agent_repo="$fixture/agent/dists/$distribution"
 mkdir -p "$agent_repo/main/binary-amd64"
 agent_packages=main/binary-amd64/Packages
-cp -R "$fixture/package-2.0" "$fixture/selected-package"
+cp -a "$fixture/package-2.0" "$fixture/selected-package"
 printf '%s\n' 'Depends: serverupdateops-agent-dependency' >> "$fixture/selected-package/DEBIAN/control"
-mkdir -m 0755 -p "$fixture/dependency-package/DEBIAN"
+mkdir -p "$fixture/dependency-package/DEBIAN"
+chmod 0755 "$fixture/dependency-package" "$fixture/dependency-package/DEBIAN"
 cat > "$fixture/dependency-package/DEBIAN/control" <<'DATA'
 Package: serverupdateops-agent-dependency
 Version: 1.0

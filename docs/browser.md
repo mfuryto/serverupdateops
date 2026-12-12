@@ -132,6 +132,11 @@ verified target key. After changing a connection, save passwords for the new
 route. Remove credentials for a retired route before deleting or editing it,
 or remove that entry directly in the desktop password manager.
 
+You can also select **Save sudo password in Linux keyring** when an
+operation asks for sudo. This saves the sudo password for later operations
+on the reviewed route. Change it or remove it under **Saved server
+passwords** in the server editor.
+
 The dashboard uses a saved SSH password for that connection and retrieves
 sudo credentials only for actions that accept them. A locked keyring may
 ask you to unlock it. Review and explicitly start maintenance in the browser.

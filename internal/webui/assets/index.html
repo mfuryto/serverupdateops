@@ -508,7 +508,7 @@
       <div class="dialog-actions">
         <button id="add-password-route" class="secondary" type="button">Add another server</button>
         <button id="cancel-password" class="secondary" type="button">Cancel</button>
-        <button class="primary" type="submit">Continue</button>
+        <button id="submit-passwords" class="primary" type="submit">Continue</button>
       </div>
     </form>
   </dialog>
@@ -519,6 +519,9 @@
       <small class="muted" data-field="summary"></small>
       <label data-field="ssh-label">SSH password <input type="password" data-field="ssh" maxlength="512" autocomplete="off"></label>
       <label data-field="sudo-label">Sudo password <input type="password" data-field="sudo" maxlength="512" autocomplete="off"></label>
+      <label data-field="save-sudo-label" class="password-choice" hidden>
+        <input type="checkbox" data-field="save-sudo"> Save sudo password in Linux keyring
+      </label>
       <button class="secondary" type="button" data-field="remove">Remove credentials</button>
     </fieldset>
   </template>

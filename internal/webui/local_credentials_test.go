@@ -111,7 +111,13 @@ func TestSavedPasswordsStayInKeyringAndBindToVerifiedRoute(t *testing.T) {
 		return w
 	}
 	update(`"ssh_password":" fixture-secret-ssh "`)
-	update(`"sudo_password":"fixture-secret-sudo"`)
+	update(`"sudo_password":"fixture-secret-sudo","verification_ssh_password":"fixture-verification-only"`)
+	wrongKey := httptest.NewRecorder()
+	d.ServeHTTP(wrongKey, authenticatedRequest(http.MethodPost, "/api/inventory/passwords",
+		"{"+route+`,"sudo_password":"unreviewed","reviewed_host_key":""}`))
+	if wrongKey.Code != http.StatusConflict {
+		t.Fatalf("changed configured key returned HTTP %d", wrongKey.Code)
+	}
 	status := d.savedPasswordStatus([]app.Host{host, {ID: "other"}})
 	if status[host.ID] != (savedRoles{SSH: true, Sudo: true}) || len(status) != 1 {
 		t.Fatal("expected just the credential status for the registered route")

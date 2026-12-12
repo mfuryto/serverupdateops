@@ -37,6 +37,7 @@ read_line from_config
 read_line from_ref
 read_line to_ref
 read_line to_config
+read_line allow_no_health
 read_line count
 [ "$(realpath -e -- "$directory")" = "$directory" ] || exit 1
 [ -d "$directory" ] || exit 1
@@ -98,17 +99,33 @@ observe() {
          health:(.State.Health.Status // ""), registration:(.Config.Labels["io.serverupdateops.compose.registration"] // "")} +
         (if .ImageManifestDescriptor.Digest then {manifest:.ImageManifestDescriptor.Digest} else {} end)'
 }
+check_running_without_health() {
+    sample_id=$(printf '%s\n' "$row" | jq -er .id) || return 1
+    sample_format='{{.State.Status}} {{.State.StartedAt}} {{.RestartCount}}'
+    first=$(docker_local container inspect --format "$sample_format" -- "$sample_id") || return 1
+    case "$first" in 'running '*) ;; *) return 1 ;; esac
+    sleep 3
+    next=$(docker_local container inspect --format "$sample_format" -- "$sample_id") || return 1
+    [ "$first" = "$next" ]
+}
+has_no_health() { printf '%s\n' "$row" | jq -e '.health == "" or .health == "none"' >/dev/null; }
 if [ "$operation" = status ]; then
     row=$(observe)
+    if [ "$allow_no_health" = true ] && has_no_health; then
+        check_running_without_health
+        row=$(observe)
+        [ "$(printf '%s\n' "$row" | jq -er .id)" = "$sample_id" ]
+    fi
     printf 'compose-transaction-v1\tobserved\t%s\n' "$row"
     exit 0
 fi
 check_source() {
     row=$(observe) || return 1
     printf '%s\n' "$row" | jq -e --arg id "$from_id" --arg cfg "$from_config" \
-        --arg op "$operation" --arg ref "$from_ref" --arg reg "$registration" '
+        --arg op "$operation" --arg ref "$from_ref" --arg reg "$registration" --argjson allow "$allow_no_health" '
         .id == $id and
-        (if $op == "apply" then .config == $cfg and .state == "running" and .health == "healthy"
+        (if $op == "apply" then .config == $cfg and .state == "running" and
+            (.health == "healthy" or ($allow and (.health == "" or .health == "none")))
          else .image == $ref and .registration == $reg and
            (if .manifest then .manifest == ($ref | split("@") | last) else .config == $cfg end) end)' >/dev/null
 }
@@ -139,6 +156,15 @@ check_source
 outcome=applied
 compose_local --env-file /dev/null -f - up --no-deps --no-build --pull never --wait --wait-timeout 60 -- "$service" <"$work/expected" >/dev/null 2>&1 || outcome=failed
 row=$(observe)
+if [ "$outcome" = applied ] && [ "$allow_no_health" = true ] && has_no_health; then
+    if check_running_without_health; then
+        row=$(observe)
+        [ "$(printf '%s\n' "$row" | jq -er .id)" = "$sample_id" ] || outcome=failed
+    else
+        outcome=failed
+        row=$(observe)
+    fi
+fi
 printf 'compose-transaction-v1\t%s\t%s\n' "$outcome" "$row"`
 
 var (
@@ -146,18 +172,19 @@ var (
 )
 
 type ComposeTransaction struct {
-	Operation    string
-	Files        ComposeFiles
-	Project      string
-	Service      string
-	Registration string
-	ModelSHA256  string
-	ExpiresAt    time.Time
-	SourceID     string
-	SourceConfig string
-	SourceImage  string
-	Image        string
-	Config       string
+	Operation          string
+	Files              ComposeFiles
+	Project            string
+	Service            string
+	Registration       string
+	ModelSHA256        string
+	ExpiresAt          time.Time
+	SourceID           string
+	SourceConfig       string
+	SourceImage        string
+	Image              string
+	Config             string
+	AllowNoHealthcheck bool `json:"allow_no_healthcheck,omitempty"`
 }
 
 type ComposeRuntime struct {
@@ -249,7 +276,7 @@ func (s SSH) runComposeTransaction(ctx context.Context, destination, bastion str
 	}
 	lines := []string{request.Operation, request.Files.Directory, request.Project, request.Service, request.Registration,
 		request.ModelSHA256, strconv.FormatInt(request.ExpiresAt.Unix(), 10), request.SourceID, request.SourceConfig,
-		request.SourceImage, request.Image, request.Config, strconv.Itoa(len(files))}
+		request.SourceImage, request.Image, request.Config, strconv.FormatBool(request.AllowNoHealthcheck), strconv.Itoa(len(files))}
 	for _, file := range request.Files.Files {
 		lines = append(lines, file.Path, file.SHA256)
 	}

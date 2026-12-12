@@ -258,8 +258,8 @@ func (a App) dispatchCompose(ctx context.Context, job *ComposeRollout, evidence 
 func (a App) recordComposeResult(job *ComposeRollout, evidence ComposePlanEvidence, result discovery.ComposeRuntime, transportErr error, reconcile bool) error {
 	registration := composeRegistration(evidence.Project)
 	matches := isComposeImage(result, evidence.CandidateImage, evidence.Candidate.ConfigDigest, registration) && result.ID != evidence.ContainerID
-	unchanged := result.ID == evidence.ContainerID && result.Config == evidence.sourceImageID() &&
-		result.State == "running" && result.Health == "healthy"
+	ready := discovery.DockerReadyForUpdate(result.State, result.Health) && (result.Health == "healthy" || evidence.AllowNoHealthcheck)
+	unchanged := result.ID == evidence.ContainerID && result.Config == evidence.sourceImageID() && ready
 	verified := "verified"
 	if job.Operation == "rollback" {
 		matches = isComposeImage(result, evidence.PreviousImage, evidence.PreviousConfigDigest, registration) &&
@@ -272,7 +272,7 @@ func (a App) recordComposeResult(job *ComposeRollout, evidence ComposePlanEviden
 	var operationErr error = ErrComposeRolloutUnknown
 	switch {
 	case transportErr != nil:
-	case matches && result.State == "running" && result.Health == "healthy" && (reconcile || result.Outcome == "applied"):
+	case matches && ready && (reconcile || result.Outcome == "applied"):
 		state, operationErr = verified, nil
 	case matches:
 		state, operationErr = "unhealthy", ErrComposeRolloutHealth

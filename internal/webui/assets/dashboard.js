@@ -42,16 +42,8 @@ import { initializeMaintenance } from "/maintenance.js";
     "agent-state", "agent-install", "agent-reenroll", "agent-latest", "agent-apt-refresh", "agent-apt-upgrade", "agent-apt-upgrade-selected", "agent-apt-fix", "agent-compose-readiness", "agent-compose-stack-update", "agent-image-update",
   ]);
   const sudoActions = new Set(["apt-start", "apt-continue", "apt-reconcile", "apt-helper-install", "docker-access-grant", "agent-install", "agent-reenroll"]);
-  const passwordDialog = byID("password-dialog");
-  const passwordRoutes = byID("password-routes");
-  const passwordForm = byID("password-form");
-  let pendingPasswords;
-
-  const field = (row, name) => row.querySelector('[data-field="' + name + '"]');
-
   const remembered = new Map();
   const passwordAttempts = new Map();
-  const rejectedSavedSudo = new Set();
   const rootRoute = (host) => host.destination.startsWith("root@");
   const routeKey = (host) => JSON.stringify([host.id, host.destination, host.bastion || "", host.registration || "", host.host_key || ""]);
   const credentialRoute = (host) => ({
@@ -59,68 +51,21 @@ import { initializeMaintenance } from "/maintenance.js";
     registration: host.registration || undefined,
   });
   const keyringRoles = (host) => Object.hasOwn(savedPasswords, host.id) ? savedPasswords[host.id] : {};
-  function availablePassword(host, role) {
-    const key = routeKey(host);
-    if (role === "sudo" && rejectedSavedSudo.has(key)) return false;
-    return remembered.get(key)?.[role] !== undefined || keyringRoles(host)[role];
-  }
-
-  function forgetPasswords() {
+  window.addEventListener("pagehide", () => {
     remembered.clear();
     passwordAttempts.clear();
-    passwordForm.reset();
-    for (const row of passwordRoutes.children) {
-      field(row, "ssh").value = "";
-      field(row, "sudo").value = "";
-    }
-    show("forget-passwords", false);
-  }
-
-  byID("forget-passwords").addEventListener("click", forgetPasswords);
-  byID("use-passwords").addEventListener("change", () => {
-    if (!byID("use-passwords").checked) forgetPasswords();
   });
-  window.addEventListener("pagehide", forgetPasswords);
 
-  function addPasswordRoute(defaultID) {
-    const {choices, sudo} = pendingPasswords;
-    const row = byID("password-row").content.firstElementChild.cloneNode(true);
-    const picker = field(row, "route");
-    for (const host of choices) picker.add(new Option(host.id, host.id));
-    if (defaultID) picker.value = defaultID;
-    const populate = () => {
-      const host = choices.find((host) => host.id === picker.value);
-      field(row, "summary").textContent = route(host);
-      field(row, "ssh").value = "";
-      field(row, "sudo").value = "";
-      field(row, "ssh-label").hidden = availablePassword(host, "ssh");
-      const showSudo = sudo && !rootRoute(host) && !availablePassword(host, "sudo");
-      field(row, "sudo-label").hidden = !showSudo;
-      field(row, "save-sudo-label").hidden = !showSudo;
-      field(row, "save-sudo").checked = false;
-    };
-    picker.addEventListener("change", populate);
-    picker.disabled = choices.length === 1;
-    field(row, "remove").hidden = choices.length === 1;
-    field(row, "remove").addEventListener("click", () => {
-      row.remove();
-      byID("add-password-route").disabled = false;
-    });
-    populate();
-    passwordRoutes.append(row);
-    byID("add-password-route").disabled = passwordRoutes.children.length >= Math.min(32, choices.length);
-  }
-
-  function passwordEntries(choices, sudo, overrides = new Map()) {
+  function passwordEntries(choices, sudo) {
     const entries = new Map();
     for (const host of choices) {
-      const roles = overrides.get(host.id) || remembered.get(routeKey(host));
+      const roles = remembered.get(routeKey(host));
       const ssh = roles?.ssh || "";
       const needsSudo = sudo && !rootRoute(host);
       const elevation = needsSudo ? roles?.sudo || "" : "";
       const saved = keyringRoles(host);
       const savedSSH = !ssh && Boolean(saved.ssh);
-      const savedSudo = needsSudo && !elevation && Boolean(saved.sudo) && !rejectedSavedSudo.has(routeKey(host));
+      const savedSudo = needsSudo && !elevation && Boolean(saved.sudo);
       if (ssh || elevation || savedSSH || savedSudo) entries.set(route(host), {
         ...credentialRoute(host), ssh_password: ssh, sudo_password: elevation,
         saved_ssh: savedSSH, saved_sudo: savedSudo,
@@ -129,147 +74,35 @@ import { initializeMaintenance } from "/maintenance.js";
     return [...entries.values()];
   }
 
-  function collectPasswords(choices, sudo) {
-    const missing = choices.filter((host) => {
-      return (sudo && !rootRoute(host) && !availablePassword(host, "sudo")) ||
-        (!availablePassword(host, "ssh") && !keyringRoles(host).sudo);
-    });
-    if (!missing.length) return Promise.resolve(passwordEntries(choices, sudo));
-    if (pendingPasswords) throw new Error("Finish the current password prompt first.");
-    return new Promise((resolve, reject) => {
-      pendingPasswords = {choices, sudo, resolve, reject};
-      notice("password-status", "");
-      text("password-help", sudo
-        ? "Enter the passwords for this server. Leave SSH blank to use your key or certificate, or sudo blank to use existing passwordless authorization."
-        : "Review the SSH route. Leave the password blank to use your configured key or certificate.");
-      show("add-password-route", choices.length > 1);
-      addPasswordRoute(missing[0].id);
-      passwordDialog.showModal();
-    });
-  }
-
-  function finishPasswords() {
-    const prompt = pendingPasswords;
-    pendingPasswords = undefined;
-    passwordForm.reset();
-    passwordRoutes.replaceChildren();
-    return prompt;
-  }
-  byID("add-password-route").addEventListener("click", () => {
-    const selected = new Set(Array.from(passwordRoutes.children, (row) => field(row, "route").value));
-    const next = pendingPasswords.choices.find((host) => !selected.has(host.id));
-    if (next) addPasswordRoute(next.id);
-  });
-  byID("cancel-password").addEventListener("click", () => passwordDialog.close());
-  passwordDialog.addEventListener("cancel", (event) => {
-    if (pendingPasswords?.saving) event.preventDefault();
-  });
-  passwordDialog.addEventListener("close", () => {
-    if (pendingPasswords && !passwordDialog.open) finishPasswords().reject(new Error("Operation canceled."));
-  });
-  passwordForm.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const prompt = pendingPasswords;
-    if (!prompt || prompt.saving) return;
-    const {choices, sudo} = prompt;
-    const overrides = new Map();
-    const toSave = [];
-    const used = new Set();
-    for (const row of passwordRoutes.children) {
-      const host = choices.find((entry) => entry.id === field(row, "route").value);
-      if (used.has(route(host))) {
-        notice("password-status", "Enter passwords only once per SSH route.");
-        return;
-      }
-      used.add(route(host));
-      const known = remembered.get(routeKey(host));
-      const roles = {ssh: known?.ssh ?? field(row, "ssh").value, sudo: known?.sudo};
-      if (sudo && !rootRoute(host)) roles.sudo = rejectedSavedSudo.has(routeKey(host))
-        ? field(row, "sudo").value : known?.sudo ?? field(row, "sudo").value;
-      overrides.set(host.id, roles);
-      if (sudo && field(row, "save-sudo").checked && roles.sudo) toSave.push({row, host, roles});
-    }
-    if (toSave.length) {
-      prompt.saving = true;
-      passwordRoutes.inert = true;
-      byID("cancel-password").disabled = true;
-      byID("submit-passwords").disabled = true;
-      byID("add-password-route").disabled = true;
-      try {
-        for (const {row, host, roles} of toSave) {
-          notice("password-status", "Saving sudo password for " + host.id + " in the Linux keyring…");
-          await changeKeyringSettings(host, {sudo_password: roles.sudo, verification_ssh_password: roles.ssh});
-          roles.sudo = "";
-          field(row, "sudo").value = "";
-          field(row, "sudo-label").hidden = true;
-          field(row, "save-sudo").checked = false;
-          field(row, "save-sudo-label").hidden = true;
-        }
-      } catch (error) {
-        notice("password-status", error.message + " Clear the keyring option to use the password for this operation only.");
-        return;
-      } finally {
-        prompt.saving = false;
-        passwordRoutes.inert = false;
-        byID("cancel-password").disabled = false;
-        byID("submit-passwords").disabled = false;
-        byID("add-password-route").disabled = passwordRoutes.children.length >= Math.min(32, choices.length);
-      }
-    }
-    if (byID("remember-passwords").checked) {
-      for (const [id, roles] of overrides) {
-        const host = choices.find((entry) => entry.id === id);
-        const key = routeKey(host);
-        if (!remembered.has(key) && remembered.size >= 32) remembered.delete(remembered.keys().next().value);
-        remembered.set(key, roles);
-      }
-      show("forget-passwords", remembered.size > 0);
-    }
-    const passwords = passwordEntries(choices, sudo, overrides);
-    finishPasswords();
-    passwordDialog.close();
-    prompt.resolve(passwords);
-  });
-
   function discardRejected(attempt, role) {
     if (role !== "ssh" && role !== "sudo") return;
-    for (const {key, roles, sent, savedSudo} of attempt || []) {
-      if (role === "sudo" && savedSudo) rejectedSavedSudo.add(key);
+    for (const {key, roles, sent} of attempt || []) {
       if (!roles || remembered.get(key) !== roles || !sent[role]) continue;
       delete roles[role];
       if (roles.ssh === undefined && roles.sudo === undefined) remembered.delete(key);
     }
-    show("forget-passwords", remembered.size > 0);
   }
 
-  async function request(path, body, targetIDs, {promptPasswords = true} = {}) {
+  async function request(path, body, targetIDs) {
     const headers = {Authorization: "Bearer " + code};
     if (body) headers["Content-Type"] = "application/json";
     const action = path.split("/").at(-1);
     const prompts = path === "/api/assessment" || action === "ssh-check" || passwordActions.has(action);
     let credentials = [];
-    let singleTarget = false;
     if (body && prompts) {
       const id = body.host_id || body.target?.host_id;
       const ids = targetIDs || (id ? [id] : undefined);
       const choices = ids ? [...new Set(ids)].map((id) => hosts.find((host) => host.id === id)) : hosts.slice();
       if (choices.some((host) => !host)) throw new Error("Refresh the inventory and review the operation's server routes.");
       const sudo = sudoActions.has(action) && choices.some((host) => !rootRoute(host));
-      singleTarget = Boolean(ids && choices.length === 1);
-      const forced = action === "docker-access-grant" || action === "agent-install" || action === "agent-reenroll" ||
-        (sudo && choices.some((host) => rejectedSavedSudo.has(routeKey(host))));
-      if (choices.length && (forced || (promptPasswords && byID("use-passwords").checked))) {
-        credentials = await collectPasswords(choices, sudo);
-      } else if (ids) {
-        credentials = passwordEntries(choices, sudo);
-      }
+      credentials = passwordEntries(choices, sudo);
     }
     const attempt = credentials.map((item) => {
       const host = hosts.find((entry) => entry.id === item.host_id);
       const key = routeKey(host);
       const roles = remembered.get(key);
       const sent = {ssh: Boolean(item.ssh_password), sudo: Boolean(item.sudo_password)};
-      return {key, roles, sent, savedSudo: singleTarget && item.saved_sudo};
+      return {key, roles, sent};
     });
     if (credentials.length) headers["X-ServerUpdateOps-Passwords"] = "1";
     const sent = fetch(path, {
@@ -497,6 +330,7 @@ import { initializeMaintenance } from "/maintenance.js";
   function refreshKeyringFields(host) {
     const saved = keyringRoles(host);
     show("forget-keyring", Boolean(saved.ssh || saved.sudo));
+    show("forget-temporary-passwords", remembered.has(routeKey(host)));
     byID("keyring-ssh").placeholder = saved.ssh ? "Saved in Linux keyring" : "";
     byID("keyring-sudo").placeholder = saved.sudo ? "Saved in Linux keyring" : "";
     show("keyring-sudo-label", !rootRoute(host));
@@ -508,7 +342,6 @@ import { initializeMaintenance } from "/maintenance.js";
     const roles = await request("/api/inventory/passwords", {
       ...credentialRoute(host), reviewed_host_key: host.host_key || "", ...submitted,
     });
-    if (submitted.sudo_password || submitted.forget) rejectedSavedSudo.delete(routeKey(host));
     if (roles.ssh || roles.sudo) {
       savedPasswords = {...savedPasswords, [host.id]: roles};
     } else {
@@ -516,7 +349,7 @@ import { initializeMaintenance } from "/maintenance.js";
     }
   }
 
-  async function updateKeyring(forget) {
+  async function updateKeyring(forget, temporary = false) {
     const host = previousHost;
     if (busy || !host) return;
     const editedUser = hostInput("user");
@@ -531,6 +364,17 @@ import { initializeMaintenance } from "/maintenance.js";
     const sudo = byID("keyring-sudo");
     if (!forget && !ssh.value && !sudo.value) {
       notice("keyring-status", "Enter an SSH password or a sudo password.");
+      return;
+    }
+    if (temporary) {
+      const key = routeKey(host);
+      const prior = remembered.get(key);
+      if (!prior && remembered.size >= 32) remembered.delete(remembered.keys().next().value);
+      remembered.set(key, {ssh: ssh.value || prior?.ssh, sudo: sudo.value || prior?.sudo});
+      ssh.value = "";
+      sudo.value = "";
+      refreshKeyringFields(host);
+      notice("keyring-status", "Passwords will be used until this tab is closed or reloaded.");
       return;
     }
     setBusy(true);
@@ -555,6 +399,13 @@ import { initializeMaintenance } from "/maintenance.js";
 
   byID("save-keyring").addEventListener("click", () => updateKeyring(false));
   byID("forget-keyring").addEventListener("click", () => updateKeyring(true));
+  byID("use-temporary-passwords").addEventListener("click", () => updateKeyring(false, true));
+  byID("forget-temporary-passwords").addEventListener("click", () => {
+    if (!previousHost || busy) return;
+    remembered.delete(routeKey(previousHost));
+    refreshKeyringFields(previousHost);
+    notice("keyring-status", "Temporary passwords cleared.");
+  });
   dialog.addEventListener("close", () => {
     byID("keyring-ssh").value = "";
     byID("keyring-sudo").value = "";
@@ -597,7 +448,6 @@ import { initializeMaintenance } from "/maintenance.js";
       if (previousHost && routeKey(previousHost) !== routeKey(added)) {
         delete savedPasswords[previousHost.id];
         remembered.delete(routeKey(previousHost));
-        rejectedSavedSudo.delete(routeKey(previousHost));
       }
       hosts = [...hosts.filter((host) => host.id !== (previousHost?.id ?? added.id)), added]
         .sort((left, right) => left.id.localeCompare(right.id));
@@ -652,10 +502,8 @@ import { initializeMaintenance } from "/maintenance.js";
       await request("/api/inventory/hosts/delete", {before: hostToDelete, confirm});
       hosts = hosts.filter((host) => host.id !== hostToDelete.id);
       remembered.delete(routeKey(hostToDelete));
-      rejectedSavedSudo.delete(routeKey(hostToDelete));
       delete savedPasswords[hostToDelete.id];
-      show("forget-passwords", remembered.size > 0);
-      deleteDialog.close();
+        deleteDialog.close();
       dialog.close();
       if (selected?.id === hostToDelete.id) selectHost(hosts[0] || null);
       notice("inventory-action-status", hostToDelete.id + " was removed from the local inventory.");

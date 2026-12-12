@@ -134,7 +134,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 		case "agent-install", "agent-reenroll", "agent-state":
 			var version string
 			err := client.Call(ctx, "ping", nil, &version)
-			if err == nil && version == agentwire.ProtocolV12 && !reenroll {
+			if err == nil && version == agentwire.ProtocolV13 && !reenroll {
 				matches, matchErr := ssh.HostAgentMatches(ctx, host.Destination, host.Bastion, key)
 				switch {
 				case matchErr != nil:
@@ -157,7 +157,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 					return nil, err
 				}
 				err = client.Call(ctx, "ping", nil, &version)
-				if err == nil && version == agentwire.ProtocolV12 {
+				if err == nil && version == agentwire.ProtocolV13 {
 					// Bootstrap verified the exact binary checksum before replacement.
 					result.Build, result.Detail = "current", ""
 				}
@@ -165,7 +165,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			if err != nil {
 				return nil, err
 			}
-			if !supportedAgent(version) || (install && version != agentwire.ProtocolV12) {
+			if !supportedAgent(version) || (install && version != agentwire.ProtocolV13) {
 				return nil, discovery.ErrAgentUnavailable
 			}
 			if install && !enrolled.Installed {
@@ -197,7 +197,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			if err := client.Call(ctx, "ping", nil, &protocol); err != nil {
 				return nil, err
 			}
-			if protocol != agentwire.ProtocolV8 && protocol != agentwire.ProtocolV9 && protocol != agentwire.ProtocolV10 && protocol != agentwire.ProtocolV11 && protocol != agentwire.ProtocolV12 {
+			if protocol != agentwire.ProtocolV8 && protocol != agentwire.ProtocolV9 && protocol != agentwire.ProtocolV10 && protocol != agentwire.ProtocolV11 && protocol != agentwire.ProtocolV12 && protocol != agentwire.ProtocolV13 {
 				return nil, errAgentFixProtocol
 			}
 			fix := &aptFixIntent{}
@@ -205,7 +205,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			if input.DependencyReviewAt == nil {
 				fix.Finding, fix.Check = *input.Finding, *input.Reviewed
 			} else {
-				if protocol != agentwire.ProtocolV12 {
+				if protocol != agentwire.ProtocolV12 && protocol != agentwire.ProtocolV13 {
 					return nil, errAgentDependencyProtocol
 				}
 				review, reviewedGroup, err := d.reviewedAPTGroup(input.Target, *input.DependencyReviewAt, true)
@@ -263,7 +263,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			group := agentwire.APTGroup{Selected: input.Selected, OverridePhasing: input.ApprovePhasingOverride}
 			requested := input.Selected
 			if input.DependencyReviewAt != nil {
-				if protocol != agentwire.ProtocolV12 {
+				if protocol != agentwire.ProtocolV12 && protocol != agentwire.ProtocolV13 {
 					return nil, errAgentDependencyProtocol
 				}
 				review, reviewedGroup, err := d.reviewedAPTGroup(input.Target, *input.DependencyReviewAt, false)
@@ -299,7 +299,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 func supportedAgent(protocol string) bool {
 	switch protocol {
 	case agentwire.ProtocolV1, agentwire.ProtocolV2, agentwire.ProtocolV3, agentwire.ProtocolV4,
-		agentwire.ProtocolV5, agentwire.ProtocolV6, agentwire.ProtocolV7, agentwire.ProtocolV8, agentwire.ProtocolV9, agentwire.ProtocolV10, agentwire.ProtocolV11, agentwire.ProtocolV12:
+		agentwire.ProtocolV5, agentwire.ProtocolV6, agentwire.ProtocolV7, agentwire.ProtocolV8, agentwire.ProtocolV9, agentwire.ProtocolV10, agentwire.ProtocolV11, agentwire.ProtocolV12, agentwire.ProtocolV13:
 		return true
 	default:
 		return false
@@ -307,7 +307,7 @@ func supportedAgent(protocol string) bool {
 }
 
 func aptGroupCommand(protocol string, group agentwire.APTGroup) (string, any) {
-	if protocol == agentwire.ProtocolV12 {
+	if protocol == agentwire.ProtocolV12 || protocol == agentwire.ProtocolV13 {
 		return agentwire.APTUpgradeGroup, group
 	}
 	if group.OverridePhasing {
@@ -336,7 +336,7 @@ var errAgentLargeSelectionProtocol = errors.New("Choose Update agent before inst
 
 func agentAPTSelectionLimit(protocol string) int {
 	switch protocol {
-	case agentwire.ProtocolV11, agentwire.ProtocolV12:
+	case agentwire.ProtocolV11, agentwire.ProtocolV12, agentwire.ProtocolV13:
 		return 0
 	case agentwire.ProtocolV10:
 		return agentwire.V10MaxAPTSelections
@@ -413,7 +413,9 @@ func (d *dashboard) hostAgentClient(ctx context.Context, host app.Host) (discove
 }
 
 var errAgentCandidateDrift = errors.New("The candidate image changed since review. Check for updates and review the new digest.")
+var errAgentComposeMoved = errors.New("The Compose project location changed. Choose Review project location on the Compose stack before updating")
 var errAgentComposePaths = errors.New("Compose project files could not be identified. Update the host agent and check the service again.")
+var errAgentContainerProtocol = errors.New("Choose Update agent before updating containers without a Docker health check.")
 var errAgentImageUnverified = errors.New("The current and candidate image could not both be verified")
 
 func (d *dashboard) runAgentImageUpdate(ctx context.Context, host app.Host, target app.PlanTarget, container, reviewedImage string,
@@ -424,6 +426,15 @@ func (d *dashboard) runAgentImageUpdate(ctx context.Context, host app.Host, targ
 		return result, err
 	}
 	result.Workload = observed.Name
+	if discovery.DockerHealthcheckAbsent(observed.Health) {
+		var protocol string
+		if err := client.Call(ctx, "ping", nil, &protocol); err != nil {
+			return result, err
+		}
+		if protocol != agentwire.ProtocolV13 {
+			return result, errAgentContainerProtocol
+		}
+	}
 	if observed.ComposeProject != "" {
 		result.Workload = observed.ComposeProject + " / " + observed.ComposeService
 	}
@@ -528,6 +539,9 @@ func (d *dashboard) checkAgentComposeFiles(ctx context.Context, client discovery
 	directory, names := observed.ComposeDirectory, strings.Split(observed.ComposeFiles, ",")
 	for _, project := range projects.Projects {
 		if project.HostID == host.ID && project.HostRegistration == host.Registration && project.Name == observed.ComposeProject {
+			if composeLocationChanged(project, observed) {
+				return errAgentComposeMoved
+			}
 			directory = project.Directory
 			names = make([]string, 0, len(project.Files))
 			for _, file := range project.Files {
@@ -549,7 +563,10 @@ func (d *dashboard) ensureAgentComposeProject(ctx context.Context, host app.Host
 		return err
 	}
 	for _, project := range projects.Projects {
-		if project.HostID == host.ID && project.Name == observed.ComposeProject {
+		if project.HostID == host.ID && project.HostRegistration == host.Registration && project.Name == observed.ComposeProject {
+			if composeLocationChanged(project, observed) {
+				return errAgentComposeMoved
+			}
 			return nil
 		}
 	}

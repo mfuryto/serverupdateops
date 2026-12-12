@@ -442,6 +442,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
       show("docker-advanced", false);
       show("docker-filters", false);
       show("compose-stack-selection", false);
+      show("compose-stack-summary", false);
       return;
     }
     const inventoryRows = dockerInventory.images.filter(({container}) => Boolean(container.compose_project) === compose);
@@ -449,7 +450,27 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     const projectRows = compose && composeProject
       ? inventoryRows.filter(({container}) => container.compose_project === composeProject) : inventoryRows;
     const eligible = composeStackCandidates(projectRows);
+    const serviceCounts = new Map();
+    if (compose) {
+      for (const {container} of projectRows) {
+        serviceCounts.set(container.compose_service, (serviceCounts.get(container.compose_service) || 0) + 1);
+      }
+    }
     const selecting = Boolean(compose && composeProject && dockerInventory.agent);
+    show("compose-stack-summary", compose && Boolean(composeProject));
+    setText("compose-stack-name", composeProject);
+    const directories = [...new Set(projectRows.map(({container}) => container.compose_directory).filter(Boolean))];
+    setText("compose-stack-path", directories.join(" · "));
+    const moved = projectRows.find((entry) => entry.previous_compose_path);
+    const sameFiles = moved && projectRows.every(({container}) => container.compose_directory === moved.container.compose_directory &&
+      container.compose_files === moved.container.compose_files);
+    show("compose-stack-moved", Boolean(moved));
+    show("compose-stack-register", Boolean(compose && moved && sameFiles && dockerInventory.agent));
+    $("compose-stack-register").disabled = busy;
+    if (moved) setText("compose-stack-moved", sameFiles
+      ? "Saved project files are from " + moved.previous_compose_path + ". Review the current files before updating."
+      : "The saved project moved, but its containers report different project files.");
+    setText("check-all-docker-images", compose && composeProject ? "Check stack for updates" : "Check all for updates");
     show("compose-stack-select-column", selecting);
     show("compose-stack-selection", selecting);
     drawComposeSelection(eligible);
@@ -499,7 +520,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
         }
         row.append(cell);
       }
-      const health = container.health || (container.state === "running" ? "no health check" : "");
+      const health = noDockerHealthcheck(container.health) ? (container.state === "running" ? "No Docker health check" : "") : container.health;
       const name = element("td", compose ? container.compose_project + " / " + container.compose_service : container.name);
       if (compose) name.append(element("small", container.name));
       const image = element("td", "");
@@ -520,6 +541,11 @@ export function initializeMaintenance(request, showAssessment, showArea) {
         status.append(element("span", entry.suggested ? "Unchecked" : "No registry reference"));
       }
       status.append(element("small", [container.state, health].filter(Boolean).join(" · ")));
+      if (available && !dockerReadyForUpdate(container)) {
+        status.append(element("small", container.state !== "running" ? "Start the container before updating." : "Configured health check has not passed."));
+      } else if (available && selecting && serviceCounts.get(container.compose_service) > 1) {
+        status.append(element("small", "Scaled service · needs individual review."));
+      }
       if (finding?.error) status.append(element("small", finding.error));
       const button = element("button", available ? "Review update" : finding?.check ? "View result"
         : finding?.issuer ? "Set issuer" : finding ? "Retry check" : "Check for updates");
@@ -554,15 +580,28 @@ export function initializeMaintenance(request, showAssessment, showArea) {
   $("docker-container-filter").addEventListener("change", drawDockerInventory);
   $("docker-search").addEventListener("input", drawDockerInventory);
 
+  function noDockerHealthcheck(health) {
+    return !health || health === "none";
+  }
+
+  function dockerReadyForUpdate(container) {
+    return container.state === "running" && (container.health === "healthy" || noDockerHealthcheck(container.health));
+  }
+
+  function imageVerification(observation) {
+    return noDockerHealthcheck(observation.health)
+      ? "Approved image is running. No Docker health check configured."
+      : "Approved image is running and its Docker health check passed.";
+  }
+
   function drawComposeProjectPicker(rows) {
     const names = [...new Set(rows.map(({container}) => container.compose_project))].sort();
     if (!names.includes(composeProject)) {
-      composeProject = names.length === 1 ? names[0] : "";
+      composeProject = names[0] || "";
       selectedCompose.clear();
     }
     const picker = $("compose-stack-project");
-    const options = names.length > 1 ? [new Option("All stacks", "")] : [];
-    picker.replaceChildren(...options, ...names.map((name) => new Option(name, name)));
+    picker.replaceChildren(...names.map((name) => new Option(name, name)));
     picker.value = composeProject;
     show("compose-stack-picker", names.length > 0);
   }
@@ -571,6 +610,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     const eligible = new Map();
     if (!composeProject || !dockerInventory?.agent) return eligible;
     const members = rows.filter(({container}) => container.compose_project === composeProject);
+    if (members.some((entry) => entry.previous_compose_path)) return eligible;
     const counts = new Map();
     for (const {container} of members) {
       counts.set(container.compose_service, (counts.get(container.compose_service) || 0) + 1);
@@ -578,8 +618,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     for (const {container} of members) {
       const finding = dockerChecks?.[container.id];
       const image = finding?.check?.tags?.pinned_image || finding?.check?.digest_image;
-      if (container.compose_service && counts.get(container.compose_service) === 1 && container.state === "running" &&
-          container.health === "healthy" && finding?.status === "available" && image) {
+      if (container.compose_service && counts.get(container.compose_service) === 1 && dockerReadyForUpdate(container) && finding?.status === "available" && image) {
         eligible.set(container.id, {container: container.id, service: container.compose_service, image, token_origin: finding.tokenOrigin || ""});
       }
     }
@@ -606,6 +645,19 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     drawDockerInventory();
   });
 
+  $("compose-stack-register").addEventListener("click", () => {
+    if (!host || busy || !sameRoute(dockerInventory?.target, host)) return;
+    const stack = dockerInventory.images.filter(({container}) => container.compose_project === composeProject);
+    const moved = stack.find((entry) => entry.previous_compose_path);
+    if (!moved) return;
+    const {compose_directory, compose_files} = moved.container;
+    if (!compose_directory || !compose_files || !stack.every(({container}) => container.compose_directory === compose_directory &&
+      container.compose_files === compose_files)) return;
+    ask("compose-register", {host_id: host.id, registration: host.registration || undefined, project: composeProject,
+      directory: compose_directory, files: compose_files.split(","), replace: true}, undefined,
+    "Update Compose project location", "Verify " + compose_directory + " on " + host.id + " and save its file fingerprints.", false, [host.id]);
+  });
+
   $("compose-stack-select-all").addEventListener("change", (event) => {
     const eligible = composeStackCandidates();
     if (busy || eligible.size > maxComposeServices) return;
@@ -622,7 +674,11 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     ask("agent-compose-stack-update", {target: targetOf(host), project: composeProject, services}, undefined, "Approve stack update",
       "Update the selected services in " + composeProject + " on " + host.id + " in the order shown. Verify each service before proceeding.",
       false, [host.id]);
-    $("confirmation-compose-services").replaceChildren(...reviewed.map(({service, image}) => element("li", service + " → " + image)));
+    $("confirmation-compose-services").replaceChildren(...reviewed.map(({container, service, image}) => {
+      const member = dockerInventory.images.find((entry) => entry.container.id === container);
+      const verification = noDockerHealthcheck(member?.container.health) ? " · No Docker health check" : "";
+      return element("li", service + " → " + image + verification);
+    }));
     show("confirmation-compose-services", true);
   });
 
@@ -714,13 +770,13 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     if (!sameRoute(target, host) || dockerSelection?.container.id !== container) return;
     dockerCandidate = {target, container, image, tracking, token_origin: dockerIssuer};
     const row = dockerSelection.container;
-    const healthy = row.state === "running" && row.health === "healthy";
-    show("approve-agent-image-update", Boolean(dockerInventory?.agent && healthy));
+    const ready = dockerReadyForUpdate(row);
+    show("approve-agent-image-update", Boolean(dockerInventory?.agent && ready));
     setText("approve-agent-image-update", row.compose_project ? "Review Compose service update" : "Review container update");
     show("docker-to-compose", !dockerInventory?.agent && Boolean(dockerSelection.compose_registered && row.compose_project));
-    show("prepare-docker-rollout", !dockerInventory?.agent && !row.compose_project && row.state === "running" && row.health === "healthy");
+    show("prepare-docker-rollout", !dockerInventory?.agent && !row.compose_project && ready);
     const prerequisite = row.state !== "running" ? "Start the container before updating it."
-      : row.health !== "healthy" ? "The running container needs a passing Docker health check before it can be updated."
+      : !ready ? "Wait for the configured Docker health check to pass before updating."
         : row.compose_project && !dockerInventory?.agent && !dockerSelection.compose_registered
           ? "Register the Compose project before creating a plan." : "";
     setText("docker-plan-prerequisite", prerequisite);
@@ -771,7 +827,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
       show("docker-plan-prerequisite", false);
     }
     ask("agent-image-update", {target, container, image, token_origin}, undefined, "Approve image update",
-      "Replace " + workload + " on " + host.id + " with " + image + " and verify that the replacement is healthy.",
+      "Replace " + workload + " on " + host.id + " with " + image + ". Verify the running image and any configured Docker health check.",
       false, [host.id]);
   }
 
@@ -835,7 +891,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     if (!dockerRecord) return;
     const {digest, plan} = dockerRecord;
     ask("docker-start", {id: digest}, digest, "Replace container",
-      "Stop " + plan.baseline.name + ", retain the original container and verify that the replacement reaches healthy status.",
+      "Stop " + plan.baseline.name + ", retain the original container and verify the running image and any configured Docker health check.",
       false, [plan.target.host_id]);
   });
   $("reconcile-docker-rollout").addEventListener("click", () => {
@@ -884,7 +940,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     dockerAccessNeeded = false;
     clearDockerComparison();
     clearDockerReview();
-    run("docker-check-all", {target: targetOf(host)}, [host.id]);
+    run("docker-check-all", {target: targetOf(host), ...(kind() === "compose" && composeProject ? {project: composeProject} : {})}, [host.id]);
   });
 
   submit("docker-compare-form", (fields) => {
@@ -995,8 +1051,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     agentCheck = check;
     drawHostAgent();
     try {
-      const result = await request("/api/maintenance/agent-state", {target: targetOf(check.host)}, [check.host.id],
-        {promptPasswords: manual});
+      const result = await request("/api/maintenance/agent-state", {target: targetOf(check.host)}, [check.host.id]);
       if (agentCheck !== check || host !== check.host) return;
       agentStatus = {build: result.build || result.state, detail: result.detail};
       if (result.state === "ready") agentReady = true;
@@ -1146,7 +1201,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
   }
 
   function detectIfNeeded() {
-    if (!$("maintenance-page").hidden && kind() === "vendor" && !detectionAttempted && !$("use-passwords").checked) {
+    if (!$("maintenance-page").hidden && kind() === "vendor" && !detectionAttempted) {
       detectRelease();
     }
   }
@@ -1437,7 +1492,10 @@ export function initializeMaintenance(request, showAssessment, showArea) {
         list.replaceChildren(...result.services.map((service) => {
           const row = element("li", (service.service || service.container) + " · " + (labels[service.state] || service.state));
           if (service.detail) row.append(element("div", service.detail));
-          if (service.receipt?.observation?.image) row.append(element("div", service.receipt.observation.image));
+          if (service.receipt?.observation?.image) {
+            row.append(element("div", service.receipt.observation.image));
+            if (service.state === "verified") row.append(element("div", imageVerification(service.receipt.observation)));
+          }
           return row;
         }));
         selectWorkflow("compose");
@@ -1492,10 +1550,24 @@ export function initializeMaintenance(request, showAssessment, showArea) {
       if (result) drawAgentResult(result);
       const installed = (job.action === "agent-install" || job.action === "agent-reenroll") && result?.state === "ready";
       const imageStatus = job.action === "agent-image-update" && {
-        verified: "Image update verified.",
-        rolled_back: "The image was rolled back after a failed health check.",
+        verified: result?.receipt?.observation ? imageVerification(result.receipt.observation) : "Image update verified.",
+        rolled_back: "The previous image was restored after the replacement could not be verified.",
       }[result?.state];
       message(job.error || imageStatus || (installed ? result.detail || "Host agent is ready." : ""));
+      return;
+    }
+    if (result && !job.error && job.action === "compose-register" && sameRoute(dockerInventory?.target, host) &&
+        result.host_id === host.id && result.project === composeProject) {
+      for (const row of dockerInventory.images) {
+        if (row.container.compose_project === result.project && row.container.compose_directory === result.directory &&
+            row.container.compose_files === result.files.map((file) => file.path).join(",")) {
+          row.compose_registered = true;
+          delete row.previous_compose_path;
+        }
+      }
+      await loadProjects();
+      drawDockerInventory();
+      message("Compose project location verified and saved.");
       return;
     }
     if (result && job.action.startsWith(kind() + "-")) {
@@ -1553,7 +1625,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
       message(job.error || result?.inventory_error);
     } else if (job.action.startsWith("docker-") && result?.digest) {
       if (sameRoute(result.plan.target, host)) drawDockerRecord(result);
-      message(job.error || (result.state === "verified" ? "Replacement is running and healthy." : ""));
+      message(job.error || (result.state === "verified" && result.observation ? imageVerification(result.observation) : ""));
     } else if (job.action === "apt-list-updates" && result) {
       updates = result;
       selectedAPT.clear();
@@ -1639,7 +1711,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
       "agent-apt-fix": "Revalidating the approved security update…",
       "agent-compose-readiness": "Checking Compose update requirements…",
       "agent-compose-stack-update": "Checking the selected services, then updating and verifying them one at a time…",
-      "agent-image-update": "Finding the image, applying the update and verifying health…",
+      "agent-image-update": "Applying the approved image and verifying the running container…",
     };
     message(activity[action] || "Operation in progress…");
     try {

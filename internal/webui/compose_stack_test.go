@@ -38,6 +38,9 @@ func (f *stackTransport) InspectDocker(ctx context.Context, destination, bastion
 		container.ID = strings.Repeat(string(rune('5'+i)), 64)
 		container.Name = "lab-" + service + "-1"
 		container.ComposeService = service
+		if service == "web" {
+			container.Health = ""
+		}
 		snapshot.Containers = append(snapshot.Containers, container)
 	}
 	return snapshot, nil
@@ -46,6 +49,9 @@ func (f *stackTransport) InspectDocker(ctx context.Context, destination, bastion
 func (f *stackTransport) RunComposeTransaction(ctx context.Context, destination, bastion string, request discovery.ComposeTransaction) (discovery.ComposeRuntime, error) {
 	f.changes = append(f.changes, request.Operation+":"+request.Service)
 	result, err := f.updateFixture.RunComposeTransaction(ctx, destination, bastion, request)
+	if request.AllowNoHealthcheck {
+		result.Health = ""
+	}
 	if request.Operation == "apply" && request.Service == f.fail {
 		result.Health = "unhealthy"
 	}
@@ -53,7 +59,7 @@ func (f *stackTransport) RunComposeTransaction(ctx context.Context, destination,
 }
 
 func TestComposeStackVerifiesBeforeContinuing(t *testing.T) {
-	for _, scenario := range []string{"verified", "candidate drift", "roll back"} {
+	for _, scenario := range []string{"verified", "old agent", "candidate drift", "roll back"} {
 		t.Run(scenario, func(t *testing.T) {
 			d, _ := newUpdateFixture(t)
 			host, err := d.app.Host("fixture")
@@ -71,12 +77,16 @@ func TestComposeStackVerifiesBeforeContinuing(t *testing.T) {
 			if scenario == "candidate drift" {
 				selections[1].Image = fixtureRepository + "@sha256:" + strings.Repeat("d", 64)
 			}
-			result, err := d.runComposeStack(t.Context(), host, "lab", selections, []registry.Resolver{resolver, resolver, resolver}, client)
+			result, err := d.runComposeStack(t.Context(), host, "lab", selections, []registry.Resolver{resolver, resolver, resolver}, client, scenario != "old agent")
 			switch scenario {
 			case "verified":
 				if err != nil || !reflect.DeepEqual(client.changes, []string{"apply:web", "apply:worker", "apply:queue"}) ||
-					result.Services[0].State != "verified" || result.Services[2].State != "verified" {
+					result.Services[0].State != "verified" || result.Services[0].Receipt.Observation.Health != "" || result.Services[2].State != "verified" {
 					t.Fatalf("stack was not verified in order: %+v, %v (%v)", result, client.changes, err)
+				}
+			case "old agent":
+				if !errors.Is(err, errAgentContainerProtocol) || len(client.changes) != 0 || result.Services[0].State != "blocked" {
+					t.Fatalf("older agent did not block before dispatch: %+v, %v", result, err)
 				}
 			case "candidate drift":
 				if !errors.Is(err, errAgentCandidateDrift) || len(client.changes) != 0 || result.Services[1].State != "blocked" {

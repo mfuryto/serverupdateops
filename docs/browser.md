@@ -125,7 +125,7 @@ or stored rollout records for the selected server.
 
 On a Linux workstation with a desktop keyring and `secret-tool` (provided by
 `libsecret-tools` on Debian and Ubuntu), open a server's pencil menu and
-expand **Saved server passwords**. Save the SSH username in Inventory
+expand **Server passwords**. Save the SSH username in Inventory
 first. Enter the SSH password, sudo password, or both, then choose
 **Save in Linux keyring**. For key or certificate authentication, leave the
 SSH password blank. A blank field preserves its saved value when you update
@@ -138,43 +138,25 @@ verified target key. After changing a connection, save passwords for the new
 route. Remove credentials for a retired route before deleting or editing it,
 or remove that entry directly in the desktop password manager.
 
-You can also select **Save sudo password in Linux keyring** when an
-operation asks for sudo. This saves the sudo password for later operations
-on the reviewed route. Change it or remove it under **Saved server
-passwords** in the server editor.
-
 The dashboard uses a saved SSH password for that connection and retrieves
 sudo credentials only for actions that accept them. A locked keyring may
 ask you to unlock it. Review and explicitly start maintenance in the browser.
 
-### Use passwords for one operation
+### Use passwords temporarily
 
-Enable **Use passwords for remote actions** in Inventory. Select a server and
-choose **Test SSH**, **Run assessment**, or an action in **Packages** or **Containers**. Review
-the destination and bastion shown in the prompt before entering the SSH
-password. Leave it blank to use the configured key or certificate. Password
-login requires OpenSSH password authentication on the destination. Bastions
-use their configured keys or certificates.
+Open a server's pencil menu, expand **Server passwords**, enter the SSH
+or sudo password, and choose **Use until this tab closes**. Temporary
+passwords stay in memory and are reused for the saved SSH route until
+the tab is closed or reloaded. Choose **Clear temporary passwords** in
+the server editor to remove them sooner.
 
-Supply a **Sudo password** for agent installation, re-enrollment, Docker
-group changes, or a scoped helper operation when the target requires it.
-Routine agent updates use the enrolled RPC rule. A helper-based APT rollout
-uses its own [command-specific authorization](update-plans.md). An ordered
-rollout can use separate credential entries for each server, including any
-previously verified members that will be checked again.
-
-The password fields are cleared on submission or cancel. ServerUpdateOps uses
-the credentials in process memory for that operation, including any follow-up
-SSH connections in the same operation. Select **Remember these passwords in
-this tab until the tab is closed or reloaded** to reuse your choices
-automatically for the same route and credential type. Select **Forget
-remembered passwords** to clear them early. A rejected password is discarded
-when the operation identifies which credential failed.
-The temporary password flow keeps credentials in memory. The optional
-persistent flow stores passwords through the Linux keyring. Inventory, plans,
-rollout history, browser storage and logs contain no server passwords. Use
-a trusted local OS account and browser profile, and enroll the target's SSH host key through a trusted channel before
-using a password.
+Password login requires OpenSSH password authentication on the destination.
+Bastions use their configured keys or certificates. Sudo passwords are
+used only for operations that accept them, such as agent installation or
+[scoped helper authorization](update-plans.md). Routine enrolled agent
+updates use the enrolled RPC rule or an existing direct root route.
+Inventory, plans, rollout history, browser storage and logs contain no
+server passwords.
 
 Package matching uses the cached official vendor snapshot. Select a server
 and open **Packages → Vulnerability data**. The dashboard identifies its
@@ -222,7 +204,7 @@ helper installations and updates can run from the browser.
 Select an enrolled server and open **Packages → Package updates → APT helper**. Select the signed bundle, enter the independently verified
 Ed25519 SSH host public key, review the route and sequence, and confirm the
 full digest. If the installer requires a sudo
-password, enable **Use passwords for remote actions**. The dashboard reads
+password, set it under **Server passwords** when editing the server. The dashboard reads
 the installed executable's digest back over the pinned SSH connection before
 reporting success. A helper installation does not authorize a package update.
 
@@ -296,7 +278,7 @@ Review the current container, network and candidate platform digest, approve
 the reviewed plan, then separately confirm **Replace container**. The plan expires after
 30 minutes. Planning rechecks the tag. Deployment uses the approved digest.
 
-This workflow supports healthy running containers on the default bridge or
+This workflow supports running containers on the default bridge or
 local user-defined Docker bridge networks, with no changes in their writable
 layers. Docker Engine API 1.44 or later is required for multiple attachments.
 Published ports must be explicit. The replacement preserves network IDs, DNS
@@ -309,11 +291,13 @@ socket access. Private image pulls use that account's Docker credentials.
 
 The replacement is created and checked before the original is stopped.
 The old container is retained under the name shown in rollout status.
-If the replacement fails its health check during a reachable transaction,
+If the replacement fails runtime verification during a reachable transaction,
 ServerUpdateOps attempts to restore the original. After an interrupted
 operation, **Check rollout status** checks the active container read-only.
-The result must match the approved image and configuration, be healthy,
-and have a retained original before it is marked verified. If the outcome
+Verification requires the approved image and configuration, a running
+replacement and a retained original. Docker health checks must pass when
+configured. Without a check, the report confirms only the observed runtime
+and image, with no application health result. If the outcome
 remains unresolved, investigate the active and retained containers before
 trying another change. Shared volume data follows the application's own
 migration and backup procedures.

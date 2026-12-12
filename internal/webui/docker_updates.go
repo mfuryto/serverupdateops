@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,9 +16,10 @@ import (
 )
 
 type dockerUpdateRow struct {
-	Container    discovery.DockerContainer `json:"container"`
-	Suggested    string                    `json:"suggested,omitempty"`
-	ComposeReady bool                      `json:"compose_registered"`
+	Container           discovery.DockerContainer `json:"container"`
+	Suggested           string                    `json:"suggested,omitempty"`
+	PreviousComposePath string                    `json:"previous_compose_path,omitempty"`
+	ComposeReady        bool                      `json:"compose_registered"`
 }
 
 type dockerUpdateInventory struct {
@@ -55,6 +58,7 @@ func (d *dashboard) prepareDockerUpdates(w http.ResponseWriter, r *http.Request,
 	input := struct {
 		*operationPasswords
 		Target      app.PlanTarget `json:"target"`
+		Project     string         `json:"project,omitempty"`
 		Container   string         `json:"container,omitempty"`
 		Image       string         `json:"image,omitempty"`
 		TokenOrigin string         `json:"token_origin,omitempty"`
@@ -65,6 +69,10 @@ func (d *dashboard) prepareDockerUpdates(w http.ResponseWriter, r *http.Request,
 	transport, ok := d.transport.(app.DockerInspector)
 	if !ok {
 		http.Error(w, "Docker inventory is unavailable.", http.StatusServiceUnavailable)
+		return nil, false
+	}
+	if input.Project != "" && (action != "docker-check-all" || len(input.Project) > 63) {
+		http.Error(w, "Select a Compose project for a stack update check.", http.StatusBadRequest)
 		return nil, false
 	}
 	var ref registry.Reference
@@ -123,7 +131,22 @@ func (d *dashboard) prepareDockerUpdates(w http.ResponseWriter, r *http.Request,
 				return nil, err
 			}
 			inventory.Agent = agent
-			return checkAllDockerUpdates(ctx, inventory, snapshot, resolver), nil
+			if input.Project == "" {
+				return checkAllDockerUpdates(ctx, inventory, snapshot, resolver), nil
+			}
+			scoped := inventory
+			scoped.Images = nil
+			for _, row := range inventory.Images {
+				if row.Container.ComposeProject == input.Project {
+					scoped.Images = append(scoped.Images, row)
+				}
+			}
+			if len(scoped.Images) == 0 {
+				return nil, errComposeStackMembership
+			}
+			result := checkAllDockerUpdates(ctx, scoped, snapshot, resolver)
+			result.dockerUpdateInventory = inventory
+			return result, nil
 		}
 		if action == "docker-check-update" {
 			check, err := app.CheckDockerUpdate(ctx, host, input.Container, observer, resolver)
@@ -172,16 +195,23 @@ func (d *dashboard) dockerRows(target app.PlanTarget, snapshot discovery.DockerS
 	if err != nil {
 		return dockerUpdateInventory{}, err
 	}
-	projects := make(map[string]bool)
+	projects := make(map[string]app.ComposeProject)
 	for _, project := range registered.Projects {
 		if project.HostID == target.HostID {
-			projects[project.Name] = true
+			projects[project.Name] = project
 		}
 	}
 	rows := make([]dockerUpdateRow, 0, len(snapshot.Containers))
 	for _, container := range snapshot.Containers {
 		suggested, _ := app.DockerTrackingReference(container.ImageReference, container.TrackingImage)
-		rows = append(rows, dockerUpdateRow{container, suggested, projects[container.ComposeProject]})
+		row := dockerUpdateRow{Container: container, Suggested: suggested}
+		if project, ok := projects[container.ComposeProject]; ok {
+			row.ComposeReady = true
+			if composeLocationChanged(project, container) {
+				row.PreviousComposePath = project.Directory
+			}
+		}
+		rows = append(rows, row)
 	}
 	return dockerUpdateInventory{Target: target, Images: rows}, nil
 }
@@ -196,6 +226,21 @@ func newDockerUpdateCheck(target app.PlanTarget, check app.DockerUpdateCheck) (d
 		result.DigestImage = ref.Registry + "/" + ref.Repository + "@" + check.Comparison.Registry.ManifestDigest
 	}
 	return result, nil
+}
+
+func composeLocationChanged(project app.ComposeProject, container discovery.DockerContainer) bool {
+	if container.ComposeDirectory == "" {
+		return false
+	}
+	if container.ComposeDirectory != project.Directory {
+		return true
+	}
+	if container.ComposeFiles == "" {
+		return false
+	}
+	return !slices.EqualFunc(project.Files, strings.Split(container.ComposeFiles, ","), func(file discovery.ComposeFile, path string) bool {
+		return file.Path == path
+	})
 }
 
 func checkAllDockerUpdates(ctx context.Context, inventory dockerUpdateInventory, snapshot discovery.DockerSnapshot, resolver registry.Resolver) dockerUpdateScan {

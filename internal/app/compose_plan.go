@@ -20,7 +20,7 @@ const composePlanAction = "compose_image_update"
 var (
 	composeServicePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 	ErrComposePinnedImage = errors.New("Compose plans require an explicit platform manifest digest")
-	ErrComposeBaseline    = errors.New("Compose plans require one healthy running service container with a verified previous manifest")
+	ErrComposeBaseline    = errors.New("Compose plans require one running service container with a verified previous manifest and a passing health check when configured")
 	ErrComposeNoChange    = errors.New("candidate image is already represented by the running container")
 	ErrComposePlanDrift   = errors.New("Compose plan evidence changed; create a new plan")
 )
@@ -43,6 +43,7 @@ type ComposePlanEvidence struct {
 	PreviousImageID      string            `json:"previous_image_id,omitempty"`
 	CandidateImage       string            `json:"candidate_image"`
 	Candidate            registry.Resolved `json:"candidate"`
+	AllowNoHealthcheck   bool              `json:"allow_no_healthcheck,omitempty"`
 	ModelSHA256          string            `json:"model_sha256,omitempty"`
 }
 
@@ -98,7 +99,7 @@ func (a App) collectComposePlanEvidence(ctx context.Context, id, project, contai
 		return ComposePlanEvidence{}, err
 	}
 	baseline := observation.container
-	if baseline.State != "running" || baseline.Health != "healthy" || !planDigestPattern.MatchString(baseline.ID) ||
+	if !discovery.DockerReadyForUpdate(baseline.State, baseline.Health) || !planDigestPattern.MatchString(baseline.ID) ||
 		!registry.ValidDigest(baseline.ImageID) || !composeServicePattern.MatchString(baseline.ComposeService) {
 		return ComposePlanEvidence{}, ErrComposeBaseline
 	}
@@ -129,6 +130,7 @@ func (a App) collectComposePlanEvidence(ctx context.Context, id, project, contai
 		Project: observation.project, Service: baseline.ComposeService, ContainerID: baseline.ID,
 		PreviousImage: repo + "@" + comparison.ObservedManifest, PreviousConfigDigest: comparison.ObservedConfigDigest,
 		CandidateImage: repo + "@" + resolved.ManifestDigest, Candidate: resolved,
+		AllowNoHealthcheck: discovery.DockerHealthcheckAbsent(baseline.Health),
 	}
 	if baseline.ImageID != comparison.ObservedConfigDigest {
 		evidence.PreviousImageID = baseline.ImageID
@@ -276,5 +278,6 @@ func composeRequest(evidence ComposePlanEvidence) discovery.ComposeTransaction {
 	return discovery.ComposeTransaction{
 		Files: evidence.Project.ComposeFiles, Project: evidence.Project.Name, Service: evidence.Service,
 		Registration: composeRegistration(evidence.Project), ModelSHA256: evidence.ModelSHA256,
+		AllowNoHealthcheck: evidence.AllowNoHealthcheck,
 	}
 }

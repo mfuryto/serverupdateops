@@ -50,8 +50,6 @@
         </button>
       </template>
       <p id="inventory-action-status" class="notice" role="status" hidden></p>
-      <label class="password-choice"><input id="use-passwords" type="checkbox"> Use passwords for remote actions</label>
-      <button id="forget-passwords" class="secondary" type="button" hidden>Forget remembered passwords</button>
       <p id="inventory-empty" class="muted" hidden>Add a server using an SSH alias or IP address.</p>
     </aside>
 
@@ -259,6 +257,10 @@
                 <option value="running">Running</option>
               </select>
             </div>
+            <div id="compose-stack-summary" hidden><h2 id="compose-stack-name"></h2><p id="compose-stack-path" class="muted"></p>
+              <p id="compose-stack-moved" class="muted" hidden></p>
+              <button id="compose-stack-register" class="secondary" type="button" hidden>Review project location</button>
+            </div>
             <div id="compose-stack-selection" class="action-row" hidden>
               <label><input id="compose-stack-select-all" type="checkbox"> Select all updatable</label>
               <span id="compose-stack-selected" class="muted" role="status"></span>
@@ -432,7 +434,7 @@
       <details class="ssh-help">
         <summary>How SSH authentication works</summary>
         <p class="muted">Use your normal SSH account. Keys and certificates come from OpenSSH.
-          For password login, enable <strong>Use passwords for remote actions</strong> in Inventory and select <strong>Test SSH</strong>.
+          For password login, save the server first, then open <strong>Server passwords</strong> in its editor.
           Use <code>root</code> as the SSH username only when the server already allows that login.</p>
         <p class="muted">Assessments use the registered SSH account. When that account uses sudo, enter its sudo password when an administrative action prompts for it.</p>
       </details>
@@ -462,16 +464,18 @@
       </details>
 
       <details id="host-keyring" hidden>
-        <summary>Saved server passwords</summary>
+        <summary>Server passwords</summary>
         <div class="host-options">
           <label for="keyring-ssh">SSH password</label>
           <input id="keyring-ssh" type="password" autocomplete="new-password" maxlength="512">
           <label id="keyring-sudo-label" for="keyring-sudo">Sudo password</label>
           <input id="keyring-sudo" type="password" autocomplete="new-password" maxlength="512">
-          <p class="muted">The Linux keyring stores these passwords for the saved SSH route. Leave a field blank to keep its current setting.</p>
+          <p class="muted">Save passwords for this SSH route in the Linux keyring or use them until this tab is closed. Leave a field blank to keep its current setting.</p>
           <div class="action-row">
             <button id="save-keyring" type="button" class="secondary">Save in Linux keyring</button>
-            <button id="forget-keyring" type="button" class="secondary" hidden>Forget saved passwords</button>
+            <button id="use-temporary-passwords" class="secondary" type="button">Use until this tab closes</button>
+            <button id="forget-keyring" class="secondary" type="button" hidden>Forget saved passwords</button>
+            <button id="forget-temporary-passwords" class="secondary" type="button" hidden>Clear temporary passwords</button>
           </div>
           <p id="keyring-status" class="notice" role="status" hidden></p>
         </div>
@@ -499,33 +503,6 @@
       </div>
     </form>
   </dialog>
-  <dialog id="password-dialog" aria-labelledby="password-title" aria-describedby="password-help">
-    <h2 id="password-title">Passwords for this operation</h2>
-    <p id="password-help" class="muted">Check the exact SSH route for each password. Leave a field blank to use the configured authentication for that server.</p>
-    <form id="password-form" autocomplete="off">
-      <div id="password-routes"></div>
-      <label class="password-choice"><input id="remember-passwords" type="checkbox"> Remember these passwords until the tab is closed or reloaded</label>
-      <p id="password-status" class="notice" role="status" hidden></p>
-      <div class="dialog-actions">
-        <button id="add-password-route" class="secondary" type="button">Add another server</button>
-        <button id="cancel-password" class="secondary" type="button">Cancel</button>
-        <button id="submit-passwords" class="primary" type="submit">Continue</button>
-      </div>
-    </form>
-  </dialog>
-  <template id="password-row">
-    <fieldset class="password-row">
-      <legend>Server credentials</legend>
-      <label>Server <select data-field="route"></select></label>
-      <small class="muted" data-field="summary"></small>
-      <label data-field="ssh-label">SSH password <input type="password" data-field="ssh" maxlength="512" autocomplete="off"></label>
-      <label data-field="sudo-label">Sudo password <input type="password" data-field="sudo" maxlength="512" autocomplete="off"></label>
-      <label data-field="save-sudo-label" class="password-choice" hidden>
-        <input type="checkbox" data-field="save-sudo"> Save sudo password in Linux keyring
-      </label>
-      <button class="secondary" type="button" data-field="remove">Remove credentials</button>
-    </fieldset>
-  </template>
   <dialog id="update-history-dialog" aria-labelledby="update-history-title">
     <h2 id="update-history-title">Update history</h2>
     <p id="update-history-host" class="muted"></p>

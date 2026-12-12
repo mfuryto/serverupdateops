@@ -24,7 +24,7 @@ Assessments record source, coverage, timestamp and diagnostics.
 
 The controller uses XDG paths with private, versioned files, stable locks and
 atomic same-directory replacements. The controller can run as a regular user.
-Read-only SSH probes use the ordinary login user. The dashboard listens on
+Read-only SSH probes use the registered SSH account. The dashboard listens on
 loopback and can run as a systemd user service. It stores approvals and
 evidence locally. Operator-scheduled assessment commands use a scoped local
 identity. Standalone operation contacts the registered hosts, configured
@@ -54,14 +54,15 @@ destination and host identity when executing a previously approved plan.
 Agent forwarding remains disabled. The browser can use reviewed route-scoped
 passwords held in memory. For reviewed APT plans the target administrator can
 provision a root-owned helper and policy. For browser agent updates the
-bootstrap uses administrator sudo and installs a fixed authenticated RPC
-command. Remote authorization applies independently of the browser approval.
+bootstrap uses either administrator sudo or an existing explicit root SSH
+login. It installs a fixed authenticated RPC command. Remote authorization applies independently of the browser approval.
 
 ## Package transaction and reconciliation
 
 Standalone browser deployments can opt into the [host agent](host-agent.md).
 It uses SSH and a closed, authenticated RPC protocol for explicit operator
-actions. The privileged bootstrap requires existing administrator sudo.
+actions. The privileged bootstrap uses the target administrator's existing
+authority.
 Dispatched mutations run in transient systemd units with durable intent and
 receipts. Inventory and read-only assessment continue to use direct SSH.
 Review and approve the selected package scope in the browser. The agent

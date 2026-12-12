@@ -434,7 +434,7 @@
         <p class="muted">Use your normal SSH account. Keys and certificates come from OpenSSH.
           For password login, enable <strong>Use passwords for remote actions</strong> in Inventory and select <strong>Test SSH</strong>.
           Use <code>root</code> as the SSH username only when the server already allows that login.</p>
-        <p class="muted">Assessments run as the SSH user. APT rollouts use a sudo rule for the ServerUpdateOps helper. Enter its sudo password when the rollout action prompts for credentials.</p>
+        <p class="muted">Assessments use the registered SSH account. When that account uses sudo, enter its sudo password when an administrative action prompts for it.</p>
       </details>
 
       <details id="host-optional">

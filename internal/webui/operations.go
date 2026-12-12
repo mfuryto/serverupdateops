@@ -525,9 +525,20 @@ func (d *dashboard) composeOutcome(job app.ComposeRollout, err error) (any, erro
 var errUpdateConfirmation = errors.New("The exact reviewed reference is required for confirmation.")
 
 func updateError(err error) string {
+	var diagnostic discovery.DockerUpdateDiagnostic
 	var agentErr discovery.AgentError
-	if errors.As(err, &agentErr) {
-		return agentErr.Error()
+	var detail string
+	switch {
+	case errors.As(err, &diagnostic):
+		detail = diagnostic.Error()
+	case errors.As(err, &agentErr):
+		detail = agentErr.Error()
+	}
+	if detail != "" {
+		if errors.Is(err, app.ErrDockerUpdateUnknown) {
+			return app.ErrDockerUpdateUnknown.Error() + ". " + detail
+		}
+		return detail
 	}
 	var issuerErr registry.TokenOriginError
 	if errors.As(err, &issuerErr) {

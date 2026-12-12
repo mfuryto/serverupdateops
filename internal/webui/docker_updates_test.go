@@ -114,6 +114,12 @@ func TestCheckAllDockerUpdatesUsesOneSnapshotAndKeepsFailuresLocal(t *testing.T)
 		t.Fatalf("scan unavailable to the browser: %s (%v)", wire, err)
 	}
 	postUpdate(t, d, "docker-check-all", map[string]any{"target": target, "token_origin": "https://auth.example.invalid"}, http.StatusBadRequest)
+	job = postUpdate(t, d, "docker-check-all", map[string]any{"target": target, "compose_only": true}, http.StatusAccepted)
+	scan, ok = job.Result.(dockerUpdateScan)
+	if !ok || job.Error != "" || len(scan.Images) != 5 || len(scan.Checks) != 1 ||
+		scan.Checks[snapshot.Containers[0].ID].Status != "available" || transport.inspections != 2 || len(base.calls) != 0 {
+		t.Fatalf("Compose-only check did not preserve inventory and restrict registry checks: %+v", job)
+	}
 }
 
 func TestAgentImageUpdateRequiresApprovedDigest(t *testing.T) {

@@ -69,8 +69,10 @@ After signing in to the dashboard, choose the update action to start it.
   receipt reports that no Docker health check is configured. Numeric tags stay within the current major
   version. A failed health check can restore the previous image. An image
   rollback cannot reverse a data migration or restore volumes.
-  In **Containers → Compose**, choose a stack and use **Check stack for updates**.
-  Select services individually or with **Select all updatable**. If an enrolled project moved,
+  **Containers → Compose** groups services by stack and checks their images
+  when first opened for the selected server. Use **Check all stacks for updates**
+  to check again. Select services within a stack individually or with
+  **Select all updatable**. If an enrolled project moved,
   **Review project location** verifies its current files and updates the registration. **Review stack update** lists
   the exact images in execution order. The controller verifies the selected
   service plans before dispatching updates. It then updates and verifies one

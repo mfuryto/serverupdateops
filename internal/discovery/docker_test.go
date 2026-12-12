@@ -4,11 +4,27 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os/exec"
 	"strings"
 	"testing"
 
 	"github.com/mfuryto/serverupdateops/internal/agentwire"
 )
+
+func TestDockerUpdateScriptReturnsFixedDiagnostic(t *testing.T) {
+	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", dockerUpdateCommand)
+	cmd.Stdin = strings.NewReader("")
+	output, err := cmd.Output()
+	if err != nil || string(output) != "serverupdateops-docker-block-v1\tsetup\n" {
+		t.Fatalf("expected a diagnostic for incomplete setup, got %q (%v)", output, err)
+	}
+	if diagnostic := dockerUpdateDiagnostic(string(output)); diagnostic == nil || !strings.Contains(diagnostic.Error(), "prerequisites") {
+		t.Fatalf("setup diagnostic was discarded: %v", diagnostic)
+	}
+	if diagnostic := dockerUpdateDiagnostic("serverupdateops-docker-block-v1\tconfiguration\nunexpected output"); diagnostic != nil {
+		t.Fatalf("accepted unrecognized diagnostic output: %v", diagnostic)
+	}
+}
 
 func TestLargeDockerInventoryCarriesPlatformManifest(t *testing.T) {
 	records := strings.Split(dockerFixture(), "\n")

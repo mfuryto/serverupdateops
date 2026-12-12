@@ -13,6 +13,37 @@ import (
 
 var ErrDockerUpdate = errors.New("standalone Docker update requirements failed or the outcome needs reconciliation")
 
+// DockerUpdateDiagnostic carries a fixed check result, without command output
+// or details from container settings.
+type DockerUpdateDiagnostic struct{ message string }
+
+func (e DockerUpdateDiagnostic) Error() string { return e.message }
+
+func dockerUpdateDiagnostic(output string) error {
+	code, ok := strings.CutPrefix(strings.TrimSuffix(output, "\n"), "serverupdateops-docker-block-v1\t")
+	if !ok {
+		return nil
+	}
+	message := map[string]string{
+		"setup":          "Docker update prerequisites could not be checked. Verify Docker, jq, curl, flock and the host agent on the target.",
+		"lock":           "The Docker update lock could not be acquired. Check whether another update is active.",
+		"inspect":        "The original container could not be inspected. Refresh the container list and try again.",
+		"configuration":  "The container uses settings that cannot be preserved by this update workflow. Review its restart policy, ports, mounts and privileges.",
+		"network":        "The container's Docker networks could not be verified. Check the network driver, IP configuration and network attachments.",
+		"baseline":       "The original container state, image or configuration changed. Refresh and review the update again.",
+		"writable-layer": "The container has changes in its writable layer. Review those files and move persistent data into a volume or bind mount before replacing the container.",
+		"image":          "Docker could not pull or verify the approved image on the target. Check registry access and image availability on that server.",
+		"replacement":    "The replacement could not be created with the approved image and matching settings.",
+		"switch":         "The replacement failed during the switch or runtime verification.",
+		"restore":        "The original container could not be confirmed after trying to restore it.",
+		"observe":        "The running container could not be verified. Check its status and reconcile the operation.",
+	}[code]
+	if message == "" {
+		return nil
+	}
+	return DockerUpdateDiagnostic{message}
+}
+
 // Inspect and create payloads stay on the SSH target. The web client receives
 // only identity, a fingerprint and health evidence, never the container env.
 const dockerUpdateCommand = `PATH=/usr/bin:/bin:/usr/local/bin
@@ -20,6 +51,8 @@ export PATH LC_ALL=C
 unset DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG DOCKER_TLS DOCKER_TLS_VERIFY DOCKER_CERT_PATH DOCKER_API_VERSION DOCKER_CUSTOM_HEADERS
 set -euf
 umask 077
+stage=setup
+trap 'result=$?; if [ "$result" -ne 0 ]; then printf "serverupdateops-docker-block-v1\t%s\n" "$stage"; exit 0; fi' EXIT
 uid=$(id -u)
 [ "$uid" -gt 0 ]
 for field in operation name old_id old_config fingerprint plan expires image config tracking network_digest; do
@@ -27,6 +60,7 @@ for field in operation name old_id old_config fingerprint plan expires image con
 done
 docker_local() { docker --config /proc/self/fd --host unix:///var/run/docker.sock "$@"; }
 inspect() { docker_local container inspect --format '{{json .}}' -- "$1"; }
+stage=lock
 lockdir=/tmp/serverupdateops-docker-$uid
 mkdir -m 700 -- "$lockdir" 2>/dev/null || :
 [ ! -L "$lockdir" ] && [ "$(stat -c '%u:%a:%F' -- "$lockdir")" = "$uid:700:directory" ]
@@ -67,6 +101,7 @@ supported() {
 }
 # Bind endpoint settings to Docker network identities, excluding dynamically
 # allocated addresses, endpoint IDs and engine-generated DNS names.
+stage=setup
 api_version=$(docker_local version --format '{{.Server.APIVersion}}')
 api_minor=$(printf '%s\n' "$api_version" | jq -eR '
   capture("^1[.](?<minor>[0-9]{1,3})$").minor | tonumber
@@ -146,27 +181,33 @@ emit() {
   ' >/dev/null; then
     retained=true
   fi
-  printf 'serverupdateops-docker-update-v1\t'
-  printf '%s\n' "$inspected" | jq -ce --arg checksum "$value" --arg outcome "$1" --argjson retained "$retained" \
+  payload=$(printf '%s\n' "$inspected" | jq -ce --arg checksum "$value" --arg outcome "$1" --argjson retained "$retained" \
     --arg networks "$network_names" --arg net_digest "$observed_network_digest" '
     {id:.Id, name:(.Name|ltrimstr("/")), config:.Image, image:.Config.Image, state:.State.Status,
      health:(.State.Health.Status // ""), plan:(.Config.Labels["io.serverupdateops.docker.plan"] // ""),
      fingerprint:$checksum, outcome:$outcome, retained:$retained,
      networks:$networks, network_digest:$net_digest} +
     (if .ImageManifestDescriptor.Digest then {manifest:.ImageManifestDescriptor.Digest} else {} end)
-  '
+  ') || return 1
+  printf 'serverupdateops-docker-update-v1\t%s\n' "$payload"
 }
 check_original() {
+  stage=inspect
   source=$(inspect "$name") || return 1
+  stage=configuration
   supported "$source" || return 1
+  stage=network
   network_snapshot "$source" live || return 1
   if [ "$operation" = apply ]; then check_network_digest || return 1; fi
+  stage=baseline
   printf '%s\n' "$source" | jq -e --arg old "$old_id" --arg cfg "$old_config" --arg name "/$name" '
     .Name == $name and .Id == $old and .Image == $cfg and .State.Status == "running" and
     ((.State.Health.Status // "") as $health | $health == "healthy" or $health == "" or $health == "none")
   ' >/dev/null || return 1
   changed=$(docker_local container diff "$old_id") || return 1
+  stage=writable-layer
   [ -z "$changed" ] || return 1
+  stage=baseline
   if [ "$fingerprint" != "" ]; then
     value=$(fingerprint_of "$source") || return 1
     [ "$value" = "$fingerprint" ] || return 1
@@ -192,6 +233,7 @@ wait_ready() {
   return 1
 }
 if [ "$operation" = status ]; then
+  stage=observe
   inspected=$(inspect "$name")
   absent=$(printf '%s\n' "$inspected" | jq '(.State.Health.Status // "") as $health | $health == "" or $health == "none"')
   if [ "$absent" = true ]; then
@@ -209,6 +251,7 @@ if [ "$operation" = plan ]; then
   exit
 fi
 [ "$(date +%s)" -lt "$expires" ]
+stage=image
 if ! candidate_metadata=$(docker_local image inspect --format '{{json .}}' -- "$image" 2>/dev/null); then
   docker --host unix:///var/run/docker.sock image pull --quiet "$image" >/dev/null 2>&1
   candidate_metadata=$(docker_local image inspect --format '{{json .}}' -- "$image")
@@ -217,6 +260,7 @@ printf '%s\n' "$candidate_metadata" | jq -e --arg config "$config" --arg manifes
   if .Descriptor.Digest then .Descriptor.Digest == $manifest else .Id == $config end
 ' >/dev/null
 check_original
+stage=replacement
 ! inspect "$previous" >/dev/null 2>&1
 ! inspect "$candidate" >/dev/null 2>&1
 # Create while the original is still active. Docker fills defaults from the
@@ -249,6 +293,7 @@ check_active_settings() {
   check_network_digest
 }
 # Only touch containers by their exact IDs. Never remove either container.
+stage=switch
 if docker_local container stop -- "$old_id" >/dev/null &&
    docker_local container rename "$old_id" "$previous" >/dev/null &&
    docker_local container rename "$new_id" "$name" >/dev/null &&
@@ -258,6 +303,7 @@ if docker_local container stop -- "$old_id" >/dev/null &&
   exit
 fi
 # Restore the retained original if the target names can be recovered safely.
+stage=restore
 active=$(inspect "$name" 2>/dev/null | jq -r '.Id // ""')
 if [ "$active" = "$new_id" ]; then
   docker_local container stop -- "$new_id" >/dev/null
@@ -335,6 +381,9 @@ func (s SSH) RunDockerUpdate(ctx context.Context, destination, bastion, key stri
 	output, err := s.run(ctx, destination, bastion, dockerUpdateCommand, strings.Join(lines, "\n")+"\n")
 	if err != nil {
 		return DockerUpdateRuntime{}, errors.Join(ErrDockerUpdate, err)
+	}
+	if diagnostic := dockerUpdateDiagnostic(output); diagnostic != nil {
+		return DockerUpdateRuntime{}, diagnostic
 	}
 	body, ok := strings.CutPrefix(strings.TrimSuffix(output, "\n"), "serverupdateops-docker-update-v1\t")
 	var result DockerUpdateRuntime

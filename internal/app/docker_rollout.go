@@ -263,6 +263,11 @@ func (a App) finishDockerUpdate(record *DockerUpdateRecord, result discovery.Doc
 		(discovery.DockerHealthcheckAbsent(p.Baseline.Health) || result.Health == "healthy") &&
 		discovery.DockerReadyForUpdate(result.State, result.Health) && result.Fingerprint == p.Baseline.Fingerprint && sameDockerNetwork(p.Baseline, result)
 	var outcome error = ErrDockerUpdateUnknown
+	var diagnostic discovery.DockerUpdateDiagnostic
+	var agentErr discovery.AgentError
+	if errors.As(err, &diagnostic) || errors.As(err, &agentErr) {
+		outcome = errors.Join(outcome, err)
+	}
 	record.State, record.Observation = "unknown", nil
 	if err == nil && result.Valid() {
 		record.Observation = &result

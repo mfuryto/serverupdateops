@@ -95,6 +95,9 @@ th, td { padding: .62rem .58rem; border-bottom: 1px solid var(--line); vertical-
 th { color: var(--muted); background: #f5f8fa; font-size: .82rem; }
 td { overflow-wrap: anywhere; }
 td small { display: block; color: var(--muted); }
+.compose-group { background: #eaf0f4; border-top: 1px solid var(--line); padding: .7rem .65rem; }
+.compose-group h3 { margin: 0; color: var(--ink); font-size: 1rem; }
+.compose-group .action-row { margin-top: .5rem; }
 .pill { display: inline-block; padding: .14rem .45rem; border-radius: .35rem; background: #eaf0f4; color: #314961; font-weight: 700; font-size: .78rem; white-space: nowrap; }
 .pill[data-priority="critical"], .pill[data-priority="high"], .pill[data-priority="fail"] { background: #ffe7e4; color: #8d2524; }
 .pill[data-priority="medium"], .pill[data-priority="review"] { background: #fff0d1; color: #674708; }
@@ -137,7 +140,7 @@ dialog summary { cursor: pointer; font-weight: 650; }
 .operation-form label, #maintenance-confirmation label { display: grid; gap: .35rem; }
 #confirmation-apt-packages { max-height: 35vh; overflow-y: auto; overflow-wrap: anywhere; }
 #confirmation-compose-services { max-height: 35vh; overflow-y: auto; overflow-wrap: anywhere; }
-#compose-stack-selection { align-items: center; }
+.compose-group .action-row { align-items: center; }
 #compose-stack-receipts { overflow-wrap: anywhere; }
 #confirmation-effect, #docker-candidate-evidence dd { overflow-wrap: anywhere; }
 .operation-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: .75rem; margin: .85rem 0; }

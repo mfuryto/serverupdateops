@@ -57,6 +57,7 @@ func (d *dashboard) prepareDockerUpdates(w http.ResponseWriter, r *http.Request,
 		*operationPasswords
 		Target      app.PlanTarget `json:"target"`
 		Project     string         `json:"project,omitempty"`
+		ComposeOnly bool           `json:"compose_only,omitempty"`
 		Container   string         `json:"container,omitempty"`
 		Image       string         `json:"image,omitempty"`
 		TokenOrigin string         `json:"token_origin,omitempty"`
@@ -71,6 +72,10 @@ func (d *dashboard) prepareDockerUpdates(w http.ResponseWriter, r *http.Request,
 	}
 	if input.Project != "" && (action != "docker-check-all" || len(input.Project) > 63) {
 		http.Error(w, "Select a Compose project for a stack update check.", http.StatusBadRequest)
+		return nil, false
+	}
+	if input.ComposeOnly && (action != "docker-check-all" || input.Project != "") {
+		http.Error(w, "Select either all Compose projects or one project for the update check.", http.StatusBadRequest)
 		return nil, false
 	}
 	var ref registry.Reference
@@ -129,17 +134,18 @@ func (d *dashboard) prepareDockerUpdates(w http.ResponseWriter, r *http.Request,
 				return nil, err
 			}
 			inventory.Agent = agent
-			if input.Project == "" {
+			if input.Project == "" && !input.ComposeOnly {
 				return checkAllDockerUpdates(ctx, inventory, snapshot, resolver), nil
 			}
 			scoped := inventory
 			scoped.Images = nil
 			for _, row := range inventory.Images {
-				if row.Container.ComposeProject == input.Project {
+				if row.Container.ComposeProject == input.Project ||
+					(input.ComposeOnly && row.Container.ComposeProject != "") {
 					scoped.Images = append(scoped.Images, row)
 				}
 			}
-			if len(scoped.Images) == 0 {
+			if input.Project != "" && len(scoped.Images) == 0 {
 				return nil, errComposeStackMembership
 			}
 			result := checkAllDockerUpdates(ctx, scoped, snapshot, resolver)

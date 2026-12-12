@@ -62,9 +62,9 @@ func TestAgentDockerInventoryRestoresPrivateComposePaths(t *testing.T) {
 	}
 	id := snapshot.Containers[0].ID
 	const directory = "/srv/fixture"
-	const file = directory + "/compose.yaml"
+	const file = directory + "/docker-compose.yml"
 	encoded, err := json.Marshal(AgentDockerInventory{DockerSnapshot: snapshot,
-		ComposePaths: map[string]AgentComposeFiles{id: {Directory: directory, Files: []string{file}}}})
+		ComposePaths: map[string]AgentComposeFiles{id: {Directory: directory, Files: []string{"docker-compose.yml"}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,6 +79,30 @@ func TestAgentDockerInventoryRestoresPrivateComposePaths(t *testing.T) {
 	public, err := json.Marshal(decoded)
 	if err != nil || strings.Contains(string(public), directory) {
 		t.Fatalf("Compose paths escaped into public inventory: %v", err)
+	}
+}
+
+func TestDockerInventoryResolvesRelativeComposeLabels(t *testing.T) {
+	const directory = "/srv/nginx"
+	for _, tc := range []struct{ label, want string }{
+		{"docker-compose.yml", directory + "/docker-compose.yml"},
+		{"./docker-compose.yml," + directory + "/overrides/proxy.yml", directory + "/docker-compose.yml," + directory + "/overrides/proxy.yml"},
+		{"-", "-"},
+		{"../unrelated.yml", "../unrelated.yml"},
+		{"nested/../docker-compose.yml", "nested/../docker-compose.yml"},
+		{"docker-compose.yml,/srv/unrelated.yml", "docker-compose.yml,/srv/unrelated.yml"},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			fixture := strings.Replace(dockerFixture(), `"compose_service":"web"`, fmt.Sprintf(
+				`"compose_service":"web","compose_directory":%q,"compose_files":%q`, directory, tc.label), 1)
+			snapshot, err := parseDocker(fixture)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := snapshot.Containers[0].ComposeFiles; got != tc.want {
+				t.Fatalf("Compose file label = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

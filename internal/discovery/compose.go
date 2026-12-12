@@ -56,6 +56,29 @@ func ValidComposeDirectory(directory string) bool {
 	return composePathPattern.MatchString(directory) && path.Clean(directory) != "/"
 }
 
+// Older Compose versions can record file names relative to the working directory.
+func normalizeComposeFileLabels(directory, labels string) string {
+	if !ValidComposeDirectory(directory) || path.Clean(directory) != directory {
+		return labels
+	}
+	files := strings.Split(labels, ",")
+	for i, file := range files {
+		if path.IsAbs(file) {
+			continue
+		}
+		relative := strings.TrimPrefix(file, "./")
+		if relative == "" || relative == "-" || relative == "." || relative == ".." ||
+			strings.HasPrefix(relative, "../") || path.IsAbs(relative) || path.Clean(relative) != relative {
+			return labels
+		}
+		files[i] = path.Join(directory, relative)
+	}
+	if !ValidComposePaths(directory, files) {
+		return labels
+	}
+	return strings.Join(files, ",")
+}
+
 func (s SSH) InspectComposeFiles(ctx context.Context, destination, bastion, directory string, files []string) (ComposeFiles, error) {
 	if !ValidComposePaths(directory, files) {
 		return ComposeFiles{}, ErrComposeFiles

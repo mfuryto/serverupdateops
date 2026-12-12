@@ -190,7 +190,8 @@ func parseDocker(output string) (DockerSnapshot, error) {
 				return DockerSnapshot{}, ErrDockerData
 			}
 			container := record.DockerContainer
-			container.ComposeDirectory, container.ComposeFiles = record.Directory, record.Files
+			container.ComposeDirectory = record.Directory
+			container.ComposeFiles = normalizeComposeFileLabels(record.Directory, record.Files)
 			containers[container.ID] = true
 			container.Name = strings.TrimPrefix(container.Name, "/")
 			snapshot.Containers = append(snapshot.Containers, container)

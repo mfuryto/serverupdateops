@@ -133,7 +133,7 @@ func (result AgentDockerInventory) snapshot() DockerSnapshot {
 		container := &result.Containers[i]
 		paths := result.ComposePaths[container.ID]
 		container.ComposeDirectory = paths.Directory
-		container.ComposeFiles = strings.Join(paths.Files, ",")
+		container.ComposeFiles = normalizeComposeFileLabels(paths.Directory, strings.Join(paths.Files, ","))
 	}
 	return result.DockerSnapshot
 }

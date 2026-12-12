@@ -11,8 +11,9 @@
   <header class="top">
     <span class="brand">ServerUpdateOps</span>
     <nav id="workspace-nav" class="workspace-nav" aria-label="Workspace" hidden>
-      <button id="show-assessment" type="button" aria-pressed="true">Assessment</button>
-      <button id="show-maintenance" type="button" aria-pressed="false">Updates</button>
+      <button id="show-assessment" type="button" aria-pressed="true">Overview</button>
+      <button id="show-maintenance" type="button" aria-pressed="false">Packages</button>
+      <button id="show-containers" type="button" aria-pressed="false">Containers</button>
     </nav>
     <button id="sign-out" class="secondary" type="button" hidden>Sign out</button>
   </header>
@@ -125,19 +126,19 @@
       <section id="maintenance-page" hidden aria-labelledby="maintenance-title">
         <div class="detail-header">
           <div>
-            <h1 id="maintenance-title" tabindex="-1">Updates</h1>
+            <h1 id="maintenance-title" tabindex="-1">Packages</h1>
             <p id="maintenance-host" class="muted"></p>
           </div>
           <div class="dialog-actions">
             <button id="open-host-agent" class="secondary" type="button" aria-haspopup="dialog" aria-controls="host-agent-dialog" hidden>Host agent</button>
-            <button id="last-update-operation" class="secondary" type="button" hidden>Last operation</button>
+            <button id="open-update-history" class="secondary" type="button" aria-haspopup="dialog" aria-controls="update-history-dialog" disabled>History</button>
           </div>
         </div>
-        <nav id="update-workflows" class="update-workflows" aria-label="Update type">
-          <button id="open-apt-updates" type="button" data-workflow="apt" aria-pressed="true">APT packages</button>
-          <button id="open-docker-updates" type="button" data-workflow="docker" aria-pressed="false">Docker containers</button>
-          <button id="open-compose-updates" type="button" data-workflow="compose" aria-pressed="false">Compose services</button>
-          <button id="open-vulnerability-data" type="button" data-workflow="vendor" aria-pressed="false">Vulnerability data</button>
+        <nav id="update-workflows" class="update-workflows" aria-label="Package views">
+          <button id="open-apt-updates" type="button" data-workflow="apt" data-area="packages" aria-pressed="true">Package updates</button>
+          <button id="open-vulnerability-data" type="button" data-workflow="vendor" data-area="packages" aria-pressed="false">Vulnerability data</button>
+          <button id="open-docker-updates" type="button" data-workflow="docker" data-area="containers" aria-pressed="false" hidden>Docker</button>
+          <button id="open-compose-updates" type="button" data-workflow="compose" data-area="containers" aria-pressed="false" hidden>Compose</button>
         </nav>
         <nav id="update-views" class="update-views" aria-label="Update steps">
           <button type="button" data-update-view="packages" aria-pressed="true">Available updates</button>
@@ -188,12 +189,6 @@
                 <button id="review-apt-required" class="secondary" type="button" hidden>Include required updates in selection</button>
               </details>
               <p id="apt-agent-installed-at" class="muted" hidden></p>
-              <div id="apt-agent-installed" class="table-scroll" tabindex="0" aria-label="Verified installed packages" hidden>
-                <table>
-                  <thead><tr><th scope="col">Package</th><th scope="col">Previous version</th><th scope="col">Verified installed version</th></tr></thead>
-                  <tbody id="apt-agent-installed-list"></tbody>
-                </table>
-              </div>
             </div>
             <p id="apt-updates-status" class="muted" role="status" hidden></p>
             <p id="apt-updates-evidence" class="muted" hidden></p>
@@ -243,10 +238,8 @@
             </div>
             <p id="docker-images-status" class="muted" role="status" hidden></p>
             <p id="docker-scan-status" class="muted" role="status" hidden></p>
-            <div id="docker-agent-receipt" hidden></div>
             <section id="compose-stack-result" class="review" aria-labelledby="compose-stack-result-title" hidden>
               <h3 id="compose-stack-result-title"></h3>
-              <ul id="compose-stack-receipts"></ul>
             </section>
             <div id="docker-access-panel" hidden>
               <p id="docker-access-status" role="status"></p>
@@ -311,10 +304,8 @@
               <button id="reconcile-docker-rollout" type="button" class="secondary">Check rollout status</button>
             </div>
             <details>
-              <summary>Container tools and history</summary>
+              <summary>Inventory tools</summary>
               <button id="list-docker-images" class="secondary" type="button">Load inventory only</button>
-              <button id="load-docker-history" class="secondary" type="button">Load history</button>
-              <ul id="docker-history" class="history"></ul>
             </details>
           </section>
 
@@ -407,7 +398,6 @@
               </label>
               <button type="submit" class="secondary">Open status</button>
             </form>
-            <ul id="rollout-history" class="history"></ul>
             <div id="rollout-review" hidden></div>
             <div id="rollout-actions" class="action-row" hidden>
               <button id="reconcile-rollout" type="button" class="secondary">Reconcile</button>
@@ -529,10 +519,48 @@
       <button class="secondary" type="button" data-field="remove">Remove credentials</button>
     </fieldset>
   </template>
+  <dialog id="update-history-dialog" aria-labelledby="update-history-title">
+    <h2 id="update-history-title">Update history</h2>
+    <p id="update-history-host" class="muted"></p>
+    <p id="update-history-status" class="notice" role="status" hidden></p>
+    <div class="action-row">
+      <button id="last-update-operation" class="secondary" type="button" hidden>Last dashboard operation</button>
+    </div>
+    <details id="apt-agent-installed" hidden>
+      <summary id="apt-agent-installed-summary">Verified installed packages</summary>
+      <div class="table-scroll" tabindex="0" aria-label="Verified installed packages">
+        <table>
+          <thead><tr><th scope="col">Package</th><th scope="col">Previous version</th><th scope="col">Verified installed version</th></tr></thead>
+          <tbody id="apt-agent-installed-list"></tbody>
+        </table>
+      </div>
+    </details>
+    <details id="apt-skipped-packages" hidden>
+      <summary id="apt-skipped-summary">Skipped packages</summary>
+      <ul id="apt-skipped-list"></ul>
+    </details>
+    <div id="docker-agent-receipt" hidden></div>
+    <details id="compose-stack-history" hidden>
+      <summary>Service update receipts</summary>
+      <ul id="compose-stack-receipts"></ul>
+    </details>
+    <details id="rollout-history-panel" hidden>
+      <summary id="rollout-history-summary">Rollout history</summary>
+      <ul id="rollout-history" class="history" tabindex="0" aria-label="Rollout records"></ul>
+    </details>
+    <details id="docker-history-panel" hidden>
+      <summary id="docker-history-summary">Docker rollout history</summary>
+      <ul id="docker-history" class="history" tabindex="0" aria-label="Docker rollout records"></ul>
+    </details>
+    <form method="dialog" class="host-agent-close">
+      <button class="secondary" type="submit" autofocus>Close</button>
+    </form>
+  </dialog>
   <dialog id="host-agent-dialog" aria-labelledby="host-agent-title">
     <h2 id="host-agent-title">Host agent</h2>
     <p id="host-agent-status" class="muted" role="status"></p>
     <div class="action-row">
+      <button id="check-host-agent" class="secondary" type="button">Check agent status</button>
       <button id="install-host-agent" class="primary" type="button">Install agent</button>
       <button id="reenroll-host-agent" class="secondary" type="button" hidden>Re-enroll existing agent</button>
       <button id="agent-latest" class="secondary" type="button" hidden>Last agent update</button>

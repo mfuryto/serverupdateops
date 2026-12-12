@@ -76,7 +76,7 @@ key authenticated through the configured OpenSSH known-hosts files. The
 workspace header stays visible while the inventory and the selected view
 scroll independently.
 
-If **Assessment** reports missing or stale vendor data, use **Fetch vendor
+If **Overview** reports missing or stale vendor data, use **Fetch vendor
 data and reassess**. The dashboard detects the release, refreshes that
 release's feed on the workstation and reruns the assessment. Kernel settings
 that the SSH account cannot read remain unverified.
@@ -89,6 +89,23 @@ and separately rechecks the advisory against the installed package. Without
 an agent, use the APT plan on the same screen. Coverage here is limited to
 Debian and Ubuntu packages recorded by dpkg. Container images and software
 installed outside the OS package database have separate update paths.
+
+Select a server in Inventory. Use **Overview** for SSH checks, findings and
+configuration evidence. Use **Packages** for APT updates and vulnerability
+data, or **Containers** for Docker and Compose. **Check for fix** in a finding
+opens the corresponding package review.
+
+The **Host agent** button in **Packages** and **Containers** shows whether
+the server's agent matches the binary supplied with this client. Open it and choose **Check
+agent status** to check again. A matching wire protocol alone does not
+identify the installed build. The check uses the authenticated agent
+connection and compares the installed binary checksum with the appropriate
+local binary for the server's CPU. If the builds differ, **Update agent**
+installs the one supplied with this client after you confirm the action.
+
+Last-update summaries and progress stay visible in **Packages** and
+**Containers**. Open **History** to review installed package versions, container and stack receipts,
+or stored rollout records for the selected server.
 
 ### Save server passwords in the Linux keyring
 
@@ -114,7 +131,7 @@ ask you to unlock it. Review and explicitly start maintenance in the browser.
 ### Use passwords for one operation
 
 Enable **Use passwords for remote actions** in Inventory. Select a server and
-choose **Test SSH**, **Run assessment**, or an action in **Updates**. Review
+choose **Test SSH**, **Run assessment**, or an action in **Packages** or **Containers**. Review
 the destination and bastion shown in the prompt before entering the SSH
 password. Leave it blank to use the configured key or certificate. Password
 login requires OpenSSH password authentication on the destination. Bastions
@@ -136,12 +153,12 @@ remembered passwords** to clear them early. A rejected password is discarded
 when the operation identifies which credential failed.
 The temporary password flow keeps credentials in memory. The optional
 persistent flow stores passwords through the Linux keyring. Inventory, plans,
-rollout history, browser storage and logs contain no server passwords. Use a trusted local OS account and browser
-profile, and enroll the target's SSH host key through a trusted channel before
+rollout history, browser storage and logs contain no server passwords. Use
+a trusted local OS account and browser profile, and enroll the target's SSH host key through a trusted channel before
 using a password.
 
 Package matching uses the cached official vendor snapshot. Select a server
-and open **Updates → Vulnerability data**. The dashboard identifies its
+and open **Packages → Vulnerability data**. The dashboard identifies its
 distribution, version and release codename over SSH. **Fetch data and assess**
 checks the release again, refreshes its official vendor snapshot and assesses
 the same server. Use **View assessment** to open the findings. Unsupported
@@ -157,13 +174,13 @@ describes a vendor fix, and available APT candidates require a separate
 
 ## Update packages with the host agent
 
-Select the server and open **Host agent** at the top of **Updates**. Choose
+Select the server and open **Host agent** at the top of **Packages**. Choose
 **Install agent** or **Update agent** and review the route before granting
 sudo. **Last agent update** shows the most recent receipt or reconciliation
 status. See [host agent enrollment](host-agent.md) for target prerequisites,
 mixed-architecture setup and re-enrollment.
 
-Under **Updates → APT packages**, choose **Refresh package lists** for a
+Under **Packages → Package updates**, choose **Refresh package lists** for a
 fresh view or **Check cached package updates** to inspect existing indexes.
 Select packages individually or choose **Select all candidates** to select
 the complete list. Choose **Update selected packages** to start the reviewed
@@ -180,7 +197,7 @@ the [scoped installer, signing key and sudo rule](apt-helper-installation.md)
 through your existing configuration management or image build. Subsequent
 helper installations and updates can run from the browser.
 
-Select an enrolled server and open **Updates → APT packages → APT helper**. Select the signed bundle, enter the independently verified
+Select an enrolled server and open **Packages → Package updates → APT helper**. Select the signed bundle, enter the independently verified
 Ed25519 SSH host public key, review the route and sequence, and confirm the
 full digest. If the installer requires a sudo
 password, enable **Use passwords for remote actions**. The dashboard reads
@@ -189,7 +206,7 @@ reporting success. A helper installation does not authorize a package update.
 
 ## Check Docker images
 
-In **Updates → Docker containers** or **Compose services**, choose **Check for
+In **Containers → Docker** or **Compose**, choose **Check for
 updates**. Use **Container tools and history → Load inventory only** to list
 containers with no registry comparison. For direct SSH without the host agent,
 choose **Set up Docker access** if the SSH account lacks system socket access.
@@ -220,8 +237,8 @@ platform digest when it finds no newer candidate or when the tag is floating.
 Open the advanced controls to compare another reference or set a trusted
 registry token issuer. The result reports any limits on the tag search.
 **Check for updates** checks Docker and Compose containers on the selected
-host. Standalone containers appear under **Docker containers** and Compose
-containers under **Compose services**. Use **Updates available** to limit the
+host. Standalone containers appear under **Docker**, and Compose services
+appear under **Compose**. Use **Updates available** to limit the
 table to confirmed candidates. Select **Review update** to review the exact
 digest and approve a replacement. A failed or incomplete check is shown next
 to the affected container. Images known
@@ -232,7 +249,7 @@ Docker Hub uses its official token issuer automatically. With an enrolled
 agent, the candidate's tag, platform and exact digest appear before you
 approve the update. The receipt shows the resulting image and health.
 
-In **Compose services**, choose a stack and select the services to update
+In **Containers → Compose**, choose a stack and select the services to update
 individually or use **Select all updatable**. **Review stack update** shows
 the order and exact digests. Later services wait for verification of the
 preceding one. A failure stops the remaining selection. The result shows an
@@ -281,7 +298,7 @@ migration and backup procedures.
 
 ## Plan and execute CLI-style rollouts in the browser
 
-Under **Updates → APT packages → Available updates**, select a server and
+Under **Packages → Package updates → Available updates**, select a server and
 choose **Check cached package updates**. This lists newer versions from that server's local APT indexes,
 including packages without a matching advisory. **Plan update** opens the plan
 form in **Plans**. Use **Rollouts** to review and start the ordered rollout or
@@ -329,7 +346,7 @@ state. **Sign out** revokes the remembered credential. Remembering a new
 browser replaces the previous one. Use a trusted, private browser profile.
 
 The HTTP listener accepts only its literal loopback host and port.
-POST requests require the matching browser origin, a valid code and a bounded
+POST requests require the matching browser origin, a valid credential and a bounded
 JSON body. Reviewed plans and helper installation require confirmation of
 the exact reference. Agent updates require the operator to start the
 selected action. Registration uses the same local

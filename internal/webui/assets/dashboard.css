@@ -28,7 +28,6 @@ button:disabled { cursor: default; opacity: .56; }
 :focus-visible { outline: 3px solid #147bc3; outline-offset: 3px; }
 .top { display: flex; justify-content: space-between; align-items: center; min-height: 60px; padding: .65rem clamp(1rem, 4vw, 3rem); background: #142639; color: #f5f9fc; gap: .8rem; }
 .brand { font-size: 1.09rem; font-weight: 750; letter-spacing: -.02em; }
-.mode { font-size: .82rem; color: #c9e8df; }
 .panel { background: #fff; border: 1px solid var(--line); border-radius: .8rem; padding: clamp(1rem, 2.5vw, 1.6rem); }
 .unlock { max-width: 31rem; margin: clamp(2rem, 11vh, 7rem) auto; width: calc(100% - 2rem); }
 .unlock p { margin-top: .7rem; color: var(--muted); }
@@ -89,6 +88,7 @@ td small { display: block; color: var(--muted); }
 .pill[data-priority="pass"] { background: #def1e9; color: #075642; }
 #configuration-view, #findings-empty { margin-top: .65rem; }
 dialog { width: min(30rem, calc(100% - 2rem)); max-height: calc(100% - 2rem); border: 1px solid var(--line); border-radius: .8rem; padding: 1.4rem; color: var(--ink); }
+#update-history-dialog { width: min(48rem, calc(100% - 2rem)); }
 dialog::backdrop { background: #14263980; }
 dialog > p { margin: .45rem 0 1rem; }
 dialog form, .host-options { display: grid; gap: .5rem; }
@@ -145,7 +145,8 @@ dialog summary { cursor: pointer; font-weight: 650; }
 .review pre { padding: .7rem; overflow: auto; max-height: 26rem; background: #f3f7f9; font-size: .85rem; }
 .review details { margin: .6rem 0; }
 .review li { margin-bottom: .4rem; }
-.history { list-style: none; padding: 0; display: grid; gap: .4rem; }
+.history { list-style: none; padding: 0; display: grid; gap: .4rem; max-height: 18rem; overflow-y: auto; }
+#apt-agent-installed .table-scroll, #apt-skipped-list { max-height: 18rem; overflow-y: auto; }
 .history button { text-align: left; white-space: normal; }
 #confirmation-digest { display: block; margin: .25rem 0 .55rem; }
 #deploy-apt { margin-top: .7rem; }

@@ -30,6 +30,8 @@ import { initializeMaintenance } from "/maintenance.js";
       byID("show-assessment").click();
       drawReport(report);
     }
+  }, (area) => {
+    if (!byID("maintenance-page").hidden) setWorkspaceArea(area);
   });
 
   const passwordActions = new Set([
@@ -197,7 +199,7 @@ import { initializeMaintenance } from "/maintenance.js";
     show("forget-passwords", remembered.size > 0);
   }
 
-  async function request(path, body, targetIDs) {
+  async function request(path, body, targetIDs, {promptPasswords = true} = {}) {
     const headers = {Authorization: "Bearer " + code};
     if (body) headers["Content-Type"] = "application/json";
     const action = path.split("/").at(-1);
@@ -210,7 +212,7 @@ import { initializeMaintenance } from "/maintenance.js";
       if (choices.some((host) => !host)) throw new Error("Refresh the inventory and review the operation's server routes.");
       const sudo = sudoActions.has(action);
       const forced = action === "docker-access-grant" || action === "agent-install" || action === "agent-reenroll";
-      if (choices.length && (forced || byID("use-passwords").checked)) {
+      if (choices.length && (forced || (promptPasswords && byID("use-passwords").checked))) {
         credentials = await collectPasswords(choices, sudo);
       } else if (ids) {
         credentials = passwordEntries(choices, sudo);
@@ -649,21 +651,26 @@ import { initializeMaintenance } from "/maintenance.js";
     byID(id).focus({preventScroll: true});
   }
 
-  function openMaintenance(resume) {
-    show("assessment-page", false);
-    show("maintenance-page", true);
-    byID("show-assessment").setAttribute("aria-pressed", "false");
-    byID("show-maintenance").setAttribute("aria-pressed", "true");
+  function setWorkspaceArea(area) {
+    const overview = area === "overview";
+    show("assessment-page", overview);
+    show("maintenance-page", !overview);
+    byID("show-assessment").setAttribute("aria-pressed", String(overview));
+    byID("show-maintenance").setAttribute("aria-pressed", String(area === "packages"));
+    byID("show-containers").setAttribute("aria-pressed", String(area === "containers"));
+  }
+
+  function openMaintenance(resume, area = "packages") {
+    setWorkspaceArea(area);
+    maintenance.openArea(area);
     focusViewTitle("maintenance-title");
-    if (resume) maintenance.resume();
+    if (resume) maintenance.resume().then(() => maintenance.checkHostAgent());
   }
   byID("show-maintenance").addEventListener("click", () => openMaintenance(true));
+  byID("show-containers").addEventListener("click", () => openMaintenance(true, "containers"));
 
   byID("show-assessment").addEventListener("click", () => {
-    show("maintenance-page", false);
-    show("assessment-page", true);
-    byID("show-assessment").setAttribute("aria-pressed", "true");
-    byID("show-maintenance").setAttribute("aria-pressed", "false");
+    setWorkspaceArea("overview");
     focusViewTitle("host-title");
   });
 

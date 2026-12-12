@@ -17,6 +17,7 @@ import (
 type agentUpdateResult struct {
 	Target     app.PlanTarget         `json:"target"`
 	State      string                 `json:"state"`
+	Build      string                 `json:"build,omitempty"`
 	Detail     string                 `json:"detail,omitempty"`
 	Receipt    any                    `json:"receipt,omitempty"`
 	Image      string                 `json:"image,omitempty"`
@@ -127,7 +128,21 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 		case "agent-install", "agent-reenroll", "agent-state":
 			var version string
 			err := client.Call(ctx, "ping", nil, &version)
-			if (err != nil || version != agentwire.ProtocolV11) && install {
+			if err == nil && version == agentwire.ProtocolV11 && !reenroll {
+				matches, matchErr := ssh.HostAgentMatches(ctx, host.Destination, host.Bastion, key)
+				switch {
+				case matchErr != nil:
+					result.Build = "unverified"
+					result.Detail = updateError(matchErr)
+				case matches:
+					result.Build = "current"
+				default:
+					result.Build = "different"
+				}
+			} else if err == nil && supportedAgent(version) {
+				result.Build = "older"
+			}
+			if install && (result.Build != "current" || reenroll) {
 				bootstrap := ssh.InstallHostAgent
 				if reenroll {
 					bootstrap = ssh.ReenrollHostAgent
@@ -136,6 +151,10 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 					return nil, err
 				}
 				err = client.Call(ctx, "ping", nil, &version)
+				if err == nil && version == agentwire.ProtocolV11 {
+					// Bootstrap verified the exact binary checksum before replacement.
+					result.Build, result.Detail = "current", ""
+				}
 			}
 			if err != nil {
 				return nil, err

@@ -52,6 +52,7 @@ import { initializeMaintenance } from "/maintenance.js";
   const remembered = new Map();
   const passwordAttempts = new Map();
   const rejectedSavedSudo = new Set();
+  const rootRoute = (host) => host.destination.startsWith("root@");
   const routeKey = (host) => JSON.stringify([host.id, host.destination, host.bastion || "", host.registration || "", host.host_key || ""]);
   const credentialRoute = (host) => ({
     host_id: host.id, destination: host.destination, bastion: host.bastion || "",
@@ -93,7 +94,7 @@ import { initializeMaintenance } from "/maintenance.js";
       field(row, "ssh").value = "";
       field(row, "sudo").value = "";
       field(row, "ssh-label").hidden = availablePassword(host, "ssh");
-      const showSudo = sudo && !availablePassword(host, "sudo");
+      const showSudo = sudo && !rootRoute(host) && !availablePassword(host, "sudo");
       field(row, "sudo-label").hidden = !showSudo;
       field(row, "save-sudo-label").hidden = !showSudo;
       field(row, "save-sudo").checked = false;
@@ -115,10 +116,11 @@ import { initializeMaintenance } from "/maintenance.js";
     for (const host of choices) {
       const roles = overrides.get(host.id) || remembered.get(routeKey(host));
       const ssh = roles?.ssh || "";
-      const elevation = sudo ? roles?.sudo || "" : "";
+      const needsSudo = sudo && !rootRoute(host);
+      const elevation = needsSudo ? roles?.sudo || "" : "";
       const saved = keyringRoles(host);
       const savedSSH = !ssh && Boolean(saved.ssh);
-      const savedSudo = sudo && !elevation && Boolean(saved.sudo) && !rejectedSavedSudo.has(routeKey(host));
+      const savedSudo = needsSudo && !elevation && Boolean(saved.sudo) && !rejectedSavedSudo.has(routeKey(host));
       if (ssh || elevation || savedSSH || savedSudo) entries.set(route(host), {
         ...credentialRoute(host), ssh_password: ssh, sudo_password: elevation,
         saved_ssh: savedSSH, saved_sudo: savedSudo,
@@ -129,7 +131,7 @@ import { initializeMaintenance } from "/maintenance.js";
 
   function collectPasswords(choices, sudo) {
     const missing = choices.filter((host) => {
-      return (sudo && !availablePassword(host, "sudo")) ||
+      return (sudo && !rootRoute(host) && !availablePassword(host, "sudo")) ||
         (!availablePassword(host, "ssh") && !keyringRoles(host).sudo);
     });
     if (!missing.length) return Promise.resolve(passwordEntries(choices, sudo));
@@ -182,7 +184,7 @@ import { initializeMaintenance } from "/maintenance.js";
       used.add(route(host));
       const known = remembered.get(routeKey(host));
       const roles = {ssh: known?.ssh ?? field(row, "ssh").value, sudo: known?.sudo};
-      if (sudo) roles.sudo = rejectedSavedSudo.has(routeKey(host))
+      if (sudo && !rootRoute(host)) roles.sudo = rejectedSavedSudo.has(routeKey(host))
         ? field(row, "sudo").value : known?.sudo ?? field(row, "sudo").value;
       overrides.set(host.id, roles);
       if (sudo && field(row, "save-sudo").checked && roles.sudo) toSave.push({row, host, roles});
@@ -252,7 +254,7 @@ import { initializeMaintenance } from "/maintenance.js";
       const ids = targetIDs || (id ? [id] : undefined);
       const choices = ids ? [...new Set(ids)].map((id) => hosts.find((host) => host.id === id)) : hosts.slice();
       if (choices.some((host) => !host)) throw new Error("Refresh the inventory and review the operation's server routes.");
-      const sudo = sudoActions.has(action);
+      const sudo = sudoActions.has(action) && choices.some((host) => !rootRoute(host));
       singleTarget = Boolean(ids && choices.length === 1);
       const forced = action === "docker-access-grant" || action === "agent-install" || action === "agent-reenroll" ||
         (sudo && choices.some((host) => rejectedSavedSudo.has(routeKey(host))));
@@ -497,6 +499,8 @@ import { initializeMaintenance } from "/maintenance.js";
     show("forget-keyring", Boolean(saved.ssh || saved.sudo));
     byID("keyring-ssh").placeholder = saved.ssh ? "Saved in Linux keyring" : "";
     byID("keyring-sudo").placeholder = saved.sudo ? "Saved in Linux keyring" : "";
+    show("keyring-sudo-label", !rootRoute(host));
+    show("keyring-sudo", !rootRoute(host));
     notice("keyring-status", "");
   }
 

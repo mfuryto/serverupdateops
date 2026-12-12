@@ -395,6 +395,54 @@ func verifyVMHostAgent(t *testing.T, ctx, passwordContext context.Context, ssh d
 		}
 	}
 	t.Log("verified two consecutive signed APT updates with separate durable receipts")
+	verifyVMRootAgent(t, ctx, ssh)
+}
+
+func verifyVMRootAgent(t *testing.T, ctx context.Context, ssh discovery.SSH) {
+	t.Helper()
+	const destination = "root@fixture-vm"
+	key := os.Getenv("SERVERUPDATEOPS_VM_HOST_KEY")
+	if facts, err := ssh.Discover(ctx, destination, ""); err != nil || facts.OSID == "" {
+		t.Fatalf("discover over explicit root SSH: %+v (%v)", facts, err)
+	}
+	// This is the disposable test guest. Move the earlier sudo-agent
+	// enrollment out of the way before testing a fresh root enrollment.
+	command := exec.CommandContext(ctx, "ssh", "-n", "-F", ssh.ConfigFile, "-o", "StrictHostKeyChecking=yes", "--", destination,
+		"set -e; mv /etc/sudoers.d/serverupdateops-agent /var/lib/serverupdateops-fixture-sudo-rule; "+
+			"mv /var/lib/serverupdateops-agent /var/lib/serverupdateops-fixture-agent-state; "+
+			"mv /usr/libexec/serverupdateops-agent /usr/libexec/serverupdateops-fixture-old-agent")
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("prepare isolated root enrollment: %v (%s)", err, output)
+	}
+	file, err := os.Open(os.Getenv("SERVERUPDATEOPS_VM_AGENT"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	secret := strings.Repeat("d", 64)
+	if err := ssh.InstallHostAgentBinary(ctx, destination, "", key, secret, file); err != nil {
+		t.Fatalf("install host agent over pinned root SSH: %v", err)
+	}
+	client := discovery.AgentClient{SSH: ssh, Destination: destination, HostKey: key, Key: secret}
+	var protocol string
+	if err := client.Call(ctx, "ping", nil, &protocol); err != nil || protocol != agentwire.ProtocolV12 {
+		t.Fatalf("authenticate the direct-root agent RPC: %q (%v)", protocol, err)
+	}
+	if _, err := client.ListAPTUpdates(ctx, destination, ""); err != nil {
+		t.Fatalf("read APT updates over the direct-root route: %v", err)
+	}
+	var aptResult struct {
+		State string `json:"state"`
+	}
+	if err := client.Call(ctx, "apt-refresh", nil, &aptResult); err != nil || aptResult.State != "refreshed" {
+		t.Fatalf("refresh the isolated APT source over the direct-root agent: %+v (%v)", aptResult, err)
+	}
+	command = exec.CommandContext(ctx, "ssh", "-n", "-F", ssh.ConfigFile, "-o", "StrictHostKeyChecking=yes", "--", destination,
+		`test ! -e /etc/sudoers.d/serverupdateops-agent && test "$(cat /var/lib/serverupdateops-agent/operator)" = root`)
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("root enrollment wrote a sudo rule or recorded the wrong operator: %v (%s)", err, output)
+	}
+	t.Log("verified read-only probes, pinned agent installation and authenticated RPC over an existing root SSH route without a sudo rule")
 }
 
 func verifyVMDockerAccess(t *testing.T, ctx, passwordContext context.Context, ssh discovery.SSH) {

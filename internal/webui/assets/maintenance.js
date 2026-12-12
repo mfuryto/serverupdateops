@@ -1031,9 +1031,11 @@ export function initializeMaintenance(request, showAssessment, showArea) {
   $("install-host-agent").addEventListener("click", () => {
     if (!host || busy) return;
     hostAgentDialog.close();
-    startAgentAction("agent-install", {}, agentReady ? "Update host agent" : "Install host agent",
-      "Use administrator sudo on " + host.id + " (" + host.destination +
-      ") to install the agent build supplied with this client and authorize its fixed update command.");
+    const route = host.id + " (" + host.destination + ")";
+    const effect = host.destination.startsWith("root@")
+      ? "Use the existing root SSH login on " + route + " to install the current agent and enroll its fixed update command."
+      : "Use administrator sudo on " + route + " to install the current agent and authorize its fixed update command.";
+    startAgentAction("agent-install", {}, agentReady ? "Update host agent" : "Install host agent", effect);
   });
   $("reenroll-host-agent").addEventListener("click", () => {
     if (!host?.registration || busy) return;

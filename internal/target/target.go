@@ -40,3 +40,9 @@ func SplitDestination(destination string) (user, host string) {
 	}
 	return "", destination
 }
+
+// ExplicitRoot reports whether inventory explicitly selects the root login.
+func ExplicitRoot(destination string) bool {
+	user, _ := SplitDestination(destination)
+	return user == "root"
+}

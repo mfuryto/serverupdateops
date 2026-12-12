@@ -107,3 +107,18 @@ func TestDiscoverReadsOptionalReleaseCodename(t *testing.T) {
 		}
 	}
 }
+
+func TestRootProbeRequiresExplicitLoginAndClosedCommand(t *testing.T) {
+	rootProbe := rootReadOnlyProbe("root@fixture", factsCommand)
+	if rootProbe == factsCommand || !strings.Contains(rootProbe, `[ "$(id -u)" -eq 0 ] || exit 1`) {
+		t.Fatalf("explicit root login did not enable the read-only probe")
+	}
+	for _, destination := range []string{"fixture", "probe@fixture"} {
+		if rootReadOnlyProbe(destination, factsCommand) != factsCommand {
+			t.Fatalf("probe guard changed for %q", destination)
+		}
+	}
+	if rootReadOnlyProbe("root@fixture", composeTransactionCommand) != composeTransactionCommand {
+		t.Fatal("root selection removed a guard from a legacy write command")
+	}
+}

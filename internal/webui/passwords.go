@@ -9,6 +9,7 @@ import (
 
 	"github.com/mfuryto/serverupdateops/internal/app"
 	"github.com/mfuryto/serverupdateops/internal/discovery"
+	"github.com/mfuryto/serverupdateops/internal/target"
 )
 
 func rejectedPassword(err error) string {
@@ -59,7 +60,7 @@ func (d *dashboard) bindPasswords(ctx context.Context, w http.ResponseWriter, in
 	for _, item := range input.Credentials {
 		route := [2]string{item.Destination, item.Bastion}
 		if routes[route] || (item.SSH == "" && item.Sudo == "" && !item.SavedSSH && !item.SavedSudo) ||
-			(item.SavedSSH && item.SSH != "") || (item.SavedSudo && item.Sudo != "") || ((item.Sudo != "" || item.SavedSudo) && !allowSudo) ||
+			(item.SavedSSH && item.SSH != "") || (item.SavedSudo && item.Sudo != "") || ((item.Sudo != "" || item.SavedSudo) && (!allowSudo || target.ExplicitRoot(item.Destination))) ||
 			!validPassword(item.SSH) || !validPassword(item.Sudo) {
 			clearPasswords(passwords)
 			http.Error(w, "Use one valid credential entry per SSH route. Sudo passwords are accepted only for operations that require elevation.", http.StatusBadRequest)

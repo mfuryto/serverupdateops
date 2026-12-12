@@ -15,6 +15,7 @@ import (
 
 	"github.com/mfuryto/serverupdateops/internal/agentwire"
 	"github.com/mfuryto/serverupdateops/internal/rolloutwire"
+	"github.com/mfuryto/serverupdateops/internal/target"
 )
 
 var ErrAgentUnavailable = errors.New("host agent is unavailable or did not authenticate this controller")
@@ -102,8 +103,11 @@ func (c AgentClient) call(ctx context.Context, id, action string, data json.RawM
 	}
 	s := c.SSH
 	s.hostKey, s.timeout = c.HostKey, 45*time.Second
-	output, err := s.runBounded(ctx, c.Destination, c.Bastion,
-		"exec /usr/bin/sudo -n -k -u root -- "+agentwire.Path+" agent-rpc", string(input), agentwire.MaxMessage)
+	command := "exec /usr/bin/sudo -n -k -u root -- " + agentwire.Path + " agent-rpc"
+	if target.ExplicitRoot(c.Destination) {
+		command = `[ "$(id -u)" -eq 0 ] && exec ` + agentwire.Path + " agent-rpc"
+	}
+	output, err := s.runBounded(ctx, c.Destination, c.Bastion, command, string(input), agentwire.MaxMessage)
 	if err != nil {
 		return agentwire.Response{}, errors.Join(ErrAgentUnavailable, err)
 	}

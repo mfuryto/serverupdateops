@@ -7,6 +7,26 @@ for a 32-bit ARMv6 or newer userspace. The archive includes companion agent
 binaries for the other architectures. Keep them next to the workstation
 binary as shown below.
 
+## Optional: Save server passwords
+
+Install `secret-tool` on the workstation running the dashboard to save SSH
+and sudo passwords across sessions. The dashboard also needs a Linux desktop
+keyring that provides Secret Service and can be unlocked by the same user.
+
+On Debian or Ubuntu, install and check `secret-tool`:
+
+```sh
+sudo apt update
+sudo apt install libsecret-tools
+command -v secret-tool
+```
+
+In the dashboard, open the server editor, expand **Server passwords**, and
+choose **Save in Linux keyring**. If ServerUpdateOps reports that the keyring
+is unavailable or locked, unlock it from the workstation's desktop session.
+SSH keys, certificates, and **Use until this tab closes** are available
+without a desktop keyring.
+
 ## Verify the release
 
 Download `SHA256SUMS`, `SHA256SUMS.asc` and the public key listed in the

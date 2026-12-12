@@ -123,9 +123,9 @@ or stored rollout records for the selected server.
 
 ### Save server passwords in the Linux keyring
 
-On a Linux workstation with a desktop keyring and `secret-tool` (provided by
-`libsecret-tools` on Debian and Ubuntu), open a server's pencil menu and
-expand **Server passwords**. Save the SSH username in Inventory
+Set up [optional password storage on the Linux workstation](install.md#optional-save-server-passwords)
+before using the keyring. Open a server's pencil menu and expand
+**Server passwords**. Save the SSH username in Inventory
 first. Enter the SSH password, sudo password, or both, then choose
 **Save in Linux keyring**. For key or certificate authentication, leave the
 SSH password blank. A blank field preserves its saved value when you update

@@ -67,6 +67,10 @@ sudo or an existing explicit root SSH login. For a controller and server with di
 can send the right agent automatically. A systemd user service can start the
 dashboard at login.
 
+To save SSH or sudo passwords across sessions, install `secret-tool` and use
+a Linux desktop keyring on the workstation. See
+[optional password storage setup](docs/install.md#optional-save-server-passwords).
+
 ## Compatibility and release status
 
 Development CI exercises **Debian 12** and **Ubuntu 22.04 and 24.04 LTS** in

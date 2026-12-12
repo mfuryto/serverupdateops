@@ -18,6 +18,8 @@ import { initializeMaintenance } from "/maintenance.js";
   const timestamp = (value) => new Date(value).toLocaleString();
   const number = (value) => value.toLocaleString();
   let code = "";
+  const browserSessionKey = "serverupdateops.remembered-sign-in";
+  let savedPasswords = {};
   let hosts = [];
   let selected = null;
   let current = [];
@@ -47,7 +49,15 @@ import { initializeMaintenance } from "/maintenance.js";
 
   const remembered = new Map();
   const passwordAttempts = new Map();
-  const routeKey = (host) => JSON.stringify([host.id, host.destination, host.bastion || "", host.registration || ""]);
+  const routeKey = (host) => JSON.stringify([host.id, host.destination, host.bastion || "", host.registration || "", host.host_key || ""]);
+  const credentialRoute = (host) => ({
+    host_id: host.id, destination: host.destination, bastion: host.bastion || "",
+    registration: host.registration || undefined,
+  });
+  const keyringRoles = (host) => Object.hasOwn(savedPasswords, host.id) ? savedPasswords[host.id] : {};
+  function availablePassword(host, role) {
+    return remembered.get(routeKey(host))?.[role] !== undefined || keyringRoles(host)[role];
+  }
 
   function forgetPasswords() {
     remembered.clear();
@@ -74,12 +84,11 @@ import { initializeMaintenance } from "/maintenance.js";
     if (defaultID) picker.value = defaultID;
     const populate = () => {
       const host = choices.find((host) => host.id === picker.value);
-      const saved = remembered.get(routeKey(host));
       field(row, "summary").textContent = route(host);
       field(row, "ssh").value = "";
       field(row, "sudo").value = "";
-      field(row, "ssh-label").hidden = saved?.ssh !== undefined;
-      field(row, "sudo-label").hidden = !sudo || saved?.sudo !== undefined;
+      field(row, "ssh-label").hidden = availablePassword(host, "ssh");
+      field(row, "sudo-label").hidden = !sudo || availablePassword(host, "sudo");
     };
     picker.addEventListener("change", populate);
     picker.disabled = choices.length === 1;
@@ -99,9 +108,12 @@ import { initializeMaintenance } from "/maintenance.js";
       const roles = overrides.get(host.id) || remembered.get(routeKey(host));
       const ssh = roles?.ssh || "";
       const elevation = sudo ? roles?.sudo || "" : "";
-      if (ssh || elevation) entries.set(route(host), {
-        host_id: host.id, destination: host.destination, bastion: host.bastion || "",
-        registration: host.registration || undefined, ssh_password: ssh, sudo_password: elevation,
+      const saved = keyringRoles(host);
+      const savedSSH = !ssh && Boolean(saved.ssh);
+      const savedSudo = sudo && !elevation && Boolean(saved.sudo);
+      if (ssh || elevation || savedSSH || savedSudo) entries.set(route(host), {
+        ...credentialRoute(host), ssh_password: ssh, sudo_password: elevation,
+        saved_ssh: savedSSH, saved_sudo: savedSudo,
       });
     }
     return [...entries.values()];
@@ -109,8 +121,8 @@ import { initializeMaintenance } from "/maintenance.js";
 
   function collectPasswords(choices, sudo) {
     const missing = choices.filter((host) => {
-      const saved = remembered.get(routeKey(host));
-      return saved?.ssh === undefined || (sudo && saved?.sudo === undefined);
+      return (sudo && !availablePassword(host, "sudo")) ||
+        (!availablePassword(host, "ssh") && !keyringRoles(host).sudo);
     });
     if (!missing.length) return Promise.resolve(passwordEntries(choices, sudo));
     if (pendingPasswords) throw new Error("Finish the current password prompt first.");
@@ -224,7 +236,9 @@ import { initializeMaintenance } from "/maintenance.js";
     const response = await sent;
     if (!response.ok) {
       discardRejected(attempt, response.headers.get("X-ServerUpdateOps-Rejected-Password"));
-      throw new Error((await response.text()).trim());
+      const error = new Error((await response.text()).trim());
+      error.status = response.status;
+      throw error;
     }
     const result = await response.json();
     if (result?.running && body && result.id) {
@@ -312,9 +326,49 @@ import { initializeMaintenance } from "/maintenance.js";
   }
 
   async function reloadInventory() {
-    hosts = (await request("/api/inventory")).hosts;
+    const inventory = await request("/api/inventory");
+    hosts = inventory.hosts;
+    savedPasswords = inventory.saved_passwords || {};
+    show("remember-sign-in-choice", inventory.remember_sign_in);
     selectHost(hosts.find((host) => host.id === selected?.id) || hosts[0] || null);
   }
+
+  function openWorkspace() {
+    show("unlock", false);
+    document.body.classList.add("workspace-open");
+    show("workspace", true);
+    show("workspace-nav", true);
+    show("sign-out", true);
+    focusViewTitle("host-title");
+  }
+
+  function browserStorage(action, value) {
+    try {
+      if (action === "get") return localStorage.getItem(browserSessionKey);
+      if (action === "clear") return localStorage.removeItem(browserSessionKey);
+      localStorage.setItem(browserSessionKey, value);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  byID("sign-out").addEventListener("click", async () => {
+    if (busy) return;
+    const remembered = browserStorage("get");
+    if (remembered && remembered === code) {
+      try {
+        await request("/api/browser-session", {remember: false});
+      } catch (error) {
+        if (error.status !== 401) {
+          notice("assessment-status", error.message);
+          return;
+        }
+      }
+    }
+    browserStorage("clear");
+    window.location.reload();
+  });
 
   byID("unlock-form").addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -325,11 +379,15 @@ import { initializeMaintenance } from "/maintenance.js";
     byID("unlock-button").disabled = true;
     try {
       await reloadInventory();
-      show("unlock", false);
-      document.body.classList.add("workspace-open");
-      show("workspace", true);
-      show("workspace-nav", true);
-      focusViewTitle("host-title");
+      if (byID("remember-sign-in").checked && !byID("remember-sign-in-choice").hidden) {
+        const session = await request("/api/browser-session", {remember: true});
+        code = session.token;
+        if (!browserStorage("set", code)) {
+          await request("/api/browser-session", {remember: false});
+          throw new Error("This browser blocks remembered sign-in. Uncheck the option to continue.");
+        }
+      }
+      openWorkspace();
     } catch (error) {
       code = "";
       notice("unlock-status", error.message);
@@ -366,6 +424,8 @@ import { initializeMaintenance } from "/maintenance.js";
     text("add-host-title", host ? "Edit server" : "Add server");
     text("save-host", host ? "Save changes" : "Add server");
     show("delete-host", Boolean(host));
+    show("host-keyring", Boolean(host));
+    if (host) refreshKeyringFields(host);
     text("host-id-help", host ? "Changing the Host ID requires new plans. Saved records keep the old ID."
       : "A name you choose for the inventory. Use lowercase letters, numbers, hyphens or underscores.");
     if (host) {
@@ -384,6 +444,63 @@ import { initializeMaintenance } from "/maintenance.js";
     dialog.showModal();
     if (host) byID("new-host-destination").focus();
   }
+
+  function refreshKeyringFields(host) {
+    const saved = keyringRoles(host);
+    show("forget-keyring", Boolean(saved.ssh || saved.sudo));
+    byID("keyring-ssh").placeholder = saved.ssh ? "Saved in Linux keyring" : "";
+    byID("keyring-sudo").placeholder = saved.sudo ? "Saved in Linux keyring" : "";
+    notice("keyring-status", "");
+  }
+
+  async function updateKeyring(forget) {
+    const host = previousHost;
+    if (busy || !host) return;
+    const editedUser = hostInput("user");
+    const editedAddress = hostInput("destination");
+    const editedRoute = editedUser ? editedUser + "@" + editedAddress : editedAddress;
+    if (!forget && (editedRoute !== host.destination || hostInput("bastion") !== (host.bastion || "") ||
+        hostInput("key") !== (host.host_key || "") || hostInput("id") !== host.id)) {
+      notice("keyring-status", "Save the server's connection details before saving passwords.");
+      return;
+    }
+    const ssh = byID("keyring-ssh");
+    const sudo = byID("keyring-sudo");
+    if (!forget && !ssh.value && !sudo.value) {
+      notice("keyring-status", "Enter an SSH password or a sudo password.");
+      return;
+    }
+    setBusy(true);
+    byID("save-keyring").disabled = true;
+    byID("forget-keyring").disabled = true;
+    try {
+      const submitted = forget ? {forget: true} : {ssh_password: ssh.value, sudo_password: sudo.value};
+      ssh.value = "";
+      sudo.value = "";
+      const roles = await request("/api/inventory/passwords", {...credentialRoute(host), ...submitted});
+      if (roles.ssh || roles.sudo) {
+        savedPasswords = {...savedPasswords, [host.id]: roles};
+      } else {
+        delete savedPasswords[host.id];
+      }
+      remembered.delete(routeKey(host));
+      refreshKeyringFields(host);
+      notice("keyring-status", forget ? "Saved passwords removed." : "Passwords saved in the Linux keyring.");
+    } catch (error) {
+      notice("keyring-status", error.message);
+    } finally {
+      byID("save-keyring").disabled = false;
+      byID("forget-keyring").disabled = false;
+      setBusy(false);
+    }
+  }
+
+  byID("save-keyring").addEventListener("click", () => updateKeyring(false));
+  byID("forget-keyring").addEventListener("click", () => updateKeyring(true));
+  dialog.addEventListener("close", () => {
+    byID("keyring-ssh").value = "";
+    byID("keyring-sudo").value = "";
+  });
 
   byID("add-host").addEventListener("click", () => openHostForm(null));
 
@@ -419,6 +536,10 @@ import { initializeMaintenance } from "/maintenance.js";
       const added = previousHost
         ? await request("/api/inventory/hosts/edit", {before: previousHost, after: entry})
         : await request("/api/inventory/hosts", entry);
+      if (previousHost && routeKey(previousHost) !== routeKey(added)) {
+        delete savedPasswords[previousHost.id];
+        remembered.delete(routeKey(previousHost));
+      }
       hosts = [...hosts.filter((host) => host.id !== (previousHost?.id ?? added.id)), added]
         .sort((left, right) => left.id.localeCompare(right.id));
       dialog.close();
@@ -472,6 +593,7 @@ import { initializeMaintenance } from "/maintenance.js";
       await request("/api/inventory/hosts/delete", {before: hostToDelete, confirm});
       hosts = hosts.filter((host) => host.id !== hostToDelete.id);
       remembered.delete(routeKey(hostToDelete));
+      delete savedPasswords[hostToDelete.id];
       show("forget-passwords", remembered.size > 0);
       deleteDialog.close();
       dialog.close();
@@ -661,5 +783,15 @@ import { initializeMaintenance } from "/maintenance.js";
     }
     byID("configuration").replaceChildren(checks);
     show("report", true);
+  }
+
+  code = browserStorage("get") || "";
+  if (code) {
+    byID("unlock-button").disabled = true;
+    reloadInventory().then(openWorkspace).catch((error) => {
+      code = "";
+      if (error.status === 401) browserStorage("clear");
+      else notice("unlock-status", "Could not restore your sign-in. Reload or enter the current access code.");
+    }).finally(() => { byID("unlock-button").disabled = false; });
   }
 })();

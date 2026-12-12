@@ -90,6 +90,27 @@ an agent, use the APT plan on the same screen. Coverage here is limited to
 Debian and Ubuntu packages recorded by dpkg. Container images and software
 installed outside the OS package database have separate update paths.
 
+### Save server passwords in the Linux keyring
+
+On a Linux workstation with a desktop keyring and `secret-tool` (provided by
+`libsecret-tools` on Debian and Ubuntu), open a server's pencil menu and
+expand **Saved server passwords**. Save the SSH username in Inventory
+first. Enter the SSH password, sudo password, or both, then choose
+**Save in Linux keyring**. For key or certificate authentication, leave the
+SSH password blank. A blank field preserves its saved value when you update
+the other password. Choose **Forget saved passwords** to remove both.
+
+ServerUpdateOps uses the verified Ed25519 host key in Inventory or an
+authenticated key from OpenSSH's `known_hosts` during setup. Saved passwords
+are tied to the inventory registration, username, destination, bastion and
+verified target key. After changing a connection, save passwords for the new
+route. Remove credentials for a retired route before deleting or editing it,
+or remove that entry directly in the desktop password manager.
+
+The dashboard uses a saved SSH password for that connection and retrieves
+sudo credentials only for actions that accept them. A locked keyring may
+ask you to unlock it. Review and explicitly start maintenance in the browser.
+
 ### Use passwords for one operation
 
 Enable **Use passwords for remote actions** in Inventory. Select a server and
@@ -113,8 +134,9 @@ this tab until the tab is closed or reloaded** to reuse your choices
 automatically for the same route and credential type. Select **Forget
 remembered passwords** to clear them early. A rejected password is discarded
 when the operation identifies which credential failed.
-ServerUpdateOps does not write passwords to inventory, plans, rollout history,
-files, browser storage or logs. Use a trusted local OS account and browser
+The temporary password flow keeps credentials in memory. The optional
+persistent flow stores passwords through the Linux keyring. Inventory, plans,
+rollout history, browser storage and logs contain no server passwords. Use a trusted local OS account and browser
 profile, and enroll the target's SSH host key through a trusted channel before
 using a password.
 
@@ -295,11 +317,16 @@ before reconciling or retrying. Saved plans can be reopened by full digest.
 ## Security boundary
 
 The dashboard binds to `127.0.0.1` on port 8765 by default. It requires
-an unprivileged local account and a random 256-bit access code for every
-authenticated request. The browser holds the code in page memory
-and sends it as a bearer credential. URLs, cookies and browser storage
-carry no access code. HTTP responses use `Cache-Control: no-store`.
-Keep the terminal access code private.
+an unprivileged local account and a random 256-bit bearer credential for
+authenticated requests. Keep the terminal access code private. The browser
+holds that code in page memory. HTTP responses use `Cache-Control: no-store`.
+
+With the user service, select **Remember this browser for 30 days** when
+entering the access code. The service issues a separate credential that
+survives restarts. The trusted browser profile stores it for the dashboard's
+loopback origin, and the service stores its hash and expiry in private local
+state. **Sign out** revokes the remembered credential. Remembering a new
+browser replaces the previous one. Use a trusted, private browser profile.
 
 The HTTP listener accepts only its literal loopback host and port.
 POST requests require the matching browser origin, a valid code and a bounded

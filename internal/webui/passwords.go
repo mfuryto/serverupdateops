@@ -1,11 +1,13 @@
 package webui
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/mfuryto/serverupdateops/internal/app"
 	"github.com/mfuryto/serverupdateops/internal/discovery"
 )
 
@@ -30,6 +32,8 @@ type submittedPassword struct {
 	Bastion      string `json:"bastion,omitempty"`
 	SSH          string `json:"ssh_password,omitempty"`
 	Sudo         string `json:"sudo_password,omitempty"`
+	SavedSSH     bool   `json:"saved_ssh,omitempty"`
+	SavedSudo    bool   `json:"saved_sudo,omitempty"`
 }
 
 type operationPasswords struct {
@@ -44,7 +48,7 @@ func readOperationJSON(w http.ResponseWriter, r *http.Request, limit int64, dest
 	return readJSON(w, r, limit, destination)
 }
 
-func (d *dashboard) bindPasswords(w http.ResponseWriter, input *operationPasswords, allowSSH, allowSudo bool) ([]discovery.Password, bool) {
+func (d *dashboard) bindPasswords(ctx context.Context, w http.ResponseWriter, input *operationPasswords, allowSSH, allowSudo bool) ([]discovery.Password, bool) {
 	defer clear(input.Credentials)
 	if len(input.Credentials) > maxPasswords || (len(input.Credentials) != 0 && !allowSSH) {
 		http.Error(w, "Passwords are unavailable for this action or the request has too many credentials.", http.StatusBadRequest)
@@ -54,25 +58,46 @@ func (d *dashboard) bindPasswords(w http.ResponseWriter, input *operationPasswor
 	routes := make(map[[2]string]bool, len(input.Credentials))
 	for _, item := range input.Credentials {
 		route := [2]string{item.Destination, item.Bastion}
-		if routes[route] || (item.SSH == "" && item.Sudo == "") || (item.Sudo != "" && !allowSudo) ||
+		if routes[route] || (item.SSH == "" && item.Sudo == "" && !item.SavedSSH && !item.SavedSudo) ||
+			(item.SavedSSH && item.SSH != "") || (item.SavedSudo && item.Sudo != "") || ((item.Sudo != "" || item.SavedSudo) && !allowSudo) ||
 			!validPassword(item.SSH) || !validPassword(item.Sudo) {
 			clearPasswords(passwords)
 			http.Error(w, "Use one valid credential entry per SSH route. Sudo passwords are accepted only for operations that require elevation.", http.StatusBadRequest)
 			return nil, false
 		}
-		host, err := d.app.Host(item.HostID)
-		if err != nil || host.Destination != item.Destination || host.Bastion != item.Bastion || host.Registration != item.Registration {
+		host, err := d.passwordHost(item)
+		if err != nil {
 			clearPasswords(passwords)
-			http.Error(w, "A password's inventory route changed. Refresh and review the route before continuing.", http.StatusConflict)
+			http.Error(w, err.Error(), http.StatusConflict)
 			return nil, false
 		}
 		routes[route] = true
-		passwords = append(passwords, discovery.Password{
-			Destination: host.Destination, Bastion: host.Bastion,
-			SSH: []byte(item.SSH), Sudo: []byte(item.Sudo),
-		})
+		password := discovery.Password{Destination: host.Destination, Bastion: host.Bastion}
+		if item.SavedSSH || item.SavedSudo {
+			password, err = d.readSavedPassword(ctx, host, item)
+			if err != nil {
+				clearPasswords(passwords)
+				http.Error(w, err.Error(), http.StatusConflict)
+				return nil, false
+			}
+		}
+		if item.SSH != "" {
+			password.SSH = []byte(item.SSH)
+		}
+		if item.Sudo != "" {
+			password.Sudo = []byte(item.Sudo)
+		}
+		passwords = append(passwords, password)
 	}
 	return passwords, true
+}
+
+func (d *dashboard) passwordHost(item submittedPassword) (app.Host, error) {
+	host, err := d.app.Host(item.HostID)
+	if err != nil || host.Destination != item.Destination || host.Bastion != item.Bastion || host.Registration != item.Registration {
+		return app.Host{}, errors.New("A password's inventory route changed. Refresh and review the route before continuing.")
+	}
+	return host, nil
 }
 
 func validPassword(value string) bool {

@@ -22,6 +22,7 @@ type passwordKey struct{}
 // Password identifies credentials for one exact SSH route in an operation.
 type Password struct {
 	Destination, Bastion string
+	HostKey              string
 	SSH, Sudo            []byte
 }
 

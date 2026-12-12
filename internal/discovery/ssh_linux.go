@@ -88,6 +88,12 @@ func (s SSH) runSSH(ctx context.Context, destination, bastion, command, input st
 	defer cancel()
 	args := s.arguments(binary, destination, bastion, command, input != "" || elevation != nil)
 	password := routePassword(ctx, destination, bastion)
+	if password.HostKey != "" {
+		if s.hostKey != "" && s.hostKey != password.HostKey {
+			return "", ErrKeyChanged
+		}
+		s.hostKey = password.HostKey
+	}
 	env := append(os.Environ(), "LC_ALL=C")
 	if len(password.SSH) != 0 {
 		askpass, stop, err := serveSSHPassword(password.SSH)

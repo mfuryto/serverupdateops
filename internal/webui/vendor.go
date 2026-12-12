@@ -70,7 +70,7 @@ func (d *dashboard) detectVendor(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "An assessment or maintenance operation is active. Try detection again when it finishes.", http.StatusTooManyRequests)
 		return
 	}
-	passwords, ok := d.bindPasswords(w, &input.operationPasswords, true, false)
+	passwords, ok := d.bindPasswords(r.Context(), w, &input.operationPasswords, true, false)
 	if !ok {
 		return
 	}

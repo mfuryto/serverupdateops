@@ -538,11 +538,14 @@ var errUpdateConfirmation = errors.New("The exact reviewed reference is required
 
 func updateError(err error) string {
 	var diagnostic discovery.DockerUpdateDiagnostic
+	var composeDiagnostic discovery.ComposeModelDiagnostic
 	var agentErr discovery.AgentError
 	var detail string
 	switch {
 	case errors.As(err, &diagnostic):
 		detail = diagnostic.Error()
+	case errors.As(err, &composeDiagnostic):
+		detail = composeDiagnostic.Error()
 	case errors.As(err, &agentErr):
 		detail = agentErr.Error()
 	}

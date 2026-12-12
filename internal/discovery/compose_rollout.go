@@ -39,11 +39,20 @@ read_line to_ref
 read_line to_config
 read_line allow_no_health
 read_line count
-[ "$(realpath -e -- "$directory")" = "$directory" ] || exit 1
-[ -d "$directory" ] || exit 1
-cd -- "$directory"
+compose_block() {
+    if [ "$operation" = model ]; then
+        printf 'serverupdateops-compose-block-v1\t%s\n' "$1"
+        exit 0
+    fi
+    exit 1
+}
+[ "$(realpath -e -- "$directory")" = "$directory" ] && [ -d "$directory" ] && cd -- "$directory" || compose_block files
 docker_local() { docker --config /proc/self/fd --host unix:///var/run/docker.sock "$@"; }
 compose_local() { docker_local compose --project-name "$project" --project-directory "$directory" "$@"; }
+if [ "$operation" = model ]; then
+    command -v jq >/dev/null 2>&1 || compose_block jq
+    docker_local compose version >/dev/null 2>&1 || compose_block plugin
+fi
 lockdir=/tmp/serverupdateops-compose-$uid
 mkdir -m 700 -- "$lockdir" 2>/dev/null || :
 [ ! -L "$lockdir" ] && [ "$(stat -c '%u:%a:%F' -- "$lockdir")" = "$uid:700:directory" ] || exit 1
@@ -60,20 +69,23 @@ set --
 while [ "$count" -gt 0 ]; do
     read_line file
     read_line expected
-    [ "$(realpath -e -- "$file")" = "$file" ] && [ -f "$file" ] || exit 1
-    [ "$(stat -c %s -- "$file")" -le 2097152 ] || exit 1
-    actual=$(sha256sum -- "$file")
-    [ "${actual%% *}" = "$expected" ] || exit 1
+    [ "$(realpath -e -- "$file")" = "$file" ] && [ -f "$file" ] || compose_block files
+    [ "$(stat -c %s -- "$file")" -le 2097152 ] || compose_block files
+    actual=$(sha256sum -- "$file") || compose_block files
+    [ "${actual%% *}" = "$expected" ] || compose_block files
     set -- "$@" -f "$file"
     count=$((count - 1))
 done
-compose_local "$@" config --format json >"$work/base"
-[ "$(stat -c %s -- "$work/base")" -le 2097152 ] || exit 1
+compose_local "$@" config --format json >"$work/base" || compose_block render
+[ "$(stat -c %s -- "$work/base")" -le 2097152 ] || compose_block render
+if [ "$operation" = model ]; then
+    jq -e --arg s "$service" '.services[$s] != null' "$work/base" >/dev/null || compose_block service
+fi
 jq -ceS --arg s "$service" '
   select(.services[$s] != null) |
   select((.services[$s].scale // 1) == 1 and (.services[$s].deploy.replicas // 1) == 1) |
   select(.services[$s] | has("build") or has("provider") or has("post_start") or has("pre_stop") or has("env_file") or has("label_file") or has("configs") or has("secrets") or has("develop") | not)
-' "$work/base" >"$work/canonical"
+' "$work/base" >"$work/canonical" || compose_block configuration
 digest=$(sha256sum -- "$work/canonical")
 digest=${digest%% *}
 if [ "$operation" = model ]; then
@@ -171,6 +183,29 @@ var (
 	ErrComposeTransaction = errors.New("Compose transaction or rendered model could not be verified on the remote host")
 )
 
+type ComposeModelDiagnostic string
+
+func (e ComposeModelDiagnostic) Error() string { return string(e) }
+
+func composeModelDiagnostic(output string) error {
+	switch output {
+	case "serverupdateops-compose-block-v1\tjq\n":
+		return ComposeModelDiagnostic("Install jq on the host. The agent needs it to verify Compose configuration.")
+	case "serverupdateops-compose-block-v1\tplugin\n":
+		return ComposeModelDiagnostic("The agent could not run docker compose. Install or repair the Docker Compose v2 plugin on the host.")
+	case "serverupdateops-compose-block-v1\tfiles\n":
+		return ComposeModelDiagnostic("The Compose project files could not be verified or changed during the check. Check the stack again.")
+	case "serverupdateops-compose-block-v1\trender\n":
+		return ComposeModelDiagnostic("Docker Compose could not render the project as JSON. Run docker compose config in the project directory with the same files and check its error.")
+	case "serverupdateops-compose-block-v1\tservice\n":
+		return ComposeModelDiagnostic("The running service is missing from the rendered Compose project. Check the project files and any required profiles.")
+	case "serverupdateops-compose-block-v1\tconfiguration\n":
+		return ComposeModelDiagnostic("The rendered service uses unsupported settings for an image update. Check replicas, build settings, lifecycle hooks, configuration files and secrets.")
+	default:
+		return nil
+	}
+}
+
 type ComposeTransaction struct {
 	Operation          string
 	Files              ComposeFiles
@@ -203,6 +238,9 @@ func (s SSH) InspectComposeModel(ctx context.Context, destination, bastion strin
 	output, err := s.runComposeTransaction(ctx, destination, bastion, request)
 	if err != nil {
 		return "", err
+	}
+	if diagnostic := composeModelDiagnostic(output); diagnostic != nil {
+		return "", diagnostic
 	}
 	digest, ok := strings.CutPrefix(strings.TrimSuffix(output, "\n"), "compose-model-v1\t")
 	if !ok || !containerID.MatchString(digest) {

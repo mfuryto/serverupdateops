@@ -21,6 +21,52 @@ import (
 	"github.com/mfuryto/serverupdateops/internal/agentwire"
 )
 
+func TestComposeModelDiagnosticsWithoutDockerDaemon(t *testing.T) {
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("requires jq")
+	}
+	if err := exec.CommandContext(t.Context(), "docker", "--config", "/proc/self/fd", "compose", "version").Run(); err != nil {
+		t.Skip("requires the Docker Compose plugin")
+	}
+	for _, tc := range []struct {
+		name, contents, service, diagnostic string
+	}{
+		{"valid", "services:\n  app:\n    image: example.invalid/app:stable\n", "app", ""},
+		{"invalid project", "services: [\n", "app", "render"},
+		{"missing service", "services:\n  app:\n    image: example.invalid/app:stable\n", "other", "service"},
+		{"unsupported service", "services:\n  app:\n    image: example.invalid/app:stable\n    build: .\n", "app", "configuration"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			file := filepath.Join(dir, "compose.yaml")
+			if err := os.WriteFile(file, []byte(tc.contents), 0600); err != nil {
+				t.Fatal(err)
+			}
+			script := strings.Replace(composeTransactionCommand, `[ "$uid" -gt 0 ] || exit 1`, ":", 1)
+			script = strings.Replace(script, `lockdir=/tmp/serverupdateops-compose-$uid`, `lockdir="$PWD/.locks"`, 1)
+			cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", script)
+			input := []string{"model", dir, "fixture", tc.service, strings.Repeat("a", 64), "", "0",
+				"", "", "", "", "", "false", "1", file, fmt.Sprintf("%x", sha256.Sum256([]byte(tc.contents)))}
+			cmd.Stdin = strings.NewReader(strings.Join(input, "\n") + "\n")
+			output, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("model script: %v", err)
+			}
+			if tc.diagnostic == "" {
+				got, ok := strings.CutPrefix(strings.TrimSuffix(string(output), "\n"), "compose-model-v1\t")
+				if !ok || !containerID.MatchString(got) {
+					t.Fatalf("expected a model digest, got %q", output)
+				}
+				return
+			}
+			want := "serverupdateops-compose-block-v1\t" + tc.diagnostic + "\n"
+			if string(output) != want || composeModelDiagnostic(string(output)) == nil {
+				t.Fatalf("diagnostic = %q, want %q", output, want)
+			}
+		})
+	}
+}
+
 func TestDisposableComposeRollout(t *testing.T) {
 	if os.Getenv("SERVERUPDATEOPS_TEST_DISPOSABLE_DOCKER") != "1" {
 		t.Skip("requires a disposable Docker runner")

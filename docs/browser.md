@@ -64,8 +64,9 @@ entry. Reuse creates a fresh registration with its own agent enrollment,
 Compose project registrations and approval history. Resolve any active or
 uncertain rollout before changing a server's identity or route or deleting it.
 
-Use **Test SSH** to verify the connection and **Run assessment** to read installed Debian
-or Ubuntu package versions and the active Linux kernel settings in the
+Open the server editor with the pencil button and choose **Test SSH** to
+verify the saved connection. Use **Run assessment** in **Overview** to read
+installed Debian or Ubuntu package versions and the active Linux kernel settings in the
 [configuration profile](configuration-assessment.md). Prepare authentication
 and enroll each SSH host key through a trusted channel as described in the
 [inventory and SSH guide](inventory-and-ssh.md). Use an OpenSSH alias
@@ -76,7 +77,7 @@ workspace header stays visible while the inventory and the selected view
 scroll independently.
 
 If a server already permits root logins, set **SSH username** to `root`
-explicitly. Test the connection with **Test SSH**, then use **Packages →
+explicitly. Choose **Test SSH** in the server editor, then use **Packages →
 Host agent** to enroll the fixed update command over the verified SSH route.
 Use the root account's configured SSH key, certificate, or SSH password.
 Direct root enrollment does not require a sudo password or configure a sudo

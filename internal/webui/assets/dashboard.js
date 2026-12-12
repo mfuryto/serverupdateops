@@ -188,7 +188,6 @@ import { initializeMaintenance } from "/maintenance.js";
     text("host-route", host ? [route(host), host.environment, ...(host.groups || []), ...(host.tags || [])].filter(Boolean).join(" · ")
       : "Select a registered host from the inventory.");
     byID("assess").disabled = busy || !host;
-    byID("test-ssh").disabled = busy || !host;
     notice("assessment-status", "");
     show("empty-report", Boolean(host));
     show("report", false);
@@ -201,7 +200,7 @@ import { initializeMaintenance } from "/maintenance.js";
     byID("add-host").disabled = busy;
     byID("assess").disabled = busy || !selected;
     byID("delete-host").disabled = busy;
-    byID("test-ssh").disabled = busy || !selected;
+    byID("test-ssh").disabled = busy || !previousHost;
     byID("fetch-assessment-vendor").disabled = busy || !selected;
     for (const button of byID("findings").querySelectorAll("button")) button.disabled = busy;
     drawInventory();
@@ -307,6 +306,9 @@ import { initializeMaintenance } from "/maintenance.js";
     text("save-host", host ? "Save changes" : "Add server");
     show("delete-host", Boolean(host));
     show("host-keyring", Boolean(host));
+    show("host-ssh-test", Boolean(host));
+    byID("test-ssh").disabled = !host;
+    notice("host-ssh-status", "");
     if (host) refreshKeyringFields(host);
     text("host-id-help", host ? "Changing the Host ID requires new plans. Saved records keep the old ID."
       : "A name you choose for the inventory. Use lowercase letters, numbers, hyphens or underscores.");
@@ -349,14 +351,18 @@ import { initializeMaintenance } from "/maintenance.js";
     }
   }
 
-  async function updateKeyring(forget, temporary = false) {
-    const host = previousHost;
-    if (busy || !host) return;
+  function sameSavedSSHRoute(host) {
     const editedUser = hostInput("user");
     const editedAddress = hostInput("destination");
     const editedRoute = editedUser ? editedUser + "@" + editedAddress : editedAddress;
-    if (!forget && (editedRoute !== host.destination || hostInput("bastion") !== (host.bastion || "") ||
-        hostInput("key") !== (host.host_key || "") || hostInput("id") !== host.id)) {
+    return editedRoute === host.destination && hostInput("bastion") === (host.bastion || "") &&
+      hostInput("key") === (host.host_key || "") && hostInput("id") === host.id;
+  }
+
+  async function updateKeyring(forget, temporary = false) {
+    const host = previousHost;
+    if (busy || !host) return;
+    if (!forget && !sameSavedSSHRoute(host)) {
       notice("keyring-status", "Save the server's connection details before saving passwords.");
       return;
     }
@@ -416,6 +422,36 @@ import { initializeMaintenance } from "/maintenance.js";
   byID("cancel-host").addEventListener("click", () => dialog.close());
   dialog.addEventListener("cancel", (event) => {
     if (busy) event.preventDefault();
+  });
+
+  for (const input of ["id", "destination", "user", "bastion", "key"]) {
+    byID("new-host-" + input).addEventListener("input", () => notice("host-ssh-status", ""));
+  }
+
+  byID("test-ssh").addEventListener("click", async () => {
+    const host = previousHost;
+    if (!host || busy || !dialog.open) return;
+    if (!sameSavedSSHRoute(host)) {
+      notice("host-ssh-status", "Save the connection changes before testing SSH.");
+      return;
+    }
+    setBusy(true);
+    byID("save-host").disabled = true;
+    byID("cancel-host").disabled = true;
+    notice("host-ssh-status", "Testing SSH…");
+    try {
+      const {facts} = await request("/api/inventory/ssh-check", {host_id: host.id});
+      const platform = [facts.os_id, facts.os_version, facts.os_codename, facts.architecture].filter(Boolean).join(" ");
+      if (sameSavedSSHRoute(host)) {
+        notice("host-ssh-status", "SSH connection verified" + (platform ? " · " + platform : "."));
+      }
+    } catch (error) {
+      if (sameSavedSSHRoute(host)) notice("host-ssh-status", error.message);
+    } finally {
+      byID("save-host").disabled = false;
+      byID("cancel-host").disabled = false;
+      setBusy(false);
+    }
   });
 
   hostForm.addEventListener("submit", async (event) => {
@@ -515,21 +551,6 @@ import { initializeMaintenance } from "/maintenance.js";
       confirmDelete.disabled = false;
       setBusy(false);
       if (removed) byID(selected ? "host-title" : "add-host").focus();
-    }
-  });
-
-  byID("test-ssh").addEventListener("click", async () => {
-    if (!selected || busy) return;
-    setBusy(true);
-    notice("assessment-status", "Testing SSH…");
-    try {
-      const {facts} = await request("/api/inventory/ssh-check", {host_id: selected.id});
-      const platform = [facts.os_id, facts.os_version, facts.os_codename, facts.architecture].filter(Boolean).join(" ");
-      notice("assessment-status", "SSH connection verified" + (platform ? " · " + platform : "."));
-    } catch (error) {
-      notice("assessment-status", error.message);
-    } finally {
-      setBusy(false);
     }
   });
 

@@ -68,7 +68,8 @@ Host internal-ssh
 In the browser inventory, enter `internal-ssh` as **SSH address** and
 `edge-ssh` as **Bastion (jump server)** under **Optional routing and labels**.
 The bastion account must be able to authenticate noninteractively and
-forward to the internal SSH port. **Test SSH** checks the route.
+forward to the internal SSH port. Choose **Test SSH** in the server editor
+to check the saved route.
 
 Browser maintenance can use a raw Ed25519 host key from the same OpenSSH
 known-hosts files. Leave the Inventory key field blank to use this behavior.

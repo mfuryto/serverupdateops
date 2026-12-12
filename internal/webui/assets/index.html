@@ -61,7 +61,6 @@
           <p id="host-route" class="muted">Select a registered host from the inventory.</p>
         </div>
         <div class="action-row host-actions">
-          <button id="test-ssh" class="secondary" type="button" disabled>Test SSH</button>
           <button id="assess" class="primary" type="button" disabled>Run assessment</button>
         </div>
       </div>
@@ -427,7 +426,7 @@
   </div>
   <dialog id="host-dialog" aria-labelledby="add-host-title">
     <h2 id="add-host-title">Add server</h2>
-    <p class="muted">Save the connection details here, then use <strong>Test SSH</strong> to check the connection.</p>
+    <p class="muted">Save the connection details, then use <strong>Test SSH</strong> in the server editor.</p>
     <form id="host-form">
       <label for="new-host-id">Host ID</label>
       <input id="new-host-id" required autofocus maxlength="63" pattern="[a-z0-9][a-z0-9_\-]{0,62}"
@@ -447,7 +446,7 @@
         <p class="muted">Use your normal SSH account. Keys and certificates come from OpenSSH.
           For password login, save the server first, then open <strong>Server passwords</strong> in its editor.
           Use <code>root</code> as the SSH username only when the server already allows that login.</p>
-        <p class="muted">Assessments use the registered SSH account. When that account uses sudo, enter its sudo password when an administrative action prompts for it.</p>
+        <p class="muted">Assessments use the registered SSH account. Set a sudo password under <strong>Server passwords</strong> if an administrative action requires it.</p>
       </details>
 
       <details id="host-optional">
@@ -492,6 +491,10 @@
         </div>
       </details>
 
+      <div id="host-ssh-test" hidden>
+        <button id="test-ssh" class="secondary" type="button" disabled>Test SSH</button>
+        <p id="host-ssh-status" class="notice" role="status" hidden></p>
+      </div>
       <p id="add-host-status" class="notice" role="status" hidden></p>
       <div class="dialog-actions">
         <button id="delete-host" class="danger" type="button" hidden>Delete server</button>

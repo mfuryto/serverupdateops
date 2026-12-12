@@ -1721,6 +1721,20 @@ export function initializeMaintenance(request, showAssessment, showArea) {
 
   async function watch(job) {
     while (job.running) {
+      if (sameRoute(job.image_progress?.target, host)) {
+        const progress = job.image_progress;
+        const description = {
+          connecting: "Connecting to the host…",
+          checking: "Checking the running container and the approved image…",
+          planning: "Verifying the rollout plan…",
+          starting: "Rechecking the plan and requesting the rollout…",
+          running: "The host agent is running the rollout. Waiting for its verification result…",
+          reloading: "Reloading the container inventory…",
+        }[progress.stage] || "Operation in progress…";
+        const elapsed = Math.max(0, Math.floor((Date.now() - Date.parse(progress.started_at)) / 1000));
+        const time = Number.isFinite(elapsed) ? Math.floor(elapsed / 60) + ":" + String(elapsed % 60).padStart(2, "0") + " elapsed" : "";
+        message([progress.workload, description, time].filter(Boolean).join(" · "));
+      }
       if (sameRoute(job.compose_progress?.target, host)) {
         composeStackProgress = job.compose_progress;
         drawDockerInventory();
@@ -1735,7 +1749,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
       try {
         job = await request("/api/maintenance/operation");
       } catch (error) {
-        if (!aptAgentAction) throw error;
+        if (!aptAgentAction && !["agent-image-update", "agent-compose-stack-update"].includes(job.action)) throw error;
         throw new Error("Live status was interrupted. The update may still be running. Open Last operation or check Last agent update.");
       }
       if (job.id !== id) {
@@ -1763,7 +1777,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
       "agent-apt-fix": "Revalidating the approved security update…",
       "agent-image-readiness": "Checking container update requirements…",
       "agent-compose-stack-update": "Checking the selected services, then updating and verifying them one at a time…",
-      "agent-image-update": "Applying the approved image and verifying the running container…",
+      "agent-image-update": "Connecting to the host…",
     };
     message(activity[action] || "Operation in progress…");
     try {

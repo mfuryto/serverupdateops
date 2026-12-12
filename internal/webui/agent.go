@@ -104,6 +104,9 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 		if aptAction {
 			reportAPTProgress(ctx, input.Target, "connecting")
 		}
+		if action == "agent-image-update" {
+			reportImageProgress(ctx, input.Target, "connecting", "")
+		}
 		host, err := d.reviewedMaintenanceHost(input.Target)
 		if err != nil {
 			return nil, err
@@ -283,6 +286,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			result, err := d.runAgentImageUpdate(ctx, host, input.Target, input.Container, input.Image, client, resolver)
 			result.FinishedAt = time.Now().UTC().Format(time.RFC3339)
 			if err == nil && (result.State == "verified" || result.State == "rolled_back") {
+				reportImageProgress(ctx, input.Target, "reloading", result.Workload)
 				if inventory, refreshErr := d.dockerUpdateInventory(ctx, input.Target, client); refreshErr == nil {
 					inventory.Agent = true
 					result.Inventory = &inventory
@@ -439,6 +443,8 @@ func (d *dashboard) runAgentImageUpdate(ctx context.Context, host app.Host, targ
 	if observed.ComposeProject != "" {
 		result.Workload = observed.ComposeProject + " / " + observed.ComposeService
 	}
+	reportImageProgress(ctx, target, "checking", result.Workload)
+	client.ImageRunning = func() { reportImageProgress(ctx, target, "running", result.Workload) }
 	check, err := app.CheckDockerUpdate(ctx, host, container, client, resolver)
 	if err != nil {
 		return result, err
@@ -455,6 +461,7 @@ func (d *dashboard) runAgentImageUpdate(ctx context.Context, host app.Host, targ
 		return result, errAgentCandidateDrift
 	}
 	if observed.ComposeProject == "" {
+		reportImageProgress(ctx, target, "planning", result.Workload)
 		draft, err := d.app.CreateDockerUpdate(ctx, target, container, image, tracking, client.HostKey, client, resolver)
 		if err != nil {
 			return result, err
@@ -462,10 +469,12 @@ func (d *dashboard) runAgentImageUpdate(ctx context.Context, host app.Host, targ
 		if _, err := d.app.ManageDockerUpdate(ctx, draft.Digest, "approve", client); err != nil {
 			return result, err
 		}
+		reportImageProgress(ctx, target, "starting", result.Workload)
 		updated, err := d.app.ManageDockerUpdate(ctx, draft.Digest, "start", client)
 		result.State, result.Receipt = updated.State, updated
 		return result, err
 	}
+	reportImageProgress(ctx, target, "planning", result.Workload)
 	if err := d.ensureAgentComposeProject(ctx, host, snapshot, observed, client); err != nil {
 		return result, err
 	}
@@ -479,6 +488,7 @@ func (d *dashboard) runAgentImageUpdate(ctx context.Context, host app.Host, targ
 	if _, err := d.app.ApproveComposePlan(ctx, draft.Digest, client, resolver); err != nil {
 		return result, err
 	}
+	reportImageProgress(ctx, target, "starting", result.Workload)
 	updated, err := d.rolloutAgentComposePlan(ctx, draft.Digest, client, resolver)
 	result.State, result.Receipt = updated.State, updated
 	return result, err

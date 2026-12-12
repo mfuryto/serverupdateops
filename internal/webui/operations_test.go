@@ -150,6 +150,41 @@ func postUpdateOrigin(t *testing.T, d *dashboard, action string, body any, origi
 	return d.operations.current()
 }
 
+func TestImageOperationPublishesProgressWhileRunning(t *testing.T) {
+	d, _ := newUpdateFixture(t)
+	target := app.PlanTarget{HostID: "fixture"}
+	reported := make(chan struct{})
+	finish := make(chan struct{})
+	defer close(finish)
+	w := httptest.NewRecorder()
+	d.submit(w, "agent-image-update", func(ctx context.Context) (any, error) {
+		reportImageProgress(ctx, target, "running", "stack / app")
+		close(reported)
+		select {
+		case <-finish:
+			return nil, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}, nil)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("submit status = %d", w.Code)
+	}
+	select {
+	case <-reported:
+	case <-time.After(3 * time.Second):
+		t.Fatal("no progress published")
+	}
+	poll := httptest.NewRecorder()
+	d.ServeHTTP(poll, authenticatedRequest(http.MethodGet, "/api/maintenance/operation", ""))
+	var job operation
+	if poll.Code != http.StatusOK || json.Unmarshal(poll.Body.Bytes(), &job) != nil ||
+		!job.Running || job.Image == nil || job.Image.Target != target || job.Image.Stage != "running" ||
+		job.Image.Workload != "stack / app" || job.Image.Started.IsZero() {
+		t.Fatalf("unexpected operation progress: %d %s", poll.Code, poll.Body)
+	}
+}
+
 func TestWebUpdateAuthorizationAndCanaryReconciliation(t *testing.T) {
 	d, transport := newUpdateFixture(t)
 	if err := d.app.AddHost(app.Host{ID: "follower", Destination: "second-target"}); err != nil {

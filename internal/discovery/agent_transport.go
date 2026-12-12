@@ -29,6 +29,7 @@ type AgentClient struct {
 	SSH                                SSH
 	Destination, Bastion, HostKey, Key string
 	APTProgress                        func(agentwire.APTStage)
+	ImageRunning                       func()
 }
 
 func (c AgentClient) Call(ctx context.Context, action string, input, output any) error {
@@ -44,6 +45,9 @@ func (c AgentClient) Call(ctx context.Context, action string, input, output any)
 	reply, err := c.call(ctx, id, action, payload)
 	if err != nil {
 		return err
+	}
+	if reply.State == "running" && c.ImageRunning != nil && (action == "compose-transaction" || action == "docker-transaction") {
+		c.ImageRunning()
 	}
 	var lastStage agentwire.APTStage
 	reported := false

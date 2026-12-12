@@ -34,6 +34,7 @@ type operation struct {
 	ErrorCode string                `json:"error_code,omitempty"`
 	APT       *aptOperationProgress `json:"apt_progress,omitempty"`
 	Compose   *composeStackResult   `json:"compose_progress,omitempty"`
+	Image     *imageProgress        `json:"image_progress,omitempty"`
 }
 
 type aptOperationProgress struct {
@@ -44,6 +45,20 @@ type aptOperationProgress struct {
 
 type aptProgressKey struct{}
 type composeProgressKey struct{}
+type imageProgressKey struct{}
+
+type imageProgress struct {
+	Target   app.PlanTarget `json:"target"`
+	Started  time.Time      `json:"started_at"`
+	Stage    string         `json:"stage"`
+	Workload string         `json:"workload,omitempty"`
+}
+
+func reportImageProgress(ctx context.Context, target app.PlanTarget, stage, workload string) {
+	if report, ok := ctx.Value(imageProgressKey{}).(func(app.PlanTarget, string, string)); ok {
+		report(target, stage, workload)
+	}
+}
 
 func reportAPTProgress(ctx context.Context, target app.PlanTarget, stage string) {
 	if report, ok := ctx.Value(aptProgressKey{}).(func(app.PlanTarget, string)); ok {
@@ -122,6 +137,11 @@ func (d *dashboard) submit(w http.ResponseWriter, action string, run updateActio
 			d.operations.mu.Lock()
 			defer d.operations.mu.Unlock()
 			d.operations.last.Compose = &progress
+		})
+		ctx = context.WithValue(ctx, imageProgressKey{}, func(target app.PlanTarget, stage, workload string) {
+			d.operations.mu.Lock()
+			defer d.operations.mu.Unlock()
+			d.operations.last.Image = &imageProgress{Target: target, Started: started, Stage: stage, Workload: workload}
 		})
 		var result any
 		err := ctx.Err()

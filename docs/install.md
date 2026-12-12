@@ -82,6 +82,10 @@ installed binaries.
   done
   install -m 700 serverupdateops "$staged/serverupdateops"
   mv -fT -- "$staged/serverupdateops" "$bin/serverupdateops"
+  if [ -f serverupdateops-update ]; then
+    install -m 700 serverupdateops-update "$staged/serverupdateops-update"
+    mv -fT -- "$staged/serverupdateops-update" "$bin/serverupdateops-update"
+  fi
   if systemctl --user is-active --quiet serverupdateops-web.service; then
     systemctl --user restart serverupdateops-web.service
   fi
@@ -97,3 +101,27 @@ new server or **Update agent** for an enrolled one. See the
 
 The separately supplied `serverupdateops-apt-helper` is for the scoped
 helper workflow described in [APT helper installation](https://github.com/mfuryto/serverupdateops/blob/v0.2.0/docs/apt-helper-installation.md).
+
+## Update from main or staging
+
+The install block above installs the updater when the verified archive
+includes it. From a reviewed source checkout, install it once with:
+
+```sh
+mkdir -p "$HOME/.local/bin"
+install -m 700 scripts/serverupdateops-update "$HOME/.local/bin/serverupdateops-update"
+```
+
+Then choose the branch to update to:
+
+```sh
+serverupdateops-update main
+serverupdateops-update staging
+```
+
+Run the command as the workstation user who runs the dashboard. It needs
+Git, a systemd user session and `flock`. It fetches the current branch tip
+from GitHub over HTTPS, builds the client and matching agent files, and
+restarts the dashboard. If the required Go 1.26.12 toolchain is unavailable,
+it downloads a checksum-pinned copy using curl. Use the release verification
+instructions above to install a signed release archive.

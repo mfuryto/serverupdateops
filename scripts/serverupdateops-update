@@ -1,0 +1,155 @@
+#!/bin/sh
+set -eu
+umask 077
+
+case "${1:-}" in
+  main|staging) [ "$#" -eq 1 ] || exit 2; branch=$1 ;;
+  *)
+    printf 'Usage: serverupdateops-update main|staging\n' >&2
+    exit 2
+    ;;
+esac
+
+fail() {
+  printf '%s\n' "$*" >&2
+  exit 1
+}
+
+[ "$(id -u)" -ne 0 ] || fail 'Run as the workstation user who runs ServerUpdateOps.'
+for tool in git systemctl flock; do
+  command -v "$tool" >/dev/null || fail "Install $tool on the workstation before updating."
+done
+systemctl --user show-environment >/dev/null ||
+  fail 'Run this command from the workstation user session.'
+
+case "$(uname -m):$(getconf LONG_BIT)" in
+  x86_64:64)
+    native=amd64
+    toolchain_arch=amd64
+    go_checksum=625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f
+    ;;
+  aarch64:64|arm64:64)
+    native=arm64
+    toolchain_arch=arm64
+    go_checksum=f9d17b1a3568a74cf5ff519f43de64dd6b90460fb0fc875324b3df8aba991428
+    ;;
+  armv6*:32|armv7*:32|armv8*:32|aarch64:32)
+    native=arm
+    toolchain_arch=armv6l
+    go_checksum=b74cda955e76d84e418ab126fb8f2c4deeecb182230e36e5e33851d316d9f5b7
+    ;;
+  *) fail 'Unsupported Linux workstation architecture.' ;;
+esac
+
+bin="$HOME/.local/bin"
+agents="$bin/serverupdateops-agents"
+service=serverupdateops-web.service
+mkdir -p -- "$agents"
+exec 9>"$bin/.serverupdateops-update.lock"
+flock -n 9 || fail 'A ServerUpdateOps client update is already running.'
+
+work=$(mktemp -d)
+staged=
+replacing=false
+was_running=false
+activating=false
+cleanup() {
+  result=$?
+  trap - EXIT
+  if [ "$replacing" = true ]; then
+    printf 'Client activation failed. Restoring the previous files.\n' >&2
+    if [ "$was_running" = false ] && [ "$activating" = true ]; then
+      systemctl --user stop "$service" || :
+    fi
+    for path in serverupdateops serverupdateops-agents/serverupdateops-linux-amd64 \
+      serverupdateops-agents/serverupdateops-linux-arm64 serverupdateops-agents/serverupdateops-linux-arm; do
+      if [ -e "$staged/backup/$path" ] || [ -L "$staged/backup/$path" ]; then
+        mv -fT -- "$staged/backup/$path" "$bin/$path" ||
+          printf 'Could not restore %s from %s.\n' "$path" "$staged/backup" >&2
+      else
+        rm -f -- "$bin/$path" || :
+      fi
+    done
+    if [ "$was_running" = true ]; then
+      systemctl --user restart "$service" || :
+    fi
+    printf 'Recovery files are in %s.\n' "$staged" >&2
+    staged=
+  fi
+  if [ -n "$staged" ]; then rm -rf -- "$staged"; fi
+  rm -rf -- "$work"
+  exit "$result"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+printf 'Fetching the latest %s commit…\n' "$branch"
+git init -q "$work/source"
+git -C "$work/source" -c http.followRedirects=false fetch --quiet --depth=1 --no-tags \
+  https://github.com/mfuryto/serverupdateops.git "refs/heads/$branch"
+git -C "$work/source" -c core.hooksPath=/dev/null checkout --quiet --detach FETCH_HEAD
+cd -- "$work/source"
+revision=$(git rev-parse HEAD)
+printf 'Building %s at %s.\n' "$branch" "$revision"
+
+export GOENV=off GOTOOLCHAIN=local GOWORK=off GOFLAGS='' GOEXPERIMENT=''
+export GOOS=linux GOAMD64=v1 GOARM64=v8.0 GOARM=6 CGO_ENABLED=0 GOPROXY=off GOSUMDB=off
+required=$(awk '$1 == "go" { print "go" $2; exit }' go.mod)
+go_binary=$(command -v go || :)
+if [ -z "$go_binary" ] || [ "$("$go_binary" env GOVERSION 2>/dev/null || :)" != "$required" ]; then
+  [ "$required" = go1.26.12 ] || fail "Install the required $required toolchain and run the update again."
+  command -v curl >/dev/null || fail 'Install curl to download Go 1.26.12.'
+  archive="$work/$required.linux-$toolchain_arch.tar.gz"
+  curl -q -fsSL --retry 2 "https://go.dev/dl/$required.linux-$toolchain_arch.tar.gz" -o "$archive"
+  printf '%s  %s\n' "$go_checksum" "$archive" | sha256sum --check --strict -
+  tar -xzf "$archive" -C "$work"
+  go_binary="$work/go/bin/go"
+fi
+[ "$("$go_binary" env GOVERSION)" = "$required" ] || fail "The build requires $required."
+
+staged=$(mktemp -d "$bin/.serverupdateops-install.XXXXXX")
+mkdir -p -- "$staged/backup/serverupdateops-agents" "$staged/new/serverupdateops-agents"
+for arch in amd64 arm64 arm; do
+  artifact="$staged/new/serverupdateops-agents/serverupdateops-linux-$arch"
+  GOARCH="$arch" "$go_binary" build -mod=readonly -trimpath -buildvcs=true \
+    -ldflags "-X github.com/mfuryto/serverupdateops/internal/webui.updateChannel=$branch" \
+    -o "$artifact" ./cmd/serverupdateops
+  "$go_binary" version -m "$artifact" > "$work/build-info"
+  grep -Fq "vcs.revision=$revision" "$work/build-info"
+  grep -Fq 'vcs.modified=false' "$work/build-info"
+done
+install -m 700 "$staged/new/serverupdateops-agents/serverupdateops-linux-$native" "$staged/new/serverupdateops"
+"$staged/new/serverupdateops" help >/dev/null
+
+for path in serverupdateops serverupdateops-agents/serverupdateops-linux-amd64 \
+  serverupdateops-agents/serverupdateops-linux-arm64 serverupdateops-agents/serverupdateops-linux-arm; do
+  if [ -e "$bin/$path" ] || [ -L "$bin/$path" ]; then
+    [ -f "$bin/$path" ] || [ -L "$bin/$path" ] || fail "Expected a client file at $bin/$path."
+    cp -a -- "$bin/$path" "$staged/backup/$path"
+  fi
+done
+if [ -n "${SSH_AUTH_SOCK:-}" ]; then
+  systemctl --user import-environment SSH_AUTH_SOCK
+fi
+if systemctl --user is-active --quiet "$service"; then
+  was_running=true
+fi
+
+replacing=true
+for arch in amd64 arm64 arm; do
+  name="serverupdateops-linux-$arch"
+  chmod 700 "$staged/new/serverupdateops-agents/$name"
+  mv -fT -- "$staged/new/serverupdateops-agents/$name" "$agents/$name"
+done
+mv -fT -- "$staged/new/serverupdateops" "$bin/serverupdateops"
+
+if [ "$was_running" = true ]; then
+  systemctl --user restart "$service"
+fi
+activating=true
+"$bin/serverupdateops" web install-service
+systemctl --user is-active --quiet "$service"
+"$bin/serverupdateops" web code
+replacing=false
+printf 'Installed %s at %s.\n' "$branch" "$revision"

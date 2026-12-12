@@ -36,7 +36,8 @@ gzip -n -c "$work/source.tar" > "$work/source.tar.gz"
   go build -mod=readonly -trimpath -o "$work/sbom" ./tests/qualification-sbom.go
   for arch in amd64 arm64 arm; do
     mkdir "$work/$arch"
-    GOARCH="$arch" go build -mod=readonly -trimpath -buildvcs=true -o "$work/$arch/" \
+    GOARCH="$arch" go build -mod=readonly -trimpath -buildvcs=true \
+      -ldflags "-X github.com/mfuryto/serverupdateops/internal/webui.releaseVersion=$version" -o "$work/$arch/" \
       ./cmd/serverupdateops ./cmd/serverupdateops-apt-helper
     for binary in "$work/$arch/"*; do
       build_info=$(go version -m "$binary")
@@ -52,6 +53,7 @@ gzip -n -c "$work/source.tar" > "$work/source.tar.gz"
     bundle="$work/bundle-$arch"
     mkdir -p "$bundle/serverupdateops-agents"
     cp -- "$work/$arch/serverupdateops" "$work/$arch/serverupdateops-apt-helper" "$bundle/"
+    cp -- scripts/serverupdateops-update "$bundle/"
     for companion in amd64 arm64 arm; do
       if [ "$companion" = "$arch" ]; then continue; fi
       cp -- "$work/$companion/serverupdateops" "$bundle/serverupdateops-agents/serverupdateops-linux-$companion"
@@ -69,14 +71,14 @@ gzip -n -c "$work/source.tar" > "$work/source.tar.gz"
       "$version" "$revision" "$target" "$toolchain" > "$bundle/BUILD-INFO"
     (
       cd "$bundle"
-      chmod 0755 serverupdateops serverupdateops-apt-helper serverupdateops-agents serverupdateops-agents/*
+      chmod 0755 serverupdateops serverupdateops-update serverupdateops-apt-helper serverupdateops-agents serverupdateops-agents/*
       chmod 0644 BUILD-INFO GO-LICENSE GO-PATENTS INSTALL.md LICENSE serverupdateops.cdx.json source.tar.gz
-      sha256sum BUILD-INFO GO-LICENSE GO-PATENTS INSTALL.md LICENSE serverupdateops \
+      sha256sum BUILD-INFO GO-LICENSE GO-PATENTS INSTALL.md LICENSE serverupdateops serverupdateops-update \
         serverupdateops-apt-helper serverupdateops-agents/* serverupdateops.cdx.json source.tar.gz > SHA256SUMS
       chmod 0644 SHA256SUMS
       tar --format=ustar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
         -cf "$work/bundle.tar" -- BUILD-INFO GO-LICENSE GO-PATENTS INSTALL.md LICENSE SHA256SUMS \
-        serverupdateops serverupdateops-apt-helper serverupdateops-agents serverupdateops.cdx.json source.tar.gz
+        serverupdateops serverupdateops-update serverupdateops-apt-helper serverupdateops-agents serverupdateops.cdx.json source.tar.gz
     )
     gzip -n -c "$work/bundle.tar" > "$work/$name"
     ln -T -- "$work/$name" "$output/$name"

@@ -67,6 +67,10 @@ sudo or an existing explicit root SSH login. For a controller and server with di
 can send the right agent automatically. A systemd user service can start the
 dashboard at login.
 
+Use `serverupdateops-update main` or `serverupdateops-update staging` to
+update the Linux workstation from the latest commit on that branch.
+See the [one-time updater setup](docs/install.md#update-from-main-or-staging).
+
 To save SSH or sudo passwords across sessions, install `secret-tool` and use
 a Linux desktop keyring on the workstation. See
 [optional password storage setup](docs/install.md#optional-save-server-passwords).

@@ -138,7 +138,8 @@ func (d *dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				app.Inventory
 				RememberSignIn bool                  `json:"remember_sign_in"`
 				SavedPasswords map[string]savedRoles `json:"saved_passwords,omitempty"`
-			}{inventory, d.sessionStore != "", d.savedPasswordStatus(inventory.Hosts)})
+				ClientBuild    string                `json:"client_build"`
+			}{inventory, d.sessionStore != "", d.savedPasswordStatus(inventory.Hosts), clientBuildLabel()})
 		}
 	case "/api/browser-session", "/api/inventory/passwords", "/api/assessment", "/api/inventory/hosts", "/api/inventory/hosts/edit", "/api/inventory/hosts/delete", "/api/inventory/ssh-check":
 		if !acceptMethod(w, r, http.MethodPost) {

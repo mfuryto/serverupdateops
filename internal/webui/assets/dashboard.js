@@ -210,6 +210,8 @@ import { initializeMaintenance } from "/maintenance.js";
     const inventory = await request("/api/inventory");
     hosts = inventory.hosts;
     savedPasswords = inventory.saved_passwords || {};
+    text("client-build", inventory.client_build || "");
+    show("client-build", Boolean(inventory.client_build));
     show("remember-sign-in-choice", inventory.remember_sign_in);
     selectHost(hosts.find((host) => host.id === selected?.id) || hosts[0] || null);
   }

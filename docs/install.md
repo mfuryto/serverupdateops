@@ -122,7 +122,10 @@ serverupdateops-update staging
 Run the command as the workstation user who runs the dashboard. It needs
 Git, a systemd user session and `flock`. It fetches the current branch tip
 from GitHub over HTTPS, builds the client and matching agent files, and
-restarts the dashboard. If the required Go 1.26.12 toolchain is unavailable,
+restarts the dashboard. The dashboard footer shows the source version, branch
+and commit. Update the source version in `internal/webui/build.go` on
+`staging` before promoting a new version to `main`.
+If the required Go 1.26.12 toolchain is unavailable,
 it downloads a checksum-pinned copy using curl. Use the release verification
 instructions above to install a signed release archive.
 

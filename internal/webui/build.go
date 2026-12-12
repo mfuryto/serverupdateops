@@ -5,6 +5,8 @@ import (
 	"strings"
 )
 
+const sourceVersion = "v1.1.0"
+
 // Release and branch builds set these through the Go linker.
 var releaseVersion string
 var updateChannel string
@@ -17,7 +19,7 @@ func clientBuildLabel() string {
 	}
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
-		return "Development build"
+		return sourceVersion + " · Development build"
 	}
 	if strings.HasPrefix(info.Main.Version, "v") && updateChannel == "" {
 		return info.Main.Version
@@ -32,14 +34,18 @@ func clientBuildLabel() string {
 			modified = setting.Value == "true"
 		}
 	}
+	label := sourceVersion
+	if updateChannel != "" {
+		label += " · " + updateChannel
+	}
 	if revision == "" {
-		return "Development build"
+		if updateChannel == "" {
+			return label + " · Development build"
+		}
+		return label
 	}
 	if modified {
 		revision += " (modified)"
 	}
-	if updateChannel != "" {
-		return updateChannel + " · " + revision
-	}
-	return "Build " + revision
+	return label + " · " + revision
 }

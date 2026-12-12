@@ -62,7 +62,12 @@ After signing in to the dashboard, choose the update action to start it.
   The exception applies to that operation. The receipt records it.
 - **Containers → Docker** and **Containers → Compose** list workloads through the
   agent. Choose **Check for updates** to see the tracked image and candidate
-  platform digest. Review and approve that digest for the running workload
+  platform digest. For each candidate, the dashboard checks the update
+  requirements through the enrolled agent and shows whether it is ready
+  for review or blocked. Docker checks include container settings, networks
+  and writable-layer changes. Compose checks include the project files,
+  current registration and rendered service model. These checks do not pull
+  an image or replace a container. Review and approve the digest for the running workload
   before the controller starts the rollout. An existing Docker health check
   must pass. Containers without a Docker health check are eligible. The
   agent observes the approved image running across two samples and the

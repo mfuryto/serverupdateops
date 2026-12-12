@@ -35,9 +35,10 @@ type dockerUpdateComparison struct {
 type dockerUpdateCheck struct {
 	Target app.PlanTarget `json:"target"`
 	app.DockerUpdateCheck
-	DigestImage string `json:"digest_image,omitempty"`
-	Tracked     bool   `json:"tracked"`
-	Status      string `json:"status"`
+	DigestImage string          `json:"digest_image,omitempty"`
+	Tracked     bool            `json:"tracked"`
+	Status      string          `json:"status"`
+	Readiness   *imageReadiness `json:"readiness,omitempty"`
 }
 
 type dockerScanEntry struct {
@@ -51,6 +52,8 @@ type dockerUpdateScan struct {
 	dockerUpdateInventory
 	Checks map[string]dockerScanEntry `json:"checks"`
 }
+
+type dockerPreflight func(context.Context, discovery.DockerSnapshot, discovery.DockerContainer) imageReadiness
 
 func (d *dashboard) prepareDockerUpdates(w http.ResponseWriter, r *http.Request, action string, passwords *operationPasswords) (updateAction, bool) {
 	input := struct {
@@ -117,12 +120,16 @@ func (d *dashboard) prepareDockerUpdates(w http.ResponseWriter, r *http.Request,
 		}
 		observer := transport
 		agent := d.app.HasHostAgent(input.Target)
+		var preflight dockerPreflight
 		if agent {
 			client, err := d.hostAgentClient(ctx, host)
 			if err != nil {
 				return nil, err
 			}
 			observer = client
+			preflight = func(ctx context.Context, snapshot discovery.DockerSnapshot, container discovery.DockerContainer) imageReadiness {
+				return d.imageReadiness(ctx, host, client, client.HostKey, snapshot, container)
+			}
 		}
 		if action == "docker-check-all" {
 			snapshot, err := observer.InspectDocker(ctx, host.Destination, host.Bastion)
@@ -135,7 +142,7 @@ func (d *dashboard) prepareDockerUpdates(w http.ResponseWriter, r *http.Request,
 			}
 			inventory.Agent = agent
 			if input.Project == "" && !input.ComposeOnly {
-				return checkAllDockerUpdates(ctx, inventory, snapshot, resolver), nil
+				return checkAllDockerUpdates(ctx, inventory, snapshot, resolver, preflight), nil
 			}
 			scoped := inventory
 			scoped.Images = nil
@@ -148,16 +155,29 @@ func (d *dashboard) prepareDockerUpdates(w http.ResponseWriter, r *http.Request,
 			if input.Project != "" && len(scoped.Images) == 0 {
 				return nil, errComposeStackMembership
 			}
-			result := checkAllDockerUpdates(ctx, scoped, snapshot, resolver)
+			result := checkAllDockerUpdates(ctx, scoped, snapshot, resolver, preflight)
 			result.dockerUpdateInventory = inventory
 			return result, nil
 		}
 		if action == "docker-check-update" {
-			check, err := app.CheckDockerUpdate(ctx, host, input.Container, observer, resolver)
+			snapshot, err := observer.InspectDocker(ctx, host.Destination, host.Bastion)
 			if err != nil {
 				return nil, err
 			}
-			return newDockerUpdateCheck(input.Target, check)
+			for _, container := range snapshot.Containers {
+				if container.ID == input.Container {
+					check, err := app.CheckObservedDockerUpdate(ctx, host.ID, snapshot, container, time.Now().UTC(), resolver)
+					if err != nil {
+						return nil, err
+					}
+					result, err := newDockerUpdateCheck(input.Target, check)
+					if err == nil {
+						result.inspectReadiness(ctx, snapshot, container, preflight)
+					}
+					return result, err
+				}
+			}
+			return nil, app.ErrDockerContainer
 		}
 		if action == "docker-find-tags" {
 			lister, ok := resolver.(registry.TagLister)
@@ -245,7 +265,20 @@ func composeLocationChanged(project app.ComposeProject, container discovery.Dock
 	return !project.MatchesContainerFiles(container)
 }
 
-func checkAllDockerUpdates(ctx context.Context, inventory dockerUpdateInventory, snapshot discovery.DockerSnapshot, resolver registry.Resolver) dockerUpdateScan {
+func (check *dockerUpdateCheck) inspectReadiness(ctx context.Context, snapshot discovery.DockerSnapshot, container discovery.DockerContainer, preflight dockerPreflight) {
+	if check.Status != "available" || preflight == nil {
+		return
+	}
+	checkCtx, stop := context.WithTimeout(ctx, 20*time.Second)
+	defer stop()
+	result := preflight(checkCtx, snapshot, container)
+	if errors.Is(checkCtx.Err(), context.DeadlineExceeded) {
+		result = imageReadiness{State: "blocked", Detail: "The update requirements check timed out. Check this container again."}
+	}
+	check.Readiness = &result
+}
+
+func checkAllDockerUpdates(ctx context.Context, inventory dockerUpdateInventory, snapshot discovery.DockerSnapshot, resolver registry.Resolver, preflight dockerPreflight) dockerUpdateScan {
 	const workers = 4
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
@@ -285,6 +318,7 @@ func checkAllDockerUpdates(ctx context.Context, inventory dockerUpdateInventory,
 				} else if result, err := newDockerUpdateCheck(inventory.Target, check); err != nil {
 					results[i] = dockerScanEntry{Status: "failed", Error: updateError(err)}
 				} else {
+					result.inspectReadiness(ctx, snapshot, row.Container, preflight)
 					results[i] = dockerScanEntry{Status: result.Status, Check: &result}
 				}
 			}

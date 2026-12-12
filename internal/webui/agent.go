@@ -74,8 +74,8 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 	}
 	install := action == "agent-install" || reenroll
 	var resolver registry.Resolver
-	if action == "agent-compose-readiness" && !rolloutwire.ValidDigest(input.Container) {
-		http.Error(w, "Select an observed Compose container.", http.StatusBadRequest)
+	if action == "agent-image-readiness" && !rolloutwire.ValidDigest(input.Container) {
+		http.Error(w, "Select an observed container.", http.StatusBadRequest)
 		return nil, false
 	}
 	if action == "agent-image-update" {
@@ -180,16 +180,17 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			return result, nil
 		case "agent-latest":
 			return d.lastAgentUpdate(ctx, input.Target, client)
-		case "agent-compose-readiness":
-			observed, err := observedAgentContainer(ctx, client, input.Container)
+		case "agent-image-readiness":
+			snapshot, err := client.InspectDocker(ctx, host.Destination, host.Bastion)
 			if err != nil {
 				return nil, err
 			}
-			if err := d.checkAgentComposeFiles(ctx, client, host, observed); err != nil {
-				return nil, err
+			for _, container := range snapshot.Containers {
+				if container.ID == input.Container {
+					return d.imageReadiness(ctx, host, client, key, snapshot, container), nil
+				}
 			}
-			result.State = "ready"
-			return result, nil
+			return nil, app.ErrDockerContainer
 		case "agent-apt-refresh", "agent-apt-upgrade":
 			return d.runAgentAPT(ctx, input.Target, client, strings.TrimPrefix(action, "agent-"))
 		case "agent-apt-fix":
@@ -526,35 +527,6 @@ func observedAgentContainer(ctx context.Context, client discovery.AgentClient, i
 		}
 	}
 	return discovery.DockerContainer{}, app.ErrDockerContainer
-}
-
-func (d *dashboard) checkAgentComposeFiles(ctx context.Context, client discovery.AgentClient, host app.Host, observed discovery.DockerContainer) error {
-	if observed.ComposeProject == "" {
-		return app.ErrDockerContainer
-	}
-	projects, err := d.app.ComposeProjects()
-	if err != nil {
-		return err
-	}
-	directory, names := observed.ComposeDirectory, strings.Split(observed.ComposeFiles, ",")
-	for _, project := range projects.Projects {
-		if project.HostID == host.ID && project.HostRegistration == host.Registration && project.Name == observed.ComposeProject {
-			if composeLocationChanged(project, observed) {
-				return errAgentComposeMoved
-			}
-			directory = project.Directory
-			names = make([]string, 0, len(project.Files))
-			for _, file := range project.Files {
-				names = append(names, file.Path)
-			}
-			break
-		}
-	}
-	if directory == "" {
-		return errAgentComposePaths
-	}
-	_, err = client.InspectComposeFiles(ctx, host.Destination, host.Bastion, directory, names)
-	return err
 }
 
 func (d *dashboard) ensureAgentComposeProject(ctx context.Context, host app.Host, observed discovery.DockerContainer, client app.ComposeInspector) error {

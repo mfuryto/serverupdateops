@@ -275,9 +275,15 @@ func composeRegistration(project ComposeProject) string {
 }
 
 func composeRequest(evidence ComposePlanEvidence) discovery.ComposeTransaction {
+	request := evidence.Project.ModelRequest(evidence.Service)
+	request.ModelSHA256 = evidence.ModelSHA256
+	request.AllowNoHealthcheck = evidence.AllowNoHealthcheck
+	return request
+}
+
+// ModelRequest identifies the exact project files for a read-only model check.
+func (p ComposeProject) ModelRequest(service string) discovery.ComposeTransaction {
 	return discovery.ComposeTransaction{
-		Files: evidence.Project.ComposeFiles, Project: evidence.Project.Name, Service: evidence.Service,
-		Registration: composeRegistration(evidence.Project), ModelSHA256: evidence.ModelSHA256,
-		AllowNoHealthcheck: evidence.AllowNoHealthcheck,
+		Files: p.ComposeFiles, Project: p.Name, Service: service, Registration: composeRegistration(p),
 	}
 }

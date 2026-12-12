@@ -465,12 +465,14 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     if (dockerChecks) {
       const checks = inventoryRows.map(({container}) => dockerChecks[container.id]);
       const available = checks.filter((entry) => entry?.status === "available").length;
+      const blocked = checks.filter((entry) => entry?.check?.readiness?.state === "blocked").length;
       const attention = checks.filter((entry) => entry && ["failed", "timed_out", "unverified", "untracked", "partial"].includes(entry.status)).length;
       const local = checks.filter((entry) => entry?.status === "local").length;
       const scanned = checks.filter(Boolean).length;
       setText("docker-scan-status",
         "Checked " + scanned + " of " + checks.length + " · " + available +
-        " with updates" + (local ? " · " + local + " local images without registry tags" : "") +
+        " with updates" + (blocked ? " · " + blocked + " blocked" : "") +
+        (local ? " · " + local + " local images without registry tags" : "") +
         (attention ? " · " + attention + " need attention" : ""));
     }
     if (compose) {
@@ -534,20 +536,28 @@ export function initializeMaintenance(request, showAssessment, showArea) {
       status.append(element("span", entry.suggested ? "Unchecked" : "No registry reference"));
     }
     status.append(element("small", [container.state, health].filter(Boolean).join(" · ")));
-    if (available && !dockerReadyForUpdate(container)) {
+    const readiness = finding?.check?.readiness;
+    if (readiness?.state === "ready") {
+      status.append(element("small", "Ready for review"));
+    } else if (readiness?.state === "blocked") {
+      status.append(element("small", "Blocked · " + readiness.detail));
+    } else if (available && !dockerReadyForUpdate(container)) {
       status.append(element("small", container.state !== "running" ? "Start the container before updating." : "Configured health check has not passed."));
     } else if (available && selecting && serviceCounts.get(container.compose_service) > 1) {
       status.append(element("small", "Scaled service · needs individual review."));
     }
     if (finding?.error) status.append(element("small", finding.error));
-    const button = element("button", available ? "Review update" : finding?.check ? "View result"
+    const button = element("button", readiness?.state === "blocked" ? "Check again" : available ? "Review update" : finding?.check ? "View result"
       : finding?.issuer ? "Set issuer" : finding ? "Retry check" : "Check for updates");
     button.type = "button";
     button.className = "secondary";
     button.disabled = busy || !entry.suggested;
     button.addEventListener("click", () => {
       selectDockerContainer(entry);
-      if (finding?.check) {
+      if (readiness?.state === "blocked") {
+        dockerIssuer = finding.tokenOrigin || "";
+        checkDockerUpdate();
+      } else if (finding?.check) {
         dockerIssuer = finding.tokenOrigin || "";
         form("docker-compare-form").namedItem("token-origin").value = dockerIssuer;
         if (finding.check.tags) showDockerTags(finding.check);
@@ -592,7 +602,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     for (const {container} of members) {
       const finding = dockerChecks?.[container.id];
       const image = finding?.check?.tags?.pinned_image || finding?.check?.digest_image;
-      if (container.compose_service && counts.get(container.compose_service) === 1 && dockerReadyForUpdate(container) && finding?.status === "available" && image) {
+      if (container.compose_service && counts.get(container.compose_service) === 1 && dockerReadyForUpdate(container) && finding?.status === "available" && finding.check?.readiness?.state === "ready" && image) {
         eligible.set(container.id, {container: container.id, service: container.compose_service, image, token_origin: finding.tokenOrigin || ""});
       }
     }
@@ -774,20 +784,20 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     const selected = dockerSelection?.container.id === compared.container_id;
     const changed = compared.manifest_comparison === "different" && compared.config_comparison === "different";
     if (selected && changed && (!dockerInventory?.agent || result.tracked)) {
-      recordDockerCandidate(result.target, compared.container_id, result.digest_image, compared.registry_reference);
+      recordDockerCandidate(result.target, compared.container_id, result.digest_image, compared.registry_reference, result.readiness);
     }
   }
 
-  function recordDockerCandidate(target, container, image, tracking) {
+  function recordDockerCandidate(target, container, image, tracking, readiness) {
     if (!sameRoute(target, host) || dockerSelection?.container.id !== container) return;
-    dockerCandidate = {target, container, image, tracking, token_origin: dockerIssuer};
+    dockerCandidate = {target, container, image, tracking, token_origin: dockerIssuer, readiness};
     const row = dockerSelection.container;
     const ready = dockerReadyForUpdate(row);
     show("approve-agent-image-update", Boolean(dockerInventory?.agent && ready));
-    setText("approve-agent-image-update", row.compose_project ? "Review Compose service update" : "Review container update");
+    setText("approve-agent-image-update", readiness?.state === "blocked" ? "Check requirements again" : row.compose_project ? "Review Compose service update" : "Review container update");
     show("docker-to-compose", !dockerInventory?.agent && Boolean(dockerSelection.compose_registered && row.compose_project));
     show("prepare-docker-rollout", !dockerInventory?.agent && !row.compose_project && ready);
-    const prerequisite = row.state !== "running" ? "Start the container before updating it."
+    const prerequisite = readiness?.state === "blocked" ? readiness.detail : row.state !== "running" ? "Start the container before updating it."
       : !ready ? "Wait for the configured Docker health check to pass before updating."
         : row.compose_project && !dockerInventory?.agent && !dockerSelection.compose_registered
           ? "Register the Compose project before creating a plan." : "";
@@ -805,7 +815,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     showDockerCandidateEvidence(tags.current_image, tags.candidate_tag, tags.candidate?.platform, tags.pinned_image);
     show("docker-comparison", true);
     if (tags.pinned_image && (!dockerInventory?.agent || result.tracked)) {
-      recordDockerCandidate(result.target, tags.container_id, tags.pinned_image, tags.candidate_tag);
+      recordDockerCandidate(result.target, tags.container_id, tags.pinned_image, tags.candidate_tag, result.readiness);
     }
   }
 
@@ -831,11 +841,12 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     const {target, container, image, token_origin} = candidate;
     const row = dockerSelection.container;
     const workload = row.compose_project ? row.compose_project + " / " + row.compose_service : row.name;
-    if (row.compose_project) {
-      setText("docker-plan-prerequisite", "Checking the Compose project files and environment…");
+    if (candidate.readiness?.state !== "ready") {
+      setText("docker-plan-prerequisite", "Checking update requirements…");
       show("docker-plan-prerequisite", true);
-      const check = await run("agent-compose-readiness", {target, container}, [host.id]);
+      const check = await run("agent-image-readiness", {target, container}, [host.id]);
       if (candidate !== dockerCandidate || !sameRoute(target, host) || check?.result?.state !== "ready" || check.error) return;
+      candidate.readiness = check.result;
       show("docker-plan-prerequisite", false);
     }
     ask("agent-image-update", {target, container, image, token_origin}, undefined, "Approve image update",
@@ -1525,13 +1536,14 @@ export function initializeMaintenance(request, showAssessment, showArea) {
       message(job.error);
       return;
     }
-    if (job.action === "agent-compose-readiness") {
-      if (job.error && dockerCandidate && sameRoute(dockerCandidate.target, host)) {
-        setText("docker-plan-prerequisite", "Compose update blocked. " + job.error);
+    if (job.action === "agent-image-readiness") {
+      const detail = job.error || (result?.state === "blocked" ? result.detail : "");
+      if (detail && dockerCandidate && sameRoute(dockerCandidate.target, host)) {
+        setText("docker-plan-prerequisite", "Update blocked. " + detail);
         show("docker-plan-prerequisite", true);
         $("docker-comparison").focus();
       }
-      message(job.error && !dockerCandidate ? job.error : "");
+      message(detail && !dockerCandidate ? detail : "");
       return;
     }
     if (isAgentAPT(job.action)) {
@@ -1617,7 +1629,8 @@ export function initializeMaintenance(request, showAssessment, showArea) {
       message(dockerAccessNeeded ? "" : job.error);
     } else if (job.action === "docker-check-update" && result) {
       const id = result.tags?.container_id || result.comparison?.container_id;
-      if (dockerChecks && id === dockerSelection?.container.id && sameRoute(result.target, host)) {
+      if (id === dockerSelection?.container.id && sameRoute(result.target, host)) {
+        dockerChecks ??= {};
         dockerChecks[id] = {status: result.status, check: result, tokenOrigin: dockerIssuer};
         drawDockerInventory();
       }
@@ -1730,7 +1743,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
       "agent-apt-upgrade": "Refreshing, updating and verifying packages…",
       "agent-apt-upgrade-selected": "Checking and updating the selected package versions…",
       "agent-apt-fix": "Revalidating the approved security update…",
-      "agent-compose-readiness": "Checking Compose update requirements…",
+      "agent-image-readiness": "Checking container update requirements…",
       "agent-compose-stack-update": "Checking the selected services, then updating and verifying them one at a time…",
       "agent-image-update": "Applying the approved image and verifying the running container…",
     };

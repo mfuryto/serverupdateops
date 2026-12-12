@@ -34,7 +34,9 @@ const (
 	ProtocolV9  = "serverupdateops-agent-v9"
 	ProtocolV10 = "serverupdateops-agent-v10"
 	ProtocolV11 = "serverupdateops-agent-v11"
+	ProtocolV12 = "serverupdateops-agent-v12"
 
+	APTUpgradeGroup           = "apt-upgrade-group"
 	APTUpgradeSelected        = "apt-upgrade-selected"
 	APTUpgradeOverridePhasing = "apt-upgrade-override-phasing"
 )
@@ -62,6 +64,16 @@ type APTSelection struct {
 	Architecture  string `json:"architecture"`
 	Candidate     string `json:"candidate"`
 	ArchiveSHA256 string `json:"archive_sha256,omitempty"`
+}
+
+// APTGroup binds a repeated simulation to exactly the upgrades and new
+// dependencies reviewed together. Initial selections have Reviewed unset.
+type APTGroup struct {
+	Selected        []APTSelection `json:"selected"`
+	Additional      []APTSelection `json:"additional,omitempty"`
+	NewDependencies []APTSelection `json:"new_dependencies,omitempty"`
+	OverridePhasing bool           `json:"override_phasing,omitempty"`
+	Reviewed        bool           `json:"reviewed,omitempty"`
 }
 
 var ErrRequest = errors.New("invalid or unauthorized agent request")

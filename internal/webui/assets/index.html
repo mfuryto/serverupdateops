@@ -189,7 +189,7 @@
               <details id="apt-required-updates" hidden>
                 <summary id="apt-required-summary">Additional updates required by APT</summary>
                 <ul id="apt-required-list"></ul>
-                <button id="review-apt-required" class="secondary" type="button" hidden>Include required updates in selection</button>
+                <button id="review-apt-required" class="secondary" type="button" hidden>Review and install package group</button>
               </details>
               <p id="apt-agent-installed-at" class="muted" hidden></p>
             </div>
@@ -199,7 +199,7 @@
               <div id="apt-selection" class="action-row" hidden>
                 <label class="choice"><input id="apt-select-all" type="checkbox"> Select all candidates</label>
                 <span id="apt-selected-count" class="muted" role="status"></span>
-                <span class="muted">Updates may install required new dependencies.</span>
+                <span class="muted">Review additional changes when APT requires dependencies.</span>
               </div>
               <label id="apt-phasing-choice" class="choice" hidden>
                 <input id="apt-override-phasing" type="checkbox"> Include updates waiting for phased rollout

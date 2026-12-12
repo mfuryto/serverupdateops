@@ -41,9 +41,10 @@ type aptResult struct {
 }
 
 type aptScopeReview struct {
-	Selected    []agentwire.APTSelection `json:"selected"`
-	Additional  []agentwire.APTSelection `json:"additional,omitempty"`
-	PlanChanged bool                     `json:"plan_changed,omitempty"`
+	Selected        []agentwire.APTSelection `json:"selected"`
+	Additional      []agentwire.APTSelection `json:"additional,omitempty"`
+	NewDependencies []agentwire.APTSelection `json:"new_dependencies,omitempty"`
+	PlanChanged     bool                     `json:"plan_changed,omitempty"`
 }
 
 type aptSkipped struct {
@@ -136,7 +137,7 @@ func readAPTChanges(output string, allowNew bool, limit int) ([]aptChange, error
 
 const includePhasedUpdates = "APT::Get::Always-Include-Phased-Updates=true"
 
-func runAPTWorkflow(ctx context.Context, upgrade bool, selected []agentwire.APTSelection, overridePhasing bool, report func(agentwire.APTStage)) (aptResult, error) {
+func runAPTWorkflow(ctx context.Context, upgrade bool, selected []agentwire.APTSelection, overridePhasing bool, review *agentwire.APTGroup, report func(agentwire.APTStage)) (aptResult, error) {
 	flags := []string{"-o", "APT::Get::AllowUnauthenticated=false", "-o", "Acquire::AllowInsecureRepositories=false",
 		"-o", "Acquire::AllowDowngradeToInsecureRepositories=false", "-o", "DPkg::Lock::Timeout=30",
 		"-o", "APT::Ignore-Hold=false", "-o", "APT::Get::allow-change-held-packages=false",
@@ -173,6 +174,10 @@ func runAPTWorkflow(ctx context.Context, upgrade bool, selected []agentwire.APTS
 			return aptResult{}, err
 		}
 	}
+	if review != nil && review.Reviewed && len(skipped) != 0 {
+		return aptResult{State: "blocked_scope", Skipped: skipped, OverridePhasing: overridePhasing,
+			Scope: &aptScopeReview{Selected: aptPlanSelections(plan), PlanChanged: true}}, errors.New("One or more approved packages are no longer eligible. Check available updates and review the selection again")
+	}
 	if len(plan) == 0 {
 		return aptResult{State: "current", Skipped: skipped, OverridePhasing: overridePhasing}, nil
 	}
@@ -197,17 +202,19 @@ func runAPTWorkflow(ctx context.Context, upgrade bool, selected []agentwire.APTS
 	if err != nil {
 		return aptResult{}, fmt.Errorf("APT stopped before installation while checking the exact package versions: %w", err)
 	}
-	additional, changed := aptPlanDrift(plan, checked)
-	if changed || len(additional) != 0 {
-		if selected != nil {
-			message := "APT requires additional upgrades to installed packages. Review the required updates before retrying"
-			if changed {
-				message = "The approved package versions or installed baseline changed during simulation. Check available updates and review the selection"
-			}
-			return aptResult{State: "blocked_scope", Skipped: skipped, OverridePhasing: overridePhasing,
-				Scope: &aptScopeReview{Selected: aptPlanSelections(plan), Additional: aptPlanSelections(additional), PlanChanged: changed}}, errors.New(message)
+	scope := reviewAPTChanges(plan, checked, review)
+	if scope != nil {
+		if selected == nil {
+			return aptResult{}, aptScope
 		}
-		return aptResult{}, aptScope
+		message := "APT requires additional upgrades to installed packages. Review the required updates before retrying"
+		if review != nil {
+			message = "Review the package updates and dependencies required by APT before installing"
+		}
+		if scope.PlanChanged {
+			message = "The approved package versions or installed baseline changed during simulation. Check available updates and review the selection"
+		}
+		return aptResult{State: "blocked_scope", Skipped: skipped, OverridePhasing: overridePhasing, Scope: scope}, errors.New(message)
 	}
 	for _, pkg := range selected {
 		if pkg.ArchiveSHA256 == "" {
@@ -391,9 +398,35 @@ func aptChangeKey(change aptChange) [2]string {
 func aptPlanSelections(plan []aptChange) []agentwire.APTSelection {
 	selections := make([]agentwire.APTSelection, 0, len(plan))
 	for _, change := range plan {
-		selections = append(selections, agentwire.APTSelection{Package: aptChangeKey(change)[0], Architecture: change.Architecture, Candidate: change.After})
+		selections = append(selections, aptPlanSelection(change))
 	}
 	return selections
+}
+
+func aptPlanSelection(change aptChange) agentwire.APTSelection {
+	return agentwire.APTSelection{Package: aptChangeKey(change)[0], Architecture: change.Architecture, Candidate: change.After}
+}
+
+func reviewAPTChanges(plan, checked []aptChange, review *agentwire.APTGroup) *aptScopeReview {
+	additional, changed := aptPlanDrift(plan, checked)
+	additionalSelections := aptPlanSelections(additional)
+	var dependencies []agentwire.APTSelection
+	dependencyReview := len(additional) != 0
+	if review != nil {
+		for _, change := range checked {
+			if change.Before == "" {
+				dependencies = append(dependencies, aptPlanSelection(change))
+			}
+		}
+		// The wire order is the order in the reviewed simulation.
+		dependencyReview = !slices.Equal(additionalSelections, review.Additional) ||
+			!slices.Equal(dependencies, review.NewDependencies)
+	}
+	if !changed && !dependencyReview {
+		return nil
+	}
+	return &aptScopeReview{Selected: aptPlanSelections(plan), Additional: additionalSelections,
+		NewDependencies: dependencies, PlanChanged: changed}
 }
 
 func aptPlanDrift(plan, checked []aptChange) (additional []aptChange, changed bool) {

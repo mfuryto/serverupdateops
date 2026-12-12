@@ -197,9 +197,12 @@ Under **Packages → Package updates**, choose **Refresh package lists** for a
 fresh view or **Check cached package updates** to inspect existing indexes.
 Select packages individually or choose **Select all candidates** to select
 the complete list. Choose **Update selected packages** to start the reviewed
-selection. If simulation requires upgrades to additional installed packages,
-open the result details and choose **Include required updates in selection**
-to review the exact combined selection before starting again. The progress
+selection. When APT requires additional upgrades or new dependencies, the dashboard
+selects the required package group and displays the original package names
+and exact versions. Choose **Review and install package group** to approve
+that group. This also works when starting from a CVE, and a successful CVE
+update still triggers a separate advisory check. Update the host agent to use
+this review workflow. The progress
 display and receipt distinguish simulation, installation, version checks and
 service evidence. Phased rollout overrides require separate confirmation.
 

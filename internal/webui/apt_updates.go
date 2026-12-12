@@ -43,6 +43,13 @@ type aptAgentReport struct {
 	LastVerified *aptAgentVerification    `json:"last_verified,omitempty"`
 	Advisory     *aptAdvisoryVerification `json:"advisory_verification,omitempty"`
 	AdvisoryFix  bool                     `json:"advisory_fix,omitempty"`
+	FixReview    *aptFixIntent            `json:"fix_review,omitempty"`
+	Requested    []agentwire.APTSelection `json:"requested,omitempty"`
+}
+
+type aptFixIntent struct {
+	Finding app.APTFixRequest `json:"finding"`
+	Check   app.APTFixCheck   `json:"check"`
 }
 
 type aptAdvisoryVerification struct {
@@ -68,11 +75,11 @@ func (d *dashboard) runAgentAPT(ctx context.Context, target app.PlanTarget, clie
 }
 
 func (d *dashboard) recordAgentAPT(ctx context.Context, target app.PlanTarget, client aptAgentClient, action, command string, input any) (aptAgentReport, error) {
-	return d.recordAgentAPTWithVerification(ctx, target, client, action, command, input, nil)
+	return d.recordAgentAPTWithVerification(ctx, target, client, action, command, input, nil, nil, nil)
 }
 
-func (d *dashboard) recordAgentAPTWithVerification(ctx context.Context, target app.PlanTarget, client aptAgentClient, action, command string, input any, verify func() aptAdvisoryVerification) (aptAgentReport, error) {
-	report := aptAgentReport{Target: target, Action: action, AdvisoryFix: verify != nil}
+func (d *dashboard) recordAgentAPTWithVerification(ctx context.Context, target app.PlanTarget, client aptAgentClient, action, command string, input any, requested []agentwire.APTSelection, fix *aptFixIntent, verify func() aptAdvisoryVerification) (aptAgentReport, error) {
+	report := aptAgentReport{Target: target, Action: action, AdvisoryFix: fix != nil, FixReview: fix, Requested: requested}
 	err := client.Call(ctx, command, input, &report.Receipt)
 	report.Finished = time.Now().UTC()
 	if err != nil {
@@ -139,6 +146,15 @@ func (d *dashboard) aptAgentReport(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, updateError(err), http.StatusConflict)
 		return
 	}
+	report, err := d.readAPTAgentReport(target)
+	if err != nil {
+		http.Error(w, "The last APT result could not be read.", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, report)
+}
+
+func (d *dashboard) readAPTAgentReport(target app.PlanTarget) (*aptAgentReport, error) {
 	var report *aptAgentReport
 	err := d.app.StateDir.WithLock(false, func(tx local.Tx) error {
 		data, err := tx.ReadLimit("agent-apt-"+target.StorageKey()+".json", maxAPTAgentReportSize)
@@ -154,11 +170,38 @@ func (d *dashboard) aptAgentReport(w http.ResponseWriter, r *http.Request) {
 		}
 		return nil
 	})
-	if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, local.ErrStoreAbsent) {
-		http.Error(w, "The last APT result could not be read.", http.StatusInternalServerError)
-		return
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, local.ErrStoreAbsent) {
+		return nil, nil
 	}
-	writeJSON(w, report)
+	return report, err
+}
+
+var errAPTDependencyReview = errors.New("The dependency review changed. Recheck the package updates before approving them")
+
+func (d *dashboard) reviewedAPTGroup(target app.PlanTarget, finished time.Time, advisoryFix bool) (*aptAgentReport, agentwire.APTGroup, error) {
+	report, err := d.readAPTAgentReport(target)
+	if err != nil || report == nil || !report.Finished.Equal(finished) || report.AdvisoryFix != advisoryFix ||
+		(advisoryFix && report.FixReview == nil) {
+		return nil, agentwire.APTGroup{}, errAPTDependencyReview
+	}
+	var receipt struct {
+		State           string `json:"state"`
+		OverridePhasing bool   `json:"override_phasing"`
+		Scope           *struct {
+			Selected, Additional []agentwire.APTSelection
+			NewDependencies      []agentwire.APTSelection `json:"new_dependencies"`
+			PlanChanged          bool                     `json:"plan_changed"`
+		}
+	}
+	if json.Unmarshal(report.Receipt, &receipt) != nil || receipt.State != "blocked_scope" ||
+		receipt.Scope == nil || receipt.Scope.PlanChanged || len(receipt.Scope.Selected) == 0 {
+		return nil, agentwire.APTGroup{}, errAPTDependencyReview
+	}
+	group := agentwire.APTGroup{Selected: receipt.Scope.Selected, Additional: receipt.Scope.Additional,
+		NewDependencies: receipt.Scope.NewDependencies, OverridePhasing: receipt.OverridePhasing, Reviewed: true}
+	// A previous dependency approval may need to be renewed even when the
+	// next simulation removes every previously listed new dependency.
+	return report, group, nil
 }
 
 func (d *dashboard) prepareAPTUpdates(w http.ResponseWriter, r *http.Request, passwords *operationPasswords) (updateAction, bool) {

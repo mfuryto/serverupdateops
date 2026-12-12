@@ -132,3 +132,30 @@ func TestAPTPlanAcceptsIntermediateDependencyNotes(t *testing.T) {
 		t.Fatal("accepted an unselected installed upgrade")
 	}
 }
+
+func TestAPTDependencyReviewRequiresUnchangedGroup(t *testing.T) {
+	original := aptChange{"fixture-app", "1.0", "2.0", "amd64"}
+	extra := aptChange{"fixture-lib", "1.0", "2.0", "amd64"}
+	dependency := aptChange{"fixture-new", "", "1.0", "all"}
+	plan := []aptChange{original}
+	checked := []aptChange{original, extra, dependency}
+	initial := reviewAPTChanges(plan, checked, &agentwire.APTGroup{})
+	if initial == nil || initial.PlanChanged || len(initial.Additional) != 1 || len(initial.NewDependencies) != 1 ||
+		initial.Additional[0] != aptPlanSelection(extra) || initial.NewDependencies[0] != aptPlanSelection(dependency) {
+		t.Fatalf("missing exact dependency review: %+v", initial)
+	}
+	approved := agentwire.APTGroup{Selected: initial.Selected, Additional: initial.Additional, NewDependencies: initial.NewDependencies, Reviewed: true}
+	if review := reviewAPTChanges(plan, checked, &approved); review != nil {
+		t.Fatalf("identical simulated changes asked for review again: %+v", review)
+	}
+	extra.After = "2.1"
+	for _, changes := range [][]aptChange{
+		{original},
+		{original, extra, dependency},
+		{original, dependency},
+	} {
+		if review := reviewAPTChanges(plan, changes, &approved); review == nil {
+			t.Fatalf("dependency drift was accepted: %+v", changes)
+		}
+	}
+}

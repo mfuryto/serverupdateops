@@ -587,6 +587,8 @@ var updateErrors = []error{
 	discovery.ErrAgentCompanion,
 	app.ErrAgentNotEnrolled,
 	errAPTAgentReport,
+	errAgentDependencyProtocol,
+	errAPTDependencyReview,
 	errAgentSelectionProtocol,
 	errAgentLargeSelectionProtocol,
 	errAgentOverrideProtocol,

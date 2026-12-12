@@ -242,8 +242,24 @@ func verifyVMHostAgent(t *testing.T, ctx, passwordContext context.Context, ssh d
 		t.Fatal(err)
 	}
 	defer previous.Close()
+	jqVersion := func() (string, error) {
+		out, err := exec.CommandContext(ctx, "ssh", "-n", "-F", ssh.ConfigFile, "-o", "StrictHostKeyChecking=yes",
+			"-o", "BatchMode=yes", "--", destination, "if command -v jq >/dev/null; then jq --version; fi").Output()
+		return strings.TrimSpace(string(out)), err
+	}
+	beforeJQ, err := jqVersion()
+	if err != nil {
+		t.Fatalf("check jq before installing the agent: %v", err)
+	}
 	if err := ssh.InstallHostAgentBinary(passwordContext, destination, "", key, secret, previous); err != nil {
 		t.Fatalf("install host agent over pinned SSH and sudo: %v", err)
+	}
+	wantJQ := beforeJQ
+	if wantJQ == "" {
+		wantJQ = "jq-fixture"
+	}
+	if got, err := jqVersion(); err != nil || got != wantJQ {
+		t.Fatalf("jq after agent installation = %q, want %q (%v)", got, wantJQ, err)
 	}
 	client := discovery.AgentClient{SSH: ssh, Destination: destination, HostKey: key, Key: secret}
 	var protocol string
@@ -252,6 +268,9 @@ func verifyVMHostAgent(t *testing.T, ctx, passwordContext context.Context, ssh d
 	}
 	if err := ssh.InstallHostAgentBinary(passwordContext, destination, "", key, secret, file); err != nil {
 		t.Fatalf("update host agent using existing enrollment: %v", err)
+	}
+	if got, err := jqVersion(); err != nil || got != wantJQ {
+		t.Fatalf("jq after agent update = %q, want %q (%v)", got, wantJQ, err)
 	}
 	if err := client.Call(ctx, "ping", nil, &protocol); err != nil || protocol != agentwire.ProtocolV13 {
 		t.Fatalf("updated host agent protocol: %q (%v)", protocol, err)

@@ -197,6 +197,25 @@ openssl pkey -in "$fixture/helper-signer.pem" -pubout -out "$fixture/helper-publ
 "$fixture/apt-helper-installer" bundle "$fixture/helper-signer.pem" \
   "$fixture/apt-helper" amd64 2 > "$fixture/helper-update.json"
 
+# Supply the installer's jq dependency from the signed guest-only APT source.
+# The Docker runner separately exercises Compose with the real jq.
+mkdir -p "$fixture/jq-package/DEBIAN" "$fixture/jq-package/usr/bin"
+chmod 0755 "$fixture/jq-package" "$fixture/jq-package/DEBIAN" "$fixture/jq-package/usr" "$fixture/jq-package/usr/bin"
+cat > "$fixture/jq-package/DEBIAN/control" <<'DATA'
+Package: jq
+Version: 99:1.0+fixture
+Architecture: amd64
+Maintainer: Synthetic fixture <fixture@example.invalid>
+Description: Executable stub for the isolated host agent dependency test
+DATA
+cat > "$fixture/jq-package/usr/bin/jq" <<'DATA'
+#!/bin/sh
+test "$#" -eq 1 && test "$1" = --version || exit 1
+printf '%s\n' jq-fixture
+DATA
+chmod 0755 "$fixture/jq-package/usr/bin/jq"
+dpkg-deb --root-owner-group --build "$fixture/jq-package" "$fixture/jq.deb"
+
 for repo in fresh stale; do
   published=$(date -uR)
   package=dpkg
@@ -229,6 +248,11 @@ Size: $(wc -c < "$fixture/rollout-2.0.deb")
 SHA256: $artifact
 
 DATA
+    {
+      cat "$fixture/jq-package/DEBIAN/control"
+      printf 'Filename: pool/jq.deb\nSize: %s\nSHA256: %s\n\n' \
+        "$(wc -c < "$fixture/jq.deb")" "$(sha256sum "$fixture/jq.deb" | cut -d' ' -f1)"
+    } >> "$directory/$entry"
   fi
   expiry=$(date -uR -d '6 days')
   cat > "$directory/Release" <<DATA
@@ -365,6 +389,7 @@ seed_file() {
   seed_file "$fixture/followup-before.deb" "$fixture_root/followup-before.deb"
   seed_file "$fixture/followup-lib.deb" "$fixture_root/agent/pool/followup-lib.deb"
   seed_file "$fixture/followup-lib-before.deb" "$fixture_root/followup-lib-before.deb"
+  seed_file "$fixture/jq.deb" "$fixture_root/fresh/pool/jq.deb"
   seed_file "$fixture/rollout-1.0.deb" "$fixture_root/rollout-1.0.deb"
   printf 'services: {}\n' > "$fixture/compose.yaml"
   seed_file "$fixture/compose.yaml" "$fixture_root/compose.yaml"

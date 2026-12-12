@@ -203,7 +203,7 @@ func rootReadOnlyProbe(destination, command string) string {
 	if target.ExplicitRoot(destination) {
 		switch command {
 		case factsCommand, linuxBaselineCommand, packageInventoryCommand, aptCommand, candidateCommand,
-			updatesCommand, aptPolicyCommand, aptSimulationCommand, dockerCommand, composeFilesCommand:
+			updatesCommand, aptPolicyCommand, aptSimulationCommand, dockerCommand, composeFilesCommand, pythonInventoryCommand:
 			return strings.Replace(command, `[ "$(id -u)" -gt 0 ] || exit 1`, `[ "$(id -u)" -eq 0 ] || exit 1`, 1)
 		}
 	}

@@ -81,7 +81,8 @@ After signing in to the dashboard, choose the update action to start it.
   **Review project location** verifies its current files and updates the registration. **Review stack update** lists
   the exact images in execution order. The controller verifies the selected
   service plans before dispatching updates. It then updates and verifies one
-  service at a time. A failed or rolled-back service stops the rest of the
+  service at a time. The stack shows which service is being checked,
+  updated or verified. A failed or rolled-back service stops the rest of the
   batch. Verified earlier services keep their new images. Each dispatched
   service has its own rollout history.
 

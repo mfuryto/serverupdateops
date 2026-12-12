@@ -48,11 +48,12 @@ type dashboard struct {
 	ctx          context.Context
 	vendorFetch  func(context.Context, string, string) (app.VendorIntelligenceStatus, error)
 	registryFor  func(string) registry.Resolver
+	clientUpdate *ClientUpdate
 }
 
 // Serve listens on loopback. A managed-service publisher stores credentials
 // outside the log. Interactive sessions print them to the operator terminal.
-func Serve(ctx context.Context, a app.App, transport readOnlyTransport, output io.Writer, port int, publishCode func(string) error) error {
+func Serve(ctx context.Context, a app.App, transport readOnlyTransport, output io.Writer, port int, publishCode func(string) error, updater *ClientUpdate) error {
 	listener, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	if err != nil {
 		return err
@@ -63,8 +64,9 @@ func Serve(ctx context.Context, a app.App, transport readOnlyTransport, output i
 		app: a, transport: transport, host: listener.Addr().String(), keyring: desktopKeyring{},
 		code:    randomToken(),
 		running: make(chan struct{}, 1), ctx: ctx,
-		vendorFetch: a.FetchVendorIntelligence,
-		registryFor: func(origin string) registry.Resolver { return registry.Client{TokenOrigin: origin} },
+		clientUpdate: updater,
+		vendorFetch:  a.FetchVendorIntelligence,
+		registryFor:  func(origin string) registry.Resolver { return registry.Client{TokenOrigin: origin} },
 	}
 	server := &http.Server{
 		Handler:           d,
@@ -139,8 +141,11 @@ func (d *dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				RememberSignIn bool                  `json:"remember_sign_in"`
 				SavedPasswords map[string]savedRoles `json:"saved_passwords,omitempty"`
 				ClientBuild    string                `json:"client_build"`
-			}{inventory, d.sessionStore != "", d.savedPasswordStatus(inventory.Hosts), clientBuildLabel()})
+				ClientUpdate   bool                  `json:"client_update"`
+			}{inventory, d.sessionStore != "", d.savedPasswordStatus(inventory.Hosts), clientBuildLabel(), d.clientUpdate != nil})
 		}
+	case "/api/client-update":
+		d.clientUpdateRequest(w, r, len(origin) == 1)
 	case "/api/browser-session", "/api/inventory/passwords", "/api/assessment", "/api/inventory/hosts", "/api/inventory/hosts/edit", "/api/inventory/hosts/delete", "/api/inventory/ssh-check":
 		if !acceptMethod(w, r, http.MethodPost) {
 			return

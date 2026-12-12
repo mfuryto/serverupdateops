@@ -20,6 +20,10 @@ var (
 var cveAdvisoryID = regexp.MustCompile(`^CVE-[0-9]{4}-[0-9]{4,}$`)
 var ubuntuESMVersion = regexp.MustCompile(`[~+]esm[0-9]+$`)
 
+func IsUbuntuESMFix(distribution, version string) bool {
+	return distribution == "ubuntu" && ubuntuESMVersion.MatchString(version)
+}
+
 type APTFixRequest struct {
 	Target       PlanTarget `json:"target"`
 	Advisory     string     `json:"advisory"`
@@ -105,7 +109,7 @@ func (a App) assessAPTFix(ctx context.Context, request APTFixRequest, securityOn
 			check.AdvisoryURL = "https://ubuntu.com/security/" + check.Fix.Advisory
 		}
 	}
-	if report.Release.Distribution == "ubuntu" && ubuntuESMVersion.MatchString(check.Fix.Fixed) {
+	if IsUbuntuESMFix(report.Release.Distribution, check.Fix.Fixed) {
 		check.FixDelivery = "ubuntu_esm"
 	}
 	if finding.Advisory.BinaryPackage == "" {

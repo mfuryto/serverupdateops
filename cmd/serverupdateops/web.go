@@ -16,6 +16,16 @@ func runWeb(ctx context.Context, args []string, output, diagnostics io.Writer) i
 	if os.Geteuid() == 0 {
 		return report(diagnostics, "web", errors.New("run the browser interface as an unprivileged user"))
 	}
+	if len(args) == 2 && args[0] == "apply-release" {
+		a, err := app.FromEnvironment()
+		if err == nil {
+			err = applyClientRelease(ctx, args[1], a.StateDir)
+		}
+		if err != nil {
+			return report(diagnostics, "web apply-release", err)
+		}
+		return 0
+	}
 	if len(args) == 1 {
 		switch args[0] {
 		case "install-service":
@@ -41,10 +51,12 @@ func runWeb(ctx context.Context, args []string, output, diagnostics io.Writer) i
 	a, err := app.FromEnvironment()
 	if err == nil {
 		var publishCode func(string) error
+		var updater *webui.ClientUpdate
 		if *service {
 			publishCode = saveWebServiceCode
+			updater = newClientUpdater(a.StateDir)
 		}
-		err = webui.Serve(ctx, a, discovery.SSH{}, output, *port, publishCode)
+		err = webui.Serve(ctx, a, discovery.SSH{}, output, *port, publishCode, updater)
 	}
 	if err != nil {
 		return report(diagnostics, "web", err)

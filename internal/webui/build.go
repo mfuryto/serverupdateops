@@ -9,6 +9,8 @@ import (
 var releaseVersion string
 var updateChannel string
 
+func InstalledRelease() string { return releaseVersion }
+
 func clientBuildLabel() string {
 	if releaseVersion != "" {
 		return releaseVersion

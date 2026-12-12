@@ -125,3 +125,7 @@ from GitHub over HTTPS, builds the client and matching agent files, and
 restarts the dashboard. If the required Go 1.26.12 toolchain is unavailable,
 it downloads a checksum-pinned copy using curl. Use the release verification
 instructions above to install a signed release archive.
+
+For a dashboard running as the systemd user service, **Client updates**
+can also install a signed stable release. The command above selects the
+current source commit by branch.

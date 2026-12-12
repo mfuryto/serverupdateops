@@ -33,6 +33,7 @@ type operation struct {
 	Error     string                `json:"error,omitempty"`
 	ErrorCode string                `json:"error_code,omitempty"`
 	APT       *aptOperationProgress `json:"apt_progress,omitempty"`
+	Compose   *composeStackResult   `json:"compose_progress,omitempty"`
 }
 
 type aptOperationProgress struct {
@@ -42,6 +43,7 @@ type aptOperationProgress struct {
 }
 
 type aptProgressKey struct{}
+type composeProgressKey struct{}
 
 func reportAPTProgress(ctx context.Context, target app.PlanTarget, stage string) {
 	if report, ok := ctx.Value(aptProgressKey{}).(func(app.PlanTarget, string)); ok {
@@ -93,6 +95,11 @@ func (d *dashboard) submit(w http.ResponseWriter, action string, run updateActio
 		http.Error(w, "An operation is already running.", http.StatusTooManyRequests)
 		return
 	}
+	if d.clientUpdate != nil && d.clientUpdate.Status().State == "installing" {
+		<-d.running
+		http.Error(w, "Wait for the client update to finish before starting maintenance.", http.StatusConflict)
+		return
+	}
 	d.operations.mu.Lock()
 	job := operation{ID: d.operations.last.ID + 1, Action: action, Running: true}
 	done := make(chan struct{})
@@ -110,6 +117,11 @@ func (d *dashboard) submit(w http.ResponseWriter, action string, run updateActio
 			d.operations.mu.Lock()
 			defer d.operations.mu.Unlock()
 			d.operations.last.APT = &aptOperationProgress{Target: target, Started: started, Stage: stage}
+		})
+		ctx = context.WithValue(ctx, composeProgressKey{}, func(progress composeStackResult) {
+			d.operations.mu.Lock()
+			defer d.operations.mu.Unlock()
+			d.operations.last.Compose = &progress
 		})
 		var result any
 		err := ctx.Err()

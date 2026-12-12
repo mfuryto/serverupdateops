@@ -77,12 +77,25 @@ func TestComposeStackVerifiesBeforeContinuing(t *testing.T) {
 			if scenario == "candidate drift" {
 				selections[1].Image = fixtureRepository + "@sha256:" + strings.Repeat("d", 64)
 			}
-			result, err := d.runComposeStack(t.Context(), host, "lab", selections, []registry.Resolver{resolver, resolver, resolver}, client, scenario != "old agent")
+			var progress []composeStackResult
+			ctx := context.WithValue(t.Context(), composeProgressKey{}, func(update composeStackResult) {
+				progress = append(progress, update)
+			})
+			result, err := d.runComposeStack(ctx, host, "lab", selections, []registry.Resolver{resolver, resolver, resolver}, client, scenario != "old agent")
 			switch scenario {
 			case "verified":
 				if err != nil || !reflect.DeepEqual(client.changes, []string{"apply:web", "apply:worker", "apply:queue"}) ||
 					result.Services[0].State != "verified" || result.Services[0].Receipt.Observation.Health != "" || result.Services[2].State != "verified" {
 					t.Fatalf("stack was not verified in order: %+v, %v (%v)", result, client.changes, err)
+				}
+				var sawApply bool
+				for _, update := range progress {
+					if update.Services[0].State == "applying" && update.Services[1].State == "pending" {
+						sawApply = true
+					}
+				}
+				if len(progress) == 0 || progress[0].Services[0].State != "pending" || !sawApply {
+					t.Fatalf("progress did not preserve the service stages: %+v", progress)
 				}
 			case "old agent":
 				if !errors.Is(err, errAgentContainerProtocol) || len(client.changes) != 0 || result.Services[0].State != "blocked" {

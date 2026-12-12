@@ -33,6 +33,13 @@ After replacing the binary, restart the service with
 `systemctl --user restart serverupdateops-web.service`. To stop it and
 disable startup, run `systemctl --user disable --now serverupdateops-web.service`.
 
+**Client updates** below the build number checks the latest stable GitHub
+release. Approve the displayed version to verify its signed checksum
+manifest and install the matching client and agent files. This requires
+`gpg` and `gpgv` on the workstation. Installation restarts the user
+service and restores the previous client files if it cannot verify the
+new dashboard process. Reopen **Client updates** for the result.
+
 The user service uses the systemd user manager's environment. If your
 OpenSSH agent is available only in the terminal, run
 `systemctl --user import-environment SSH_AUTH_SOCK` from the session where
@@ -168,6 +175,13 @@ or incomplete release evidence blocks the fetch. The dashboard labels
 missing, stale and partial evidence and
 shows when the assessment was observed. Affected matches are ordered by
 vendor severity. Unknown results or missing severity are marked for review.
+Python inventory reads metadata from local site packages, the SSH account's
+user site and standard pipx environments. It lists packages outside the APT
+assessment. Application-specific virtual environments and Python advisory
+matching are outside this inventory. Ubuntu Pro ESM fixes are marked in
+the APT findings list. Use **Check APT fix** for the current candidate and
+the existing dependency review.
+
 The count is per affected package/advisory match. The dashboard shows up to
 500 rows, including the highest priorities first. Priority does not account
 for application exposure or business impact. A version in the advisory

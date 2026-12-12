@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/mfuryto/serverupdateops/internal/agentwire"
 	"github.com/mfuryto/serverupdateops/internal/app"
@@ -135,12 +136,22 @@ func (d *dashboard) runComposeStack(ctx context.Context, host app.Host, project 
 			return result, errAgentContainerProtocol
 		}
 	}
+	report := func() {
+		if publish, ok := ctx.Value(composeProgressKey{}).(func(composeStackResult)); ok {
+			current := result
+			current.Services = slices.Clone(result.Services)
+			publish(current)
+		}
+	}
+	report()
 	if err := d.ensureAgentComposeProject(ctx, host, byID[selections[0].Container], client); err != nil {
 		return result, err
 	}
 	plans := make([]string, len(selections))
 	for i, selection := range selections {
 		service := &result.Services[i]
+		service.State = "checking"
+		report()
 		check, err := app.CheckDockerUpdate(ctx, host, selection.Container, client, resolvers[i])
 		if err == nil {
 			var current string
@@ -161,6 +172,8 @@ func (d *dashboard) runComposeStack(ctx context.Context, host app.Host, project 
 			service.State, service.Detail = "blocked", updateError(err)
 			return result, err
 		}
+		service.State = "ready"
+		report()
 	}
 	for i, digest := range plans {
 		if _, err := d.app.ApproveComposePlan(ctx, digest, client, resolvers[i]); err != nil {
@@ -168,8 +181,13 @@ func (d *dashboard) runComposeStack(ctx context.Context, host app.Host, project 
 			return result, err
 		}
 	}
+	for i := range result.Services {
+		result.Services[i].State = "pending"
+	}
 	for i, digest := range plans {
 		service := &result.Services[i]
+		service.State = "applying"
+		report()
 		receipt, err := d.rolloutAgentComposePlan(ctx, digest, client, resolvers[i])
 		if receipt.PlanDigest != "" {
 			service.Receipt, service.State = &receipt, receipt.State
@@ -180,6 +198,7 @@ func (d *dashboard) runComposeStack(ctx context.Context, host app.Host, project 
 			service.Detail = updateError(err)
 			return result, err
 		}
+		report()
 		if service.State != "verified" {
 			return result, errComposeStackStopped
 		}

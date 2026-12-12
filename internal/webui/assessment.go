@@ -8,18 +8,22 @@ import (
 
 	"github.com/mfuryto/serverupdateops/internal/app"
 	"github.com/mfuryto/serverupdateops/internal/discovery"
+	"github.com/mfuryto/serverupdateops/internal/intelligence"
 )
 
 const maxDisplayedFindings = 500
 
 type finding struct {
-	Advisory  string `json:"advisory"`
-	Package   string `json:"package"`
-	Installed string `json:"installed"`
-	Fixed     string `json:"fixed,omitempty"`
-	Basis     string `json:"version_basis"`
-	Priority  string `json:"priority"`
-	Result    string `json:"result"`
+	Advisory            string `json:"advisory"`
+	Package             string `json:"package"`
+	Installed           string `json:"installed"`
+	Fixed               string `json:"fixed,omitempty"`
+	ESM                 bool   `json:"ubuntu_esm,omitempty"`
+	Candidate           string `json:"apt_candidate,omitempty"`
+	CandidateReachesFix bool   `json:"candidate_reaches_fix,omitempty"`
+	Basis               string `json:"version_basis"`
+	Priority            string `json:"priority"`
+	Result              string `json:"result"`
 }
 
 type packageReport struct {
@@ -34,6 +38,7 @@ type packageReport struct {
 	Affected           int                      `json:"affected"`
 	NeedsReview        int                      `json:"needs_review"`
 	Findings           []finding                `json:"findings"`
+	CandidatesObserved bool                     `json:"apt_candidates_observed,omitempty"`
 }
 
 type assessmentReport struct {
@@ -42,6 +47,8 @@ type assessmentReport struct {
 	PackageError       string                       `json:"package_error,omitempty"`
 	Configuration      *app.ConfigurationAssessment `json:"configuration,omitempty"`
 	ConfigurationError string                       `json:"configuration_error,omitempty"`
+	Python             *discovery.PythonInventory   `json:"python,omitempty"`
+	PythonError        string                       `json:"python_error,omitempty"`
 }
 
 func (d *dashboard) assessment(ctx context.Context, id string) assessmentReport {
@@ -52,13 +59,53 @@ func (d *dashboard) assessment(ctx context.Context, id string) assessmentReport 
 	} else {
 		report.Packages = summarizePackages(packages)
 	}
+	host, hostErr := d.app.Host(id)
+	if lookup, ok := d.transport.(interface {
+		ListAPTUpdates(context.Context, string, string) (discovery.APTUpdatesSnapshot, error)
+	}); ok && hostErr == nil && report.Packages != nil && report.Packages.Affected > 0 {
+		aptCtx, stop := context.WithTimeout(ctx, 8*time.Second)
+		updates, err := lookup.ListAPTUpdates(aptCtx, host.Destination, host.Bastion)
+		stop()
+		if err == nil && updates.IndexCount != nil && *updates.IndexCount > 0 {
+			attachCachedCandidates(report.Packages, updates.Updates)
+		}
+	}
 	configuration, err := d.app.AssessConfiguration(ctx, id, app.LinuxBaselineProfile, d.transport)
 	if err != nil {
 		report.ConfigurationError = assessmentError(err)
 	} else {
 		report.Configuration = &configuration
 	}
+	if inspector, ok := d.transport.(interface {
+		InspectPythonPackages(context.Context, string, string) (discovery.PythonInventory, error)
+	}); ok {
+		if hostErr == nil {
+			pctx, stop := context.WithTimeout(ctx, 8*time.Second)
+			defer stop()
+			result, err := inspector.InspectPythonPackages(pctx, host.Destination, host.Bastion)
+			if err == nil {
+				report.Python = &result
+			} else {
+				report.PythonError = "Python metadata could not be read. Check that Python 3 is available to the SSH account."
+			}
+		}
+	}
 	return report
+}
+
+func attachCachedCandidates(report *packageReport, updates []discovery.APTUpdate) {
+	report.CandidatesObserved = true
+	versions := make(map[string]string, len(updates))
+	for _, item := range updates {
+		versions[item.Package+":"+item.Architecture] = item.Candidate
+	}
+	for i := range report.Findings {
+		item := &report.Findings[i]
+		item.Candidate = versions[item.Package]
+		if item.Basis == "binary" && item.Fixed != "" && item.Candidate != "" {
+			item.CandidateReachesFix = intelligence.CompareVersions(item.Candidate, item.Fixed) >= 0
+		}
+	}
 }
 
 func assessmentError(err error) string {
@@ -116,6 +163,7 @@ func summarizePackages(report app.IntelligenceAssessment) *packageReport {
 		buckets[index] = append(buckets[index], finding{
 			Advisory: match.Advisory.ID, Package: match.Package.Binary + ":" + match.Package.Architecture,
 			Installed: installed, Basis: basis, Fixed: match.Advisory.FixedVersion, Priority: priorityOrder[index], Result: match.Result,
+			ESM: app.IsUbuntuESMFix(report.Release.Distribution, match.Advisory.FixedVersion),
 		})
 	}
 	for _, bucket := range buckets {

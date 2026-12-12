@@ -48,6 +48,7 @@ input, select, textarea { min-width: 0; padding: .6rem .75rem; color: var(--ink)
 .inventory { display: flex; flex-direction: column; }
 .inventory > * { flex-shrink: 0; }
 .client-build { margin-top: auto; padding-top: .9rem; font-size: .8rem; }
+.client-build button { display: block; margin-top: .45rem; }
 .section-heading, .detail-header { display: flex; justify-content: space-between; align-items: center; gap: .8rem; }
 .inventory .section-heading { flex-wrap: wrap; }
 .inventory-actions, .dialog-actions { display: flex; flex-wrap: wrap; gap: .45rem; }

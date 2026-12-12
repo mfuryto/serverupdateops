@@ -52,6 +52,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
   const selectedCompose = new Set();
   let composeScanAttempted = false;
   let composeStackResult;
+  let composeStackProgress;
   const maxComposeServices = 16;
   let dockerIssuer = "";
 
@@ -679,6 +680,17 @@ export function initializeMaintenance(request, showAssessment, showArea) {
       refreshSelection();
     }
     if (actions.children.length) heading.append(actions);
+    const activity = composeStackProgress || composeStackResult;
+    if (sameRoute(activity?.target, host) && activity.project === project) {
+      const status = element("p", "", "muted");
+      status.setAttribute("role", "status");
+      const labels = {pending: "Pending", checking: "Checking", ready: "Ready", applying: "Updating and verifying",
+        blocked: "Blocked", verified: "Verified", rolled_back: "Rolled back", unknown: "Unresolved"};
+      const serviceStatus = activity.services.map((service) => (service.service || service.container) + ": " +
+        (labels[service.state] || service.state));
+      status.textContent = serviceStatus.join(" · ");
+      heading.append(status);
+    }
     group.append(heading);
     list.append(group);
     for (const entry of shown) {
@@ -694,7 +706,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     if (!reviewed.length || reviewed.length > maxComposeServices) return;
     const services = reviewed.map(({container, image, token_origin}) => ({container, image, token_origin}));
     ask("agent-compose-stack-update", {target: targetOf(host), project, services}, undefined, "Approve stack update",
-      "Update the selected services in " + project + " on " + host.id + " in the order shown. Verify each service before proceeding.",
+      "Update the selected services in " + project + " on " + host.id + " in the order shown. Verify each service before proceeding. Image rollback can restore the previous image. Mounted data and database migrations require their own backup and recovery.",
       false, [host.id]);
     $("confirmation-compose-services").replaceChildren(...reviewed.map(({container, service, image}) => {
       const member = dockerInventory.images.find((entry) => entry.container.id === container);
@@ -1511,6 +1523,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
       $("rollout-history-panel").open = false;
     }
     if (job.action === "agent-compose-stack-update") {
+      composeStackProgress = undefined;
       if (sameRoute(result?.target, host)) {
         composeStackResult = result;
         selectedCompose.clear();
@@ -1707,6 +1720,10 @@ export function initializeMaintenance(request, showAssessment, showArea) {
 
   async function watch(job) {
     while (job.running) {
+      if (sameRoute(job.compose_progress?.target, host)) {
+        composeStackProgress = job.compose_progress;
+        drawDockerInventory();
+      }
       if (sameRoute(job.apt_progress?.target, host)) {
         aptAgentAction = job.action;
         aptProgress = job.apt_progress;
@@ -2076,6 +2093,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
         dockerInventory = undefined;
         dockerChecks = undefined;
         composeStackResult = undefined;
+        composeStackProgress = undefined;
         composeScanAttempted = false;
         selectedCompose.clear();
         dockerSelection = undefined;

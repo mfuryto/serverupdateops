@@ -24,6 +24,7 @@ import { initializeMaintenance } from "/maintenance.js";
   let selected = null;
   let current = [];
   let currentFreshness;
+  let currentAPTCandidates = false;
   let busy = false;
   const maintenance = initializeMaintenance(request, (report) => {
     if (report.host_id === selected?.id) {
@@ -212,9 +213,62 @@ import { initializeMaintenance } from "/maintenance.js";
     savedPasswords = inventory.saved_passwords || {};
     text("client-build", inventory.client_build || "");
     show("client-build", Boolean(inventory.client_build));
+    show("open-client-update", Boolean(inventory.client_update));
     show("remember-sign-in-choice", inventory.remember_sign_in);
     selectHost(hosts.find((host) => host.id === selected?.id) || hosts[0] || null);
   }
+
+  let approvedClientVersion = "";
+  const clientDialog = byID("client-update-dialog");
+  byID("open-client-update").addEventListener("click", async () => {
+    approvedClientVersion = "";
+    show("install-client-update", false);
+    show("client-update-offer", false);
+    clientDialog.showModal();
+    try {
+      const status = await request("/api/client-update");
+      text("client-update-status", status.detail || (status.state === "installing"
+        ? "Installing " + status.version + "…" : "Installed build · " + byID("client-build").textContent));
+    } catch (error) {
+      text("client-update-status", error.message);
+    }
+  });
+
+  byID("check-client-update").addEventListener("click", async () => {
+    byID("check-client-update").disabled = true;
+    show("install-client-update", false);
+    show("client-update-offer", false);
+    approvedClientVersion = "";
+    text("client-update-status", "Checking the latest stable release…");
+    try {
+      const release = await request("/api/client-update", {});
+      text("client-update-status", "Latest stable release · " + release.latest);
+      if (release.available) {
+        approvedClientVersion = release.latest;
+        text("client-update-offer", "The signed release will replace this workstation's client and restart the dashboard.");
+        text("install-client-update", "Install " + release.latest);
+        show("client-update-offer", true);
+        show("install-client-update", true);
+      }
+    } catch (error) {
+      text("client-update-status", error.message);
+    } finally {
+      byID("check-client-update").disabled = false;
+    }
+  });
+
+  byID("install-client-update").addEventListener("click", async () => {
+    if (!approvedClientVersion) return;
+    const version = approvedClientVersion;
+    approvedClientVersion = "";
+    show("install-client-update", false);
+    try {
+      await request("/api/client-update", {approve_version: version});
+      text("client-update-status", "Installing " + version + ". Reload the dashboard after it restarts to see the result.");
+    } catch (error) {
+      text("client-update-status", error.message);
+    }
+  });
 
   function openWorkspace() {
     show("unlock", false);
@@ -630,13 +684,25 @@ import { initializeMaintenance } from "/maintenance.js";
       pkg.textContent = item.package;
       cell(row, item.advisory).append(pkg);
       cell(row, item.installed + " (" + item.version_basis + ")");
-      cell(row, item.fixed || "No fixed version reported");
-      cell(row, item.result === "unknown" ? "Unknown" : "Affected");
+      const fix = cell(row, item.fixed || "No fixed version reported");
+      if (item.ubuntu_esm) {
+        const source = document.createElement("small");
+        source.textContent = "Ubuntu Pro (ESM)";
+        fix.append(source);
+      }
+      const evidence = cell(row, item.result === "unknown" ? "Unknown" : "Affected");
+      if (currentAPTCandidates && item.result === "affected") {
+        const candidate = document.createElement("small");
+        candidate.textContent = item.apt_candidate
+          ? "Cached APT candidate " + item.apt_candidate + (item.candidate_reaches_fix ? " reaches the vendor fix" : "")
+          : "No newer package in the cached APT indexes";
+        evidence.append(candidate);
+      }
       if (item.result === "affected" && item.fixed && currentFreshness === "fresh") {
         const button = document.createElement("button");
         button.type = "button";
         button.className = "secondary";
-        button.textContent = "Check for fix";
+        button.textContent = item.candidate_reaches_fix ? "Review APT fix" : "Check APT fix";
         button.disabled = busy;
         button.addEventListener("click", () => {
           if (!selected || busy) return;
@@ -694,6 +760,7 @@ import { initializeMaintenance } from "/maintenance.js";
 
     current = packages?.findings || [];
     currentFreshness = packages?.freshness;
+    currentAPTCandidates = Boolean(packages?.apt_candidates_observed);
     byID("finding-filter").value = "";
     drawFindings();
     show("findings-view", current.length > 0);
@@ -701,6 +768,23 @@ import { initializeMaintenance } from "/maintenance.js";
     show("findings-empty", Boolean(covered) && (total === 0 || current.length < total));
     text("findings-empty", total === 0 ? "No affected or unresolved matches in this snapshot."
       : current.length < total ? "Showing the first " + number(current.length) + " of " + number(total) + " findings by priority." : "");
+
+    const python = report.python;
+    show("python-inventory", Boolean(python || report.python_error));
+    text("python-summary", report.python_error || (python ? number(python.packages.length) +
+      " found in local installs, the SSH user's site and pipx environments." +
+      (python.truncated ? " The inventory reached its scan limit." : "") +
+      " Package inventory only. APT advisory matches are shown above." : ""));
+    const pythonRows = document.createDocumentFragment();
+    for (const pkg of python?.packages || []) {
+      const row = document.createElement("tr");
+      cell(row, pkg.name);
+      cell(row, pkg.version);
+      cell(row, {local: "Local installation", user: "SSH user site", pipx: "pipx"}[pkg.scope]);
+      pythonRows.append(row);
+    }
+    byID("python-packages").replaceChildren(pythonRows);
+    show("python-packages-view", Boolean(python?.packages.length));
 
     const configuration = report.configuration;
     text("configuration-evidence", configuration ? configuration.profile + " · Observed " + timestamp(configuration.observed_at) : "");

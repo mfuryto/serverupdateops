@@ -51,7 +51,10 @@
       </template>
       <p id="inventory-action-status" class="notice" role="status" hidden></p>
       <p id="inventory-empty" class="muted" hidden>Add a server using an SSH alias or IP address.</p>
-      <footer id="client-build" class="client-build muted" aria-label="Client version" hidden></footer>
+      <footer class="client-build muted" aria-label="Client version">
+        <span id="client-build" hidden></span>
+        <button id="open-client-update" class="secondary" type="button" aria-haspopup="dialog" hidden>Client updates</button>
+      </footer>
     </aside>
 
     <main id="workspace-detail" class="detail">
@@ -103,6 +106,16 @@
           <p id="findings-empty" class="muted" hidden></p>
         </section>
 
+        <section id="python-inventory" class="panel" aria-labelledby="python-title" hidden>
+          <h2 id="python-title">Python packages outside APT</h2>
+          <p id="python-summary" class="muted"></p>
+          <div id="python-packages-view" class="table-scroll" tabindex="0" hidden>
+            <table>
+              <thead><tr><th scope="col">Package</th><th scope="col">Version</th><th scope="col">Location</th></tr></thead>
+              <tbody id="python-packages"></tbody>
+            </table>
+          </div>
+        </section>
         <section class="panel" aria-labelledby="configuration-title">
           <div class="section-heading report-heading">
             <div>
@@ -415,6 +428,18 @@
       </section>
     </main>
   </div>
+  <dialog id="client-update-dialog" aria-labelledby="client-update-title">
+    <h2 id="client-update-title">Client updates</h2>
+    <p id="client-update-status" class="muted" role="status"></p>
+    <p id="client-update-offer" class="muted" hidden></p>
+    <div class="action-row">
+      <button id="check-client-update" class="secondary" type="button">Check stable release</button>
+      <button id="install-client-update" class="primary" type="button" hidden></button>
+    </div>
+    <form method="dialog" class="host-agent-close">
+      <button class="secondary" type="submit" autofocus>Close</button>
+    </form>
+  </dialog>
   <dialog id="host-dialog" aria-labelledby="add-host-title">
     <h2 id="add-host-title">Add server</h2>
     <p class="muted">Save the connection details, then use <strong>Test SSH</strong> in the server editor.</p>

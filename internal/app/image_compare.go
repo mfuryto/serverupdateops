@@ -5,7 +5,6 @@ import (
 	"errors"
 	"reflect"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/mfuryto/serverupdateops/internal/discovery"
@@ -90,10 +89,7 @@ func (a App) inspectComposeTarget(ctx context.Context, id, project, container st
 	if err != nil {
 		return composeObservation{}, err
 	}
-	legacyFiles := observed.ComposeFiles == strings.Join(entry.fileNames(), ",")
-	managedFiles := observed.ComposeRegistration != "" && observed.ComposeRegistration == composeRegistration(entry)
-	if observed.ComposeProject != project || observed.ComposeService == "" ||
-		observed.ComposeDirectory != entry.Directory || (!legacyFiles && !managedFiles) {
+	if observed.ComposeProject != project || observed.ComposeService == "" || !entry.MatchesContainerFiles(observed) {
 		return composeObservation{}, ErrComposeMember
 	}
 	current, err := transport.InspectComposeFiles(ctx, host.Destination, host.Bastion, entry.Directory, entry.fileNames())

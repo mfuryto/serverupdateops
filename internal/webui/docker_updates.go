@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -238,9 +236,7 @@ func composeLocationChanged(project app.ComposeProject, container discovery.Dock
 	if container.ComposeFiles == "" {
 		return false
 	}
-	return !slices.EqualFunc(project.Files, strings.Split(container.ComposeFiles, ","), func(file discovery.ComposeFile, path string) bool {
-		return file.Path == path
-	})
+	return !project.MatchesContainerFiles(container)
 }
 
 func checkAllDockerUpdates(ctx context.Context, inventory dockerUpdateInventory, snapshot discovery.DockerSnapshot, resolver registry.Resolver) dockerUpdateScan {

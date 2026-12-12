@@ -1506,8 +1506,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     }
     if (job.action === "agent-compose-readiness") {
       if (job.error && dockerCandidate && sameRoute(dockerCandidate.target, host)) {
-        setText("docker-plan-prerequisite", "Compose update blocked. " + job.error +
-          ". Ask the server administrator to review the project files and their parent directories.");
+        setText("docker-plan-prerequisite", "Compose update blocked. " + job.error);
         show("docker-plan-prerequisite", true);
         $("docker-comparison").focus();
       }

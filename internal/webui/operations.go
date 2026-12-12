@@ -606,6 +606,8 @@ var updateErrors = []error{
 	errAgentOverrideProtocol,
 	errAgentFixProtocol,
 	errAgentCandidateDrift,
+	errAgentContainerProtocol,
+	errAgentComposeMoved,
 	errAgentComposePaths,
 	errComposeStackMembership,
 	errComposeStackProtocol,

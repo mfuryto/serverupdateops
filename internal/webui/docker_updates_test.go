@@ -2,7 +2,10 @@ package webui
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +15,35 @@ import (
 	"github.com/mfuryto/serverupdateops/internal/discovery"
 	"github.com/mfuryto/serverupdateops/internal/registry"
 )
+
+func TestComposeReadinessDistinguishesManagedFilesFromMovedProject(t *testing.T) {
+	d, transport := newUpdateFixture(t)
+	host, err := d.app.Host("fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := d.app.RegisterCompose(t.Context(), host.ID, "lab", "/srv/lab", []string{"/srv/lab/compose.yaml"}, false, transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	container := discovery.DockerContainer{
+		ComposeProject: "lab", ComposeDirectory: project.Directory, ComposeFiles: "-",
+		ComposeRegistration: fmt.Sprintf("%x", sha256.Sum256(payload)),
+	}
+	if err := d.ensureAgentComposeProject(t.Context(), host, container, transport); err != nil {
+		t.Fatalf("a service recreated from its registered model was marked as moved: %v", err)
+	}
+	container.ComposeDirectory = "/opt/compose/lab"
+	container.ComposeFiles = "/opt/compose/lab/compose.yaml"
+	err = d.ensureAgentComposeProject(t.Context(), host, container, transport)
+	if !errors.Is(err, errAgentComposeMoved) || !strings.Contains(updateError(err), "Review project location") {
+		t.Fatalf("moved project did not get actionable guidance: %v (%q)", err, updateError(err))
+	}
+}
 
 type dockerScanFixture struct {
 	*updateFixture

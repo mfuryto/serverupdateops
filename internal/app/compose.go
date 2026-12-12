@@ -186,3 +186,11 @@ func (p ComposeProject) fileNames() []string {
 	}
 	return names
 }
+
+// MatchesContainerFiles accepts the registered files or the registration
+// fingerprint attached when ServerUpdateOps runs a verified Compose model.
+func (p ComposeProject) MatchesContainerFiles(container discovery.DockerContainer) bool {
+	return container.ComposeDirectory == p.Directory &&
+		(container.ComposeFiles == strings.Join(p.fileNames(), ",") ||
+			(container.ComposeRegistration != "" && container.ComposeRegistration == composeRegistration(p)))
+}

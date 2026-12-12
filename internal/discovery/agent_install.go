@@ -24,13 +24,14 @@ var (
 	ErrAgentCompanion    = errors.New("the matching agent binary is missing, unsafe or from a different build; update the client with its companion agent binaries")
 	ErrAgentBinary       = errors.New("install a static ServerUpdateOps build (CGO_ENABLED=0) before enrolling a host agent")
 	ErrAgentInstall      = errors.New("agent enrollment failed; check administrator access, Python 3, systemd and any existing enrollment")
+	ErrAgentDependency   = errors.New("APT could not install or verify jq. Check the server's configured repositories and any active package operations, then retry the agent installation")
 	ErrAgentBusy         = errors.New("an agent request is active or its outcome is unresolved; wait for it to finish or reconcile it before re-enrolling")
 )
 
 // The root bootstrap is a fixed program. The operator's authorized sudo
 // installation verifies the controller executable before placing it on disk.
 const agentBootstrap = `
-import hashlib, json, os, re, stat, subprocess, sys, tempfile
+import hashlib, json, os, re, shutil, stat, subprocess, sys, tempfile
 
 root = "/var/lib/serverupdateops-agent"
 binary = "/usr/libexec/serverupdateops-agent"
@@ -125,6 +126,37 @@ assert hashlib.sha256(data).hexdigest() == header["sha256"]
 fragment = ("%s ALL=(root) NOPASSWD: %s agent-rpc\n" % (user, binary)).encode("ascii")
 def verify_rule(path):
     subprocess.run(["/usr/sbin/visudo", "-cf", path], check=True, stdout=subprocess.DEVNULL)
+
+def ensure_jq():
+    apt = "/usr/bin/apt-get"
+    path = "/usr/bin:/bin:/usr/local/bin"
+    if shutil.which("jq", path=path) or not os.access(apt, os.X_OK):
+        return
+    flags = [
+        "-o", "APT::Get::AllowUnauthenticated=false",
+        "-o", "Acquire::AllowInsecureRepositories=false",
+        "-o", "Acquire::AllowDowngradeToInsecureRepositories=false",
+        "-o", "DPkg::Lock::Timeout=30",
+        "-o", "APT::Ignore-Hold=false",
+        "-o", "APT::Get::allow-change-held-packages=false",
+        "-o", "APT::Get::allow-downgrades=false",
+    ]
+    env = {"HOME": "/root", "PATH": "/usr/sbin:/usr/bin:/sbin:/bin",
+           "LC_ALL": "C", "DEBIAN_FRONTEND": "noninteractive"}
+    try:
+        for args in (["update"], ["--assume-yes", "--no-remove", "--no-install-recommends",
+                                  "-o", "Dpkg::Options::=--force-confold", "install", "jq"]):
+            subprocess.run([apt, *flags, *args], check=True, env=env, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        jq = shutil.which("jq", path=path)
+        if not jq:
+            raise FileNotFoundError("jq")
+        subprocess.run([jq, "--version"], check=True, env=env, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.CalledProcessError):
+        print("serverupdateops-agent-dependency-v1")
+        sys.exit(0)
+
 if os.path.lexists(rule):
     protected_file(rule, 0o440)
     with open(rule, "rb") as current:
@@ -165,6 +197,7 @@ if reenroll:
     atomic(binary, data, 0o755)
     atomic(controller, key.encode("ascii"), 0o600)
 else:
+    ensure_jq()
     atomic(controller, key.encode("ascii"), 0o600)
     atomic(owner, user.encode("ascii"), 0o600)
     atomic(binary, data, 0o755)
@@ -294,7 +327,7 @@ func (s SSH) writeHostAgentBinary(ctx context.Context, destination, bastion, key
 	if err != nil {
 		return err
 	}
-	s.timeout = 3 * time.Minute
+	s.timeout = 6 * time.Minute
 	s.hostKey = key
 	command := "/usr/bin/python3 -I -S -c '" + strings.ReplaceAll(agentBootstrap, "'", "'\"'\"'") + "'"
 	input := string(header) + "\n" + string(data)
@@ -307,11 +340,14 @@ func (s SSH) writeHostAgentBinary(ctx context.Context, destination, bastion, key
 	if err != nil {
 		return errors.Join(err, ErrAgentInstall)
 	}
-	if output != "serverupdateops-agent-installed-v1\n" {
-		if output == "serverupdateops-agent-busy-v1\n" {
-			return ErrAgentBusy
-		}
+	switch output {
+	case "serverupdateops-agent-installed-v1\n":
+		return nil
+	case "serverupdateops-agent-busy-v1\n":
+		return ErrAgentBusy
+	case "serverupdateops-agent-dependency-v1\n":
+		return ErrAgentDependency
+	default:
 		return ErrAgentInstall
 	}
-	return nil
 }

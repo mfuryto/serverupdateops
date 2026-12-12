@@ -1055,7 +1055,6 @@ export function initializeMaintenance(request, showAssessment, showArea) {
   function drawHostAgent() {
     const build = agentStatus?.build;
     const checking = agentCheck?.host === host && Boolean(host);
-    const current = build === "current";
     const [indicator, status] = checking ? ["checking", "Checking installed agent…"] : {
       current: ["current", "Up to date with this client"],
       older: ["update", "Older agent · update available"],
@@ -1069,7 +1068,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     $("host-agent-indicator").dataset.status = indicator;
     setText("host-agent-button-description", status);
     $("open-update-history").disabled = busy || !host;
-    show("install-host-agent", Boolean(host) && !current);
+    show("install-host-agent", Boolean(host));
     show("reenroll-host-agent", Boolean(host?.registration && !agentReady));
     setText("install-host-agent", agentReady ? "Update agent" : "Install agent");
     show("agent-latest", Boolean(host) && agentReady);
@@ -1130,7 +1129,8 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     const effect = host.destination.startsWith("root@")
       ? "Use the existing root SSH login on " + route + " to install the current agent and enroll its fixed update command."
       : "Use administrator sudo on " + route + " to install the current agent and authorize its fixed update command.";
-    startAgentAction("agent-install", {}, agentReady ? "Update host agent" : "Install host agent", effect);
+    startAgentAction("agent-install", {}, agentReady ? "Update host agent" : "Install host agent",
+      effect + " On APT hosts, this also installs jq from the configured repositories if it is missing.");
   });
   $("reenroll-host-agent").addEventListener("click", () => {
     if (!host?.registration || busy) return;

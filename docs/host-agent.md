@@ -34,7 +34,11 @@ configure OpenSSH key or certificate authentication on the client.
 **Packages → Host agent** displays the status of the installed build.
 **Check agent status** compares the executable on the verified SSH route
 with the local binary for the target architecture. **Update agent** installs
-the build supplied with this controller when you approve it.
+the build supplied with this controller when you approve it. Installation
+and updates also install `jq` if it is missing on a host with APT. The
+bootstrap uses the host's configured package sources and keeps existing
+configuration files. **Update agent** is available even when the build is
+current, so it can install a missing dependency.
 
 ## Start an update
 

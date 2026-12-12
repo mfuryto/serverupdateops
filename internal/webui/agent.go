@@ -132,9 +132,27 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 		result := agentUpdateResult{Target: input.Target}
 		switch action {
 		case "agent-install", "agent-reenroll", "agent-state":
+			if install {
+				bootstrap := ssh.InstallHostAgent
+				if reenroll {
+					bootstrap = ssh.ReenrollHostAgent
+				}
+				if err := bootstrap(ctx, host.Destination, host.Bastion, key, enrolled.Key); err != nil {
+					return nil, err
+				}
+			}
 			var version string
-			err := client.Call(ctx, "ping", nil, &version)
-			if err == nil && version == agentwire.ProtocolV13 && !reenroll {
+			if err := client.Call(ctx, "ping", nil, &version); err != nil {
+				return nil, err
+			}
+			if !supportedAgent(version) || (install && version != agentwire.ProtocolV13) {
+				return nil, discovery.ErrAgentUnavailable
+			}
+			switch {
+			case install:
+				// Bootstrap verified the exact binary checksum before replacement.
+				result.Build = "current"
+			case version == agentwire.ProtocolV13:
 				matches, matchErr := ssh.HostAgentMatches(ctx, host.Destination, host.Bastion, key)
 				switch {
 				case matchErr != nil:
@@ -145,28 +163,8 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 				default:
 					result.Build = "different"
 				}
-			} else if err == nil && supportedAgent(version) {
+			default:
 				result.Build = "older"
-			}
-			if install && (result.Build != "current" || reenroll) {
-				bootstrap := ssh.InstallHostAgent
-				if reenroll {
-					bootstrap = ssh.ReenrollHostAgent
-				}
-				if err := bootstrap(ctx, host.Destination, host.Bastion, key, enrolled.Key); err != nil {
-					return nil, err
-				}
-				err = client.Call(ctx, "ping", nil, &version)
-				if err == nil && version == agentwire.ProtocolV13 {
-					// Bootstrap verified the exact binary checksum before replacement.
-					result.Build, result.Detail = "current", ""
-				}
-			}
-			if err != nil {
-				return nil, err
-			}
-			if !supportedAgent(version) || (install && version != agentwire.ProtocolV13) {
-				return nil, discovery.ErrAgentUnavailable
 			}
 			if install && !enrolled.Installed {
 				if err := d.app.MarkHostAgentInstalled(enrolled); err != nil {

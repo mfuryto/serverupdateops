@@ -619,6 +619,7 @@ var updateErrors = []error{
 	discovery.ErrKnownHostKey,
 	discovery.ErrAgentUnavailable,
 	discovery.ErrAgentInstall,
+	discovery.ErrAgentDependency,
 	discovery.ErrAgentBusy,
 	discovery.ErrAgentBinary,
 	discovery.ErrAgentArchitecture,

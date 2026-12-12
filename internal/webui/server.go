@@ -3,10 +3,7 @@ package webui
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/subtle"
 	"embed"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +11,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -37,15 +35,17 @@ type readOnlyTransport interface {
 }
 
 type dashboard struct {
-	app         app.App
-	transport   readOnlyTransport
-	host        string
-	code        string
-	running     chan struct{}
-	operations  operations
-	ctx         context.Context
-	vendorFetch func(context.Context, string, string) (app.VendorIntelligenceStatus, error)
-	registryFor func(string) registry.Resolver
+	app          app.App
+	transport    readOnlyTransport
+	host         string
+	sessionStore local.Store
+	keyring      credentialKeyring
+	code         string
+	running      chan struct{}
+	operations   operations
+	ctx          context.Context
+	vendorFetch  func(context.Context, string, string) (app.VendorIntelligenceStatus, error)
+	registryFor  func(string) registry.Resolver
 }
 
 // Serve listens on loopback. A managed-service publisher stores credentials
@@ -57,11 +57,9 @@ func Serve(ctx context.Context, a app.App, transport readOnlyTransport, output i
 	}
 	defer listener.Close()
 
-	var accessSecret [32]byte
-	rand.Read(accessSecret[:])
 	d := &dashboard{
-		app: a, transport: transport, host: listener.Addr().String(),
-		code:    hex.EncodeToString(accessSecret[:]),
+		app: a, transport: transport, host: listener.Addr().String(), keyring: desktopKeyring{},
+		code:    randomToken(),
 		running: make(chan struct{}, 1), ctx: ctx,
 		vendorFetch: a.FetchVendorIntelligence,
 		registryFor: func(origin string) registry.Resolver { return registry.Client{TokenOrigin: origin} },
@@ -76,6 +74,7 @@ func Serve(ctx context.Context, a app.App, transport readOnlyTransport, output i
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
 	if publishCode != nil {
+		d.sessionStore = local.Store(filepath.Join(string(a.StateDir), "browser-session"))
 		if err := publishCode(d.code); err != nil {
 			return err
 		}
@@ -133,9 +132,13 @@ func (d *dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "The local inventory could not be read.", http.StatusInternalServerError)
 				return
 			}
-			writeJSON(w, inventory)
+			writeJSON(w, struct {
+				app.Inventory
+				RememberSignIn bool                  `json:"remember_sign_in"`
+				SavedPasswords map[string]savedRoles `json:"saved_passwords,omitempty"`
+			}{inventory, d.sessionStore != "", d.savedPasswordStatus(inventory.Hosts)})
 		}
-	case "/api/assessment", "/api/inventory/hosts", "/api/inventory/hosts/edit", "/api/inventory/hosts/delete", "/api/inventory/ssh-check":
+	case "/api/browser-session", "/api/inventory/passwords", "/api/assessment", "/api/inventory/hosts", "/api/inventory/hosts/edit", "/api/inventory/hosts/delete", "/api/inventory/ssh-check":
 		if !acceptMethod(w, r, http.MethodPost) {
 			return
 		}
@@ -147,6 +150,10 @@ func (d *dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		switch r.URL.Path {
+		case "/api/browser-session":
+			d.browserSession(w, r)
+		case "/api/inventory/passwords":
+			d.managePasswords(w, r)
 		case "/api/inventory/hosts":
 			d.addHost(w, r)
 		case "/api/inventory/hosts/edit":
@@ -175,8 +182,8 @@ func acceptMethod(w http.ResponseWriter, r *http.Request, method string) bool {
 }
 
 func (d *dashboard) authorize(w http.ResponseWriter, r *http.Request) bool {
-	headers := r.Header.Values("Authorization")
-	if len(headers) == 1 && subtle.ConstantTimeCompare([]byte(headers[0]), []byte("Bearer "+d.code)) == 1 {
+	token := requestToken(r)
+	if sameToken(token, d.code) || d.rememberedSession(token) {
 		return true
 	}
 	http.Error(w, "Enter the access code from the terminal running ServerUpdateOps.", http.StatusUnauthorized)
@@ -329,7 +336,7 @@ func (d *dashboard) assess(w http.ResponseWriter, r *http.Request, sshCheck bool
 		return
 	}
 
-	passwords, ok := d.bindPasswords(w, &request.operationPasswords, true, false)
+	passwords, ok := d.bindPasswords(r.Context(), w, &request.operationPasswords, true, false)
 	if !ok {
 		return
 	}

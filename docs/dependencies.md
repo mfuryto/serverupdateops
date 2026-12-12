@@ -18,6 +18,7 @@ actions run on GitHub-hosted Linux runners and are build-time dependencies.
 | [Docker CLI](https://github.com/docker/cli) and [Compose](https://github.com/docker/compose) | Apache-2.0 repository metadata | Optional external executables. Audit version compatibility and daemon privileges. |
 | [Trivy](https://github.com/aquasecurity/trivy) | Apache-2.0 source metadata. Dataset terms and attribution need separate review. | Optional external scanner. |
 | [Debian security tracker](https://security-tracker.debian.org/tracker/) and [Ubuntu security data](https://ubuntu.com/security/oval) | Verify terms, format, redistribution and attribution of each selected feed | Vendor advisory feeds. |
+| Linux Secret Service and `secret-tool` | Desktop keyring and distribution package | Optional secure storage of server passwords. |
 | Target systemd, sudo, and Python 3 | Distribution packages | Agent bootstrap, scoped RPC and transient maintenance units. |
 
 Record resolved versions, origin, license, distribution model, reason,

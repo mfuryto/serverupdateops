@@ -179,7 +179,7 @@ func (d *dashboard) maintenance(w http.ResponseWriter, r *http.Request, action s
 		return
 	}
 	ssh, sudo := passwordAction(action)
-	passwords, ok := d.bindPasswords(w, &input, ssh, sudo)
+	passwords, ok := d.bindPasswords(r.Context(), w, &input, ssh, sudo)
 	if ok {
 		d.submit(w, action, run, passwords)
 	}

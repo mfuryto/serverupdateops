@@ -14,7 +14,7 @@
       <button id="show-assessment" type="button" aria-pressed="true">Assessment</button>
       <button id="show-maintenance" type="button" aria-pressed="false">Updates</button>
     </nav>
-    <span class="mode">Local workspace</span>
+    <button id="sign-out" class="secondary" type="button" hidden>Sign out</button>
   </header>
 
   <main id="unlock" class="unlock panel">
@@ -23,6 +23,7 @@
     <form id="unlock-form">
       <label for="access-code">Access code</label>
       <input id="access-code" type="password" autocomplete="off" spellcheck="false" required>
+      <label id="remember-sign-in-choice" class="password-choice"><input id="remember-sign-in" type="checkbox"> Remember this browser for 30 days</label>
       <button id="unlock-button" class="primary" type="submit">Open dashboard</button>
     </form>
     <p id="unlock-status" class="notice" role="status" hidden></p>
@@ -464,6 +465,22 @@
         <label for="new-host-key">Server's Ed25519 public host key</label>
         <input id="new-host-key" maxlength="128" autocomplete="off" spellcheck="false" placeholder="ssh-ed25519 AAAA…">
         <small class="muted">Leave this blank to reuse an Ed25519 host key already verified by OpenSSH. An explicit key must be independently verified.</small>
+      </details>
+
+      <details id="host-keyring" hidden>
+        <summary>Saved server passwords</summary>
+        <div class="host-options">
+          <label for="keyring-ssh">SSH password</label>
+          <input id="keyring-ssh" type="password" autocomplete="new-password" maxlength="512">
+          <label for="keyring-sudo">Sudo password</label>
+          <input id="keyring-sudo" type="password" autocomplete="new-password" maxlength="512">
+          <p class="muted">The Linux keyring stores these passwords for the saved SSH route. Leave a field blank to keep its current setting.</p>
+          <div class="action-row">
+            <button id="save-keyring" type="button" class="secondary">Save in Linux keyring</button>
+            <button id="forget-keyring" type="button" class="secondary" hidden>Forget saved passwords</button>
+          </div>
+          <p id="keyring-status" class="notice" role="status" hidden></p>
+        </div>
       </details>
 
       <p id="add-host-status" class="notice" role="status" hidden></p>

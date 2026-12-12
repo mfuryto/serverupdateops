@@ -46,22 +46,25 @@ multi-store transaction or tamper-evidence guarantee.
 
 Treat the browser origin and operator workstation as separate boundaries.
 The [dashboard security model](browser.md#security-boundary) restricts the
-listener and Host header to loopback, requires an in-memory bearer code,
-and checks request origins. Authenticated inventory changes use validated
-local entries and reject stale edits. Route changes cannot redirect active
-or uncertain rollouts. Connecting to the resulting route requires a
-separate user action and SSH host-key verification. Scope browser-triggered
-updates to the same saved plans and closed operations as the CLI. Approval
-and execution require the full reviewed reference where applicable. Test cross-origin requests, malformed input, absent authorization,
-stale or reordered plans, and interrupted rollouts. The user service stores its access code in a private runtime file. Optional passwords are
-scoped to the reviewed SSH route and operation. Operators can keep their
-password choices in tab memory until reload, closure, or manual clearing. OpenSSH obtains the login password through a
-one-use, same-user socket after verifying the host key. APT sudo uses the exact
-helper command with timestamp caching disabled. Wait for the sudo prompt
-before sending the password and for helper readiness before sending the
-transaction. The optional remembered entries stay in tab memory and are
-scoped to the reviewed route and credential type. The local OS account, browser
-environment, OpenSSH configuration and authenticated target remain trusted.
+listener and Host header to loopback, checks request origins and requires
+a bearer credential. The service stores its current access code in a
+private runtime file. An operator can remember one browser profile using a
+separate expiring bearer credential. The service stores its digest for
+validation and revokes it on sign-out or replacement. The remembered
+credential is accessible to code running within the dashboard's origin.
+Treat the local account, browser profile and loopback origin as trusted.
+
+Authenticated inventory changes validate entries and reject stale edits.
+Route changes cannot redirect active or uncertain rollouts. Operations
+preserve explicit approval for the reviewed package versions or images.
+Test cross-origin requests, absent authorization, stale plans and
+interrupted rollouts. Optional server passwords stay in tab memory or in
+the desktop keyring. Saved passwords bind to the inventory registration
+and verified SSH host key. OpenSSH receives the login password through a
+one-use, same-user socket after verifying the host key. Sudo passwords are
+scoped to elevation actions. APT sudo uses the exact helper command with
+timestamp caching disabled and waits for the sudo prompt before sending
+the password. The separate helper readiness signal gates the transaction.
 
 An enrolled installer uses its own no-arguments sudo rule. It verifies the
 digest, architecture and increasing sequence of a bundle signed by a

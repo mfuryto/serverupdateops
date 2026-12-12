@@ -61,8 +61,8 @@ Run `./serverupdateops web` on the workstation with SSH access to the
 registered hosts. The [dashboard](docs/browser.md) opens on loopback port
 8765 with an access code. Add a server in **Inventory** and open **Host agent**
 at the top of **Packages** when you are ready to enroll it for browser updates.
-Enrollment uses the target administrator's sudo authorization and a verified
-SSH host key. For a controller and server with different CPU architectures,
+Enrollment requires a verified SSH host key and administrator access through
+sudo or an existing explicit root SSH login. For a controller and server with different CPU architectures,
 [prepare matching companion binaries](docs/host-agent.md) so the controller
 can send the right agent automatically. A systemd user service can start the
 dashboard at login.

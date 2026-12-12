@@ -79,7 +79,9 @@ The controller selects a static binary matching the target CPU and checks
 the companion file's ownership, permissions and build identity. It transfers
 that binary over pinned SSH. The authorized bootstrap verifies the checksum
 before installing the executable and the per-host enrollment key. The
-enrolled account can use a fixed sudo RPC command. RPC requests carry a
+enrolled account can use a fixed sudo RPC command. Explicit root SSH routes
+invoke the fixed command directly and rely on the server's existing root
+authentication policy. RPC requests carry a
 recent authenticated envelope, and mutations use durable request IDs and a
 serial worker. Treat the controller account, trusted binaries and target
 administrator as privileged inputs. Review active or unresolved jobs before

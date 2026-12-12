@@ -65,7 +65,7 @@ func (a App) CreateDockerUpdate(ctx context.Context, target PlanTarget, containe
 			return err
 		}
 		observed, err := findContainer(snapshot, container)
-		if err != nil || observed.ID != container || observed.ComposeProject != "" || observed.Health != "healthy" || observed.State != "running" {
+		if err != nil || observed.ID != container || observed.ComposeProject != "" || !discovery.DockerReadyForUpdate(observed.State, observed.Health) {
 			return discovery.ErrDockerUpdate
 		}
 		normalized, err := registry.DockerReference(observed.ImageReference)
@@ -80,7 +80,7 @@ func (a App) CreateDockerUpdate(ctx context.Context, target PlanTarget, containe
 			return err
 		}
 		if baseline.ID != observed.ID || baseline.Image != observed.ImageReference || baseline.Config != observed.ImageID ||
-			baseline.State != "running" || baseline.Health != "healthy" {
+			!discovery.DockerReadyForUpdate(baseline.State, baseline.Health) || discovery.DockerHealthcheckAbsent(baseline.Health) != discovery.DockerHealthcheckAbsent(observed.Health) {
 			return ErrDockerUpdateDrift
 		}
 		var platform registry.Platform
@@ -259,18 +259,19 @@ func (a App) ManageDockerUpdate(ctx context.Context, digest, action string, tran
 
 func (a App) finishDockerUpdate(record *DockerUpdateRecord, result discovery.DockerUpdateRuntime, err error, reconcile bool) error {
 	p := record.Plan
-	healthy := err == nil && result.Valid() && result.Name == p.Baseline.Name && result.Health == "healthy" &&
-		result.State == "running" && result.Fingerprint == p.Baseline.Fingerprint && sameDockerNetwork(p.Baseline, result)
+	ready := err == nil && result.Valid() && result.Name == p.Baseline.Name &&
+		(discovery.DockerHealthcheckAbsent(p.Baseline.Health) || result.Health == "healthy") &&
+		discovery.DockerReadyForUpdate(result.State, result.Health) && result.Fingerprint == p.Baseline.Fingerprint && sameDockerNetwork(p.Baseline, result)
 	var outcome error = ErrDockerUpdateUnknown
 	record.State, record.Observation = "unknown", nil
 	if err == nil && result.Valid() {
 		record.Observation = &result
 	}
-	if healthy && result.ID != p.Baseline.ID && result.Image == p.CandidateRef &&
+	if ready && result.ID != p.Baseline.ID && result.Image == p.CandidateRef &&
 		discovery.MatchesPinnedDockerImage(p.CandidateRef, p.Candidate.ConfigDigest, result.Config, result.Manifest) &&
 		result.Plan == record.Digest && result.Retained && (reconcile || result.Outcome == "applied") {
 		record.State, outcome = "verified", nil
-	} else if healthy && result.ID == p.Baseline.ID && result.Config == p.Baseline.Config &&
+	} else if ready && result.ID == p.Baseline.ID && result.Config == p.Baseline.Config &&
 		result.Image == p.Baseline.Image && (reconcile || result.Outcome == "restored") {
 		if reconcile {
 			record.State, outcome = "original_active", nil

@@ -62,13 +62,16 @@ After signing in to the dashboard, choose the update action to start it.
   The exception applies to that operation. The receipt records it.
 - **Containers → Docker** and **Containers → Compose** list workloads through the
   agent. Choose **Check for updates** to see the tracked image and candidate
-  platform digest. Review and approve that digest for the healthy workload
-  before the controller starts the rollout. The receipt shows the resulting
-  image and health. Numeric tags stay within the current major
+  platform digest. Review and approve that digest for the running workload
+  before the controller starts the rollout. An existing Docker health check
+  must pass. Containers without a Docker health check are eligible. The
+  agent observes the approved image running across two samples and the
+  receipt reports that no Docker health check is configured. Numeric tags stay within the current major
   version. A failed health check can restore the previous image. An image
   rollback cannot reverse a data migration or restore volumes.
-  In **Containers → Compose**, choose one stack and select the updatable services
-  individually or with **Select all updatable**. **Review stack update** lists
+  In **Containers → Compose**, choose a stack and use **Check stack for updates**.
+  Select services individually or with **Select all updatable**. If an enrolled project moved,
+  **Review project location** verifies its current files and updates the registration. **Review stack update** lists
   the exact images in execution order. The controller verifies the selected
   service plans before dispatching updates. It then updates and verifies one
   service at a time. A failed or rolled-back service stops the rest of the

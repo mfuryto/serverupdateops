@@ -376,7 +376,19 @@ func (d *dashboard) prepareAction(w http.ResponseWriter, r *http.Request, action
 			if err := d.checkHostRegistration(input.HostID, input.Registration); err != nil {
 				return nil, err
 			}
-			return d.app.RegisterCompose(ctx, input.HostID, input.Project, input.Directory, input.Files, input.Replace, transport)
+			host, err := d.app.Host(input.HostID)
+			if err != nil {
+				return nil, err
+			}
+			var inspector app.ComposeInspector = transport
+			if d.app.HasHostAgent(host.PlanTarget()) {
+				client, err := d.hostAgentClient(ctx, host)
+				if err != nil {
+					return nil, err
+				}
+				inspector = client
+			}
+			return d.app.RegisterCompose(ctx, input.HostID, input.Project, input.Directory, input.Files, input.Replace, inspector)
 		}, true
 	case "compose-plan":
 		input := struct {

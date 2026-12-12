@@ -15,7 +15,7 @@ import (
 const maxComposeStackServices = 16
 
 var (
-	errComposeStackMembership = errors.New("Select distinct running, healthy services in the same Compose project. Scaled services require individual review")
+	errComposeStackMembership = errors.New("Select distinct running services in the same Compose project. Configured health checks must pass and scaled services require individual review")
 	errComposeStackProtocol   = errors.New("Choose Update agent before running a Compose stack update")
 	errComposeStackStopped    = errors.New("The Compose update stopped. Review the service results before continuing")
 )
@@ -88,10 +88,10 @@ func (d *dashboard) prepareComposeStack(w http.ResponseWriter, r *http.Request, 
 		if err := client.Call(ctx, "ping", nil, &protocol); err != nil {
 			return nil, err
 		}
-		if protocol != agentwire.ProtocolV9 && protocol != agentwire.ProtocolV10 && protocol != agentwire.ProtocolV11 && protocol != agentwire.ProtocolV12 {
+		if protocol != agentwire.ProtocolV9 && protocol != agentwire.ProtocolV10 && protocol != agentwire.ProtocolV11 && protocol != agentwire.ProtocolV12 && protocol != agentwire.ProtocolV13 {
 			return nil, errComposeStackProtocol
 		}
-		result, err := d.runComposeStack(ctx, host, input.Project, input.Services, resolvers, client)
+		result, err := d.runComposeStack(ctx, host, input.Project, input.Services, resolvers, client, protocol == agentwire.ProtocolV13)
 		for _, service := range result.Services {
 			if service.Receipt != nil {
 				if inventory, refreshErr := d.dockerUpdateInventory(ctx, input.Target, client); refreshErr == nil {
@@ -105,7 +105,7 @@ func (d *dashboard) prepareComposeStack(w http.ResponseWriter, r *http.Request, 
 }
 
 func (d *dashboard) runComposeStack(ctx context.Context, host app.Host, project string, selections []composeStackSelection,
-	resolvers []registry.Resolver, client app.ComposeExecutionTransport) (composeStackResult, error) {
+	resolvers []registry.Resolver, client app.ComposeExecutionTransport, allowNoHealthcheck bool) (composeStackResult, error) {
 	result := composeStackResult{Target: host.PlanTarget(), Project: project, Services: make([]composeStackService, len(selections))}
 	for i, selection := range selections {
 		result.Services[i] = composeStackService{Container: selection.Container, Image: selection.Image, State: "pending"}
@@ -126,9 +126,13 @@ func (d *dashboard) runComposeStack(ctx context.Context, host app.Host, project 
 		container := byID[selection.Container]
 		result.Services[i].Service = container.ComposeService
 		if container.ComposeProject != project || container.ComposeService == "" || counts[container.ComposeService] != 1 ||
-			container.State != "running" || container.Health != "healthy" {
+			!discovery.DockerReadyForUpdate(container.State, container.Health) {
 			result.Services[i].State = "blocked"
 			return result, errComposeStackMembership
+		}
+		if !allowNoHealthcheck && discovery.DockerHealthcheckAbsent(container.Health) {
+			result.Services[i].State, result.Services[i].Detail = "blocked", updateError(errAgentContainerProtocol)
+			return result, errAgentContainerProtocol
 		}
 	}
 	if err := d.ensureAgentComposeProject(ctx, host, byID[selections[0].Container], client); err != nil {

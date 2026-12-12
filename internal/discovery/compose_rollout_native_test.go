@@ -187,9 +187,9 @@ func main(){
 		Project: project, Service: "web", Registration: strings.Repeat("1", 64)}
 	call := func(op string) string {
 		t.Helper()
-		lines := []string{op, dir, project, "web", request.Registration, request.ModelSHA256,
+		lines := []string{op, dir, project, request.Service, request.Registration, request.ModelSHA256,
 			fmt.Sprint(time.Now().Add(time.Minute).Unix()), request.SourceID, request.SourceConfig, request.SourceImage,
-			request.Image, request.Config, "1", file, request.Files.Files[0].SHA256}
+			request.Image, request.Config, fmt.Sprint(request.AllowNoHealthcheck), "1", file, request.Files.Files[0].SHA256}
 		if agent {
 			output, err := LocalAgentDocker().runOnAgent(ctx, composeTransactionCommand, strings.Join(lines, "\n")+"\n", outputLimit)
 			if err != nil {
@@ -235,7 +235,19 @@ func main(){
 		t.Fatal("unselected service was replaced")
 	}
 
-	for _, scenario := range []string{"default bridge", "user-defined bridges"} {
+	request.Service, request.AllowNoHealthcheck = "sidecar", true
+	request.ModelSHA256 = strings.TrimSpace(strings.TrimPrefix(call("model"), "compose-model-v1\t"))
+	request.SourceID, request.SourceConfig, request.Image, request.Config = sidecar, initialImageID, ref(good), goodConfig
+	running, err := parseComposeRuntime(call("apply"), "apply")
+	if err != nil || running.Outcome != "applied" || running.ID == sidecar || running.State != "running" ||
+		!DockerHealthcheckAbsent(running.Health) || !MatchesPinnedDockerImage(ref(good), goodConfig, running.Config, running.Manifest) {
+		t.Fatalf("Compose service without a health check was not verified: %+v, %v", running, err)
+	}
+	if id := docker("compose", "-p", project, "-f", file, "ps", "-q", "web"); id != applied.ID {
+		t.Fatal("updating the service without a health check replaced the other service")
+	}
+
+	for _, scenario := range []string{"default bridge", "user-defined bridges", "without health check"} {
 		t.Run("standalone Docker "+scenario, func(t *testing.T) {
 			const name = "serverupdateops-docker-ci"
 			networkNames := "bridge"
@@ -250,6 +262,11 @@ func main(){
 					"Test": []string{"CMD", "/fixture", "health"}, "Interval": int64(time.Second),
 					"Timeout": int64(time.Second), "Retries": 1,
 				},
+			}
+			expectedHealth := "healthy"
+			if scenario == "without health check" {
+				delete(containerSpec, "Healthcheck")
+				expectedHealth = ""
 			}
 			if scenario == "user-defined bridges" {
 				t.Cleanup(func() {
@@ -277,7 +294,7 @@ func main(){
 			oldID := docker("container", "start", name)
 			oldID = docker("container", "inspect", "--format", "{{.Id}}", oldID)
 			oldImageID := docker("container", "inspect", "--format", "{{.Image}}", oldID)
-			for docker("container", "inspect", "--format", "{{.State.Health.Status}}", oldID) != "healthy" {
+			for expectedHealth != "" && docker("container", "inspect", "--format", "{{.State.Health.Status}}", oldID) != expectedHealth {
 				select {
 				case <-ctx.Done():
 					t.Fatal("standalone source did not become healthy")
@@ -317,18 +334,20 @@ func main(){
 			if baseline.Networks != networkNames || !containerID.MatchString(baseline.NetworkDigest) {
 				t.Fatalf("unexpected network evidence: %+v", baseline)
 			}
-			restored := dockerCall("apply", baseline.Fingerprint, badPlan, ref(bad), badConfig, baseline.NetworkDigest)
-			if restored.Outcome != "restored" || restored.ID != oldID || restored.Health != "healthy" || restored.NetworkDigest != baseline.NetworkDigest {
-				t.Fatalf("unhealthy candidate did not restore the original: %+v", restored)
+			if expectedHealth != "" {
+				restored := dockerCall("apply", baseline.Fingerprint, badPlan, ref(bad), badConfig, baseline.NetworkDigest)
+				if restored.Outcome != "restored" || restored.ID != oldID || restored.Health != expectedHealth || restored.NetworkDigest != baseline.NetworkDigest {
+					t.Fatalf("unhealthy candidate did not restore the original: %+v", restored)
+				}
 			}
 			updated := dockerCall("apply", baseline.Fingerprint, goodPlan, ref(good), goodConfig, baseline.NetworkDigest)
 			if updated.Outcome != "applied" || !MatchesPinnedDockerImage(ref(good), goodConfig, updated.Config, updated.Manifest) || updated.Plan != goodPlan ||
-				updated.ID == oldID || updated.Health != "healthy" || !updated.Retained || updated.NetworkDigest != baseline.NetworkDigest {
+				updated.ID == oldID || updated.Health != expectedHealth || !updated.Retained || updated.NetworkDigest != baseline.NetworkDigest {
 				t.Fatalf("wrong standalone replacement: %+v", updated)
 			}
 			observation := dockerCall("status", "", goodPlan, "", "", "")
 			if observation.Outcome != "observed" || observation.ID != updated.ID || observation.Fingerprint != baseline.Fingerprint ||
-				!observation.Retained || observation.Health != "healthy" || observation.NetworkDigest != baseline.NetworkDigest {
+				!observation.Retained || observation.Health != expectedHealth || observation.NetworkDigest != baseline.NetworkDigest {
 				t.Fatalf("standalone verification did not confirm the replacement: %+v", observation)
 			}
 		})

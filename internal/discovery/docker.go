@@ -247,6 +247,15 @@ func validDockerRuntime(runtime DockerRuntime) bool {
 		dockerToken.MatchString(runtime.Architecture)
 }
 
+// DockerHealthcheckAbsent identifies inventory and runtime records without a configured check.
+func DockerHealthcheckAbsent(health string) bool {
+	return health == "" || health == "none"
+}
+
+func DockerReadyForUpdate(state, health string) bool {
+	return state == "running" && (health == "healthy" || DockerHealthcheckAbsent(health))
+}
+
 func validDockerContainer(container DockerContainer) bool {
 	return containerID.MatchString(container.ID) && dockerToken.MatchString(strings.TrimPrefix(container.Name, "/")) &&
 		validImageReference(container.ImageReference) && dockerDigest.MatchString(container.ImageID) &&

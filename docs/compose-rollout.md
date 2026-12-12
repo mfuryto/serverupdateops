@@ -14,8 +14,9 @@ serverupdateops compose plan approve PLAN_SHA256
 ```
 
 The planner uses the configured SSH route and checks registered file hashes,
-container membership and runtime health. It requires a single healthy running
-container, an explicit platform manifest for the candidate, and an unambiguous
+container membership and runtime health. It requires a single running
+container, a passing Docker health check when configured, an explicit
+platform manifest for the candidate, and an unambiguous
 previous platform manifest from the same registry repository. Mutable tags,
 image indexes, unchanged images and ambiguous replicas cannot form a plan.
 For private registries, reuse the existing registry credential configuration

@@ -47,7 +47,6 @@ canonical() {
 supported() {
   printf '%s\n' "$1" | jq -e '
     .HostConfig as $h |
-    (.Config.Healthcheck.Test[0] == "CMD" or .Config.Healthcheck.Test[0] == "CMD-SHELL") and
     ((.Config.Labels // {}) | keys | all(test("^(com\\.docker\\.(compose|swarm)\\.|io\\.kubernetes\\.)") | not)) and
     ((.Config.MacAddress // "") == "") and
     ($h.Privileged == false) and ($h.AutoRemove == false) and
@@ -163,7 +162,8 @@ check_original() {
   network_snapshot "$source" live || return 1
   if [ "$operation" = apply ]; then check_network_digest || return 1; fi
   printf '%s\n' "$source" | jq -e --arg old "$old_id" --arg cfg "$old_config" --arg name "/$name" '
-    .Name == $name and .Id == $old and .Image == $cfg and .State.Status == "running" and .State.Health.Status == "healthy"
+    .Name == $name and .Id == $old and .Image == $cfg and .State.Status == "running" and
+    ((.State.Health.Status // "") as $health | $health == "healthy" or $health == "" or $health == "none")
   ' >/dev/null || return 1
   changed=$(docker_local container diff "$old_id") || return 1
   [ -z "$changed" ] || return 1
@@ -172,22 +172,38 @@ check_original() {
     [ "$value" = "$fingerprint" ] || return 1
   fi
 }
-wait_healthy() {
-  for _ in $(seq 1 60); do
-    state=$(docker_local container inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' -- "$1") || return 1
+runtime_sample() {
+  docker_local container inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{.State.StartedAt}} {{.RestartCount}}' -- "$1"
+}
+wait_ready() {
+  previous_sample=
+  for _ in $(seq 1 20); do
+    state=$(runtime_sample "$1") || return 1
     case "$state" in
-      'running healthy') return 0 ;;
-      'exited '*|'dead '*|'running unhealthy') return 1 ;;
+      'running healthy '*) return 0 ;;
+      'running none '*)
+        [ "$2" = true ] || return 1
+        [ "$state" != "$previous_sample" ] || return 0 ;;
+      'exited '*|'dead '*|'restarting '*|'running unhealthy '*) return 1 ;;
     esac
-    sleep 1
+    previous_sample=$state
+    sleep 3
   done
   return 1
 }
 if [ "$operation" = status ]; then
+  inspected=$(inspect "$name")
+  absent=$(printf '%s\n' "$inspected" | jq '(.State.Health.Status // "") as $health | $health == "" or $health == "none"')
+  if [ "$absent" = true ]; then
+    runtime_id=$(printf '%s\n' "$inspected" | jq -er .Id)
+    wait_ready "$runtime_id" true
+    [ "$(inspect "$name" | jq -er .Id)" = "$runtime_id" ]
+  fi
   emit observed
   exit
 fi
 check_original
+allow_no_health=$(printf '%s\n' "$source" | jq '(.State.Health.Status // "") as $health | $health == "" or $health == "none"')
 if [ "$operation" = plan ]; then
   emit eligible
   exit
@@ -237,7 +253,7 @@ if docker_local container stop -- "$old_id" >/dev/null &&
    docker_local container rename "$old_id" "$previous" >/dev/null &&
    docker_local container rename "$new_id" "$name" >/dev/null &&
    docker_local container start -- "$new_id" >/dev/null &&
-   wait_healthy "$new_id" && check_active_settings "$new_id"; then
+   wait_ready "$new_id" "$allow_no_health" && check_active_settings "$new_id"; then
   emit applied
   exit
 fi
@@ -257,7 +273,7 @@ else
   [ "$old_name" = "/$name" ]
 fi
 docker_local container start -- "$old_id" >/dev/null
-wait_healthy "$old_id"
+wait_ready "$old_id" "$allow_no_health"
 check_active_settings "$old_id"
 emit restored`
 

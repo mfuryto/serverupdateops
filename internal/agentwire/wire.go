@@ -35,6 +35,7 @@ const (
 	ProtocolV10 = "serverupdateops-agent-v10"
 	ProtocolV11 = "serverupdateops-agent-v11"
 	ProtocolV12 = "serverupdateops-agent-v12"
+	ProtocolV13 = "serverupdateops-agent-v13"
 
 	APTUpgradeGroup           = "apt-upgrade-group"
 	APTUpgradeSelected        = "apt-upgrade-selected"

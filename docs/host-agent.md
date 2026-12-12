@@ -2,7 +2,7 @@
 
 The standalone dashboard can optionally enroll a Debian or Ubuntu server with
 systemd. Select the host, open **Host agent** at the top of **Packages**, then
-choose **Install agent** and confirm with the target administrator's sudo
+choose **Install agent** and confirm with the target administrator's
 credentials.
 The dashboard detects the target's Linux CPU and userspace bit width over
 SSH. It supports `amd64`, `arm64` and 32-bit ARMv6 or later. A matching client
@@ -19,9 +19,14 @@ host key, Python 3, sudo and systemd. The initial install uses existing
 administrator authority. Never grant passwordless sudo for the bootstrap
 interpreter.
 
-The bootstrap verifies the executable's checksum before installing it. It
-sets up a private, per-host controller key and a sudo rule granting the
-selected SSH account only the fixed agent RPC command. The RPC command
+The bootstrap verifies the executable's checksum before installing it and
+sets up a private, per-host controller key. For a normal SSH account, it
+configures a sudo rule granting only the fixed agent RPC command. If the
+server already permits root logins, explicitly set the inventory SSH username
+to `root`. Enrollment and updates then use that account over verified SSH
+without a sudo rule. Existing enrollments remain tied to their original SSH
+account. Root SSH credentials grant administrator access on their own, so use
+a scoped regular account where available. The RPC command
 requires a recent request authenticated by the enrolled controller. SSH is
 the transport. The agent has no listening network port. For routine use,
 configure OpenSSH key or certificate authentication on the client.

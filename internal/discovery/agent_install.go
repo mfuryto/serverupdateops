@@ -15,6 +15,7 @@ import (
 
 	"github.com/mfuryto/serverupdateops/internal/agentwire"
 	"github.com/mfuryto/serverupdateops/internal/rolloutwire"
+	"github.com/mfuryto/serverupdateops/internal/target"
 )
 
 var agentLogin = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,62}$`)
@@ -22,7 +23,7 @@ var (
 	ErrAgentArchitecture = errors.New("agent installation supports Linux amd64, arm64 and 32-bit ARMv6 or newer")
 	ErrAgentCompanion    = errors.New("the matching agent binary is missing, unsafe or from a different build; update the client with its companion agent binaries")
 	ErrAgentBinary       = errors.New("install a static ServerUpdateOps build (CGO_ENABLED=0) before enrolling a host agent")
-	ErrAgentInstall      = errors.New("agent enrollment failed; check administrator sudo, Python 3, systemd and any existing enrollment")
+	ErrAgentInstall      = errors.New("agent enrollment failed; check administrator access, Python 3, systemd and any existing enrollment")
 	ErrAgentBusy         = errors.New("an agent request is active or its outcome is unresolved; wait for it to finish or reconcile it before re-enrolling")
 )
 
@@ -43,7 +44,12 @@ reenroll = header.get("reenroll", False)
 assert type(reenroll) is bool
 assert re.fullmatch("[a-f0-9]{64}", key)
 assert re.fullmatch("[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}", user)
-assert os.environ.get("SUDO_USER") == user
+assert os.geteuid() == 0
+direct_root = user == "root"
+if direct_root:
+    assert not os.environ.get("SUDO_USER")
+else:
+    assert os.environ.get("SUDO_USER") == user
 assert 0 < header["size"] <= 48 * 1024 * 1024
 assert re.fullmatch("[a-f0-9]{64}", header["sha256"])
 
@@ -79,7 +85,10 @@ def atomic(path, data, mode, verify=None):
 protected_dir("/usr")
 os.makedirs("/usr/libexec", mode=0o755, exist_ok=True)
 protected_dir("/usr/libexec")
-protected_dir("/etc/sudoers.d")
+if direct_root:
+    assert not os.path.lexists(rule)
+else:
+    protected_dir("/etc/sudoers.d")
 protected_dir("/var/lib")
 os.makedirs(root, mode=0o700, exist_ok=True)
 protected_dir(root)
@@ -121,8 +130,10 @@ if os.path.lexists(rule):
     with open(rule, "rb") as current:
         assert current.read() == fragment
 if reenroll:
-    for path, mode in [(binary, 0o755), (rule, 0o440), (controller, 0o600), (owner, 0o600)]:
+    for path, mode in [(binary, 0o755), (controller, 0o600), (owner, 0o600)]:
         protected_file(path, mode)
+    if not direct_root:
+        protected_file(rule, 0o440)
 if os.path.lexists(binary):
     protected_file(binary, 0o755)
     assert os.path.exists(controller) and os.path.exists(owner)
@@ -149,14 +160,16 @@ if reenroll:
                 continue
             if image in (binary, binary + " (deleted)"):
                 busy()
-    verify_rule(rule)
+    if not direct_root:
+        verify_rule(rule)
     atomic(binary, data, 0o755)
     atomic(controller, key.encode("ascii"), 0o600)
 else:
     atomic(controller, key.encode("ascii"), 0o600)
     atomic(owner, user.encode("ascii"), 0o600)
     atomic(binary, data, 0o755)
-    atomic(rule, fragment, 0o440, verify_rule)
+    if not direct_root:
+        atomic(rule, fragment, 0o440, verify_rule)
 print("serverupdateops-agent-installed-v1")
 `
 
@@ -204,12 +217,24 @@ func (s SSH) agentInstallTarget(ctx context.Context, destination, bastion, key, 
 		return agentInstallPeer{}, ErrAgentUnavailable
 	}
 	s.hostKey = key
-	output, err := s.runBounded(ctx, destination, bastion,
-		`PATH=/usr/bin:/bin; export PATH; [ "$(id -u)" -gt 0 ] && id -un && uname -s && uname -m && getconf LONG_BIT && test -x /usr/bin/python3 && test -x /usr/bin/systemd-run`, "", 2048)
+	account := `[ "$(id -u)" -gt 0 ]`
+	directRoot := target.ExplicitRoot(destination)
+	if directRoot {
+		account = `[ "$(id -u)" -eq 0 ]`
+	}
+	output, err := s.runBounded(ctx, destination, bastion, `PATH=/usr/bin:/bin; export PATH; `+account+
+		` && id -un && uname -s && uname -m && getconf LONG_BIT && test -x /usr/bin/python3 && test -x /usr/bin/systemd-run`, "", 2048)
 	if err != nil {
 		return agentInstallPeer{}, errors.Join(err, ErrAgentInstall)
 	}
-	return parseAgentInstallTarget(output)
+	peer, err := parseAgentInstallTarget(output)
+	if err != nil {
+		return agentInstallPeer{}, err
+	}
+	if (peer.user == "root") != directRoot {
+		return agentInstallPeer{}, ErrAgentInstall
+	}
+	return peer, nil
 }
 
 // HostAgentMatches checks the installed executable against the same local
@@ -272,7 +297,13 @@ func (s SSH) writeHostAgentBinary(ctx context.Context, destination, bastion, key
 	s.timeout = 3 * time.Minute
 	s.hostKey = key
 	command := "/usr/bin/python3 -I -S -c '" + strings.ReplaceAll(agentBootstrap, "'", "'\"'\"'") + "'"
-	output, err := s.runPrivileged(ctx, destination, bastion, command, string(header)+"\n"+string(data))
+	input := string(header) + "\n" + string(data)
+	var output string
+	if target.ExplicitRoot(destination) {
+		output, err = s.runBounded(ctx, destination, bastion, `[ "$(id -u)" -eq 0 ] && exec `+command, input, outputLimit)
+	} else {
+		output, err = s.runPrivileged(ctx, destination, bastion, command, input)
+	}
 	if err != nil {
 		return errors.Join(err, ErrAgentInstall)
 	}

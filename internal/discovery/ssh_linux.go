@@ -86,6 +86,7 @@ func (s SSH) runSSH(ctx context.Context, destination, bastion, command, input st
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	command = rootReadOnlyProbe(destination, command)
 	args := s.arguments(binary, destination, bastion, command, input != "" || elevation != nil)
 	password := routePassword(ctx, destination, bastion)
 	if password.HostKey != "" {
@@ -196,6 +197,17 @@ func (s SSH) runSSH(ctx context.Context, destination, bastion, command, input st
 		return "", result
 	}
 	return stdout.buffer.String(), nil
+}
+
+func rootReadOnlyProbe(destination, command string) string {
+	if target.ExplicitRoot(destination) {
+		switch command {
+		case factsCommand, linuxBaselineCommand, packageInventoryCommand, aptCommand, candidateCommand,
+			updatesCommand, aptPolicyCommand, aptSimulationCommand, dockerCommand, composeFilesCommand:
+			return strings.Replace(command, `[ "$(id -u)" -gt 0 ] || exit 1`, `[ "$(id -u)" -eq 0 ] || exit 1`, 1)
+		}
+	}
+	return command
 }
 
 func (s SSH) baseArguments() []string {

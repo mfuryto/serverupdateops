@@ -69,12 +69,18 @@ or Ubuntu package versions and the active Linux kernel settings in the
 [configuration profile](configuration-assessment.md). Prepare authentication
 and enroll each SSH host key through a trusted channel as described in the
 [inventory and SSH guide](inventory-and-ssh.md). Use an OpenSSH alias
-to configure a nondefault port, key or certificate. Assessments run with an
-ordinary SSH user's permissions.
+to configure a nondefault port, key or certificate. Assessments run with the registered SSH account's permissions.
 Leave **Verified SSH key for updates** blank to use an eligible Ed25519 host
 key authenticated through the configured OpenSSH known-hosts files. The
 workspace header stays visible while the inventory and the selected view
 scroll independently.
+
+If a server already permits root logins, set **SSH username** to `root`
+explicitly. Test the connection with **Test SSH**, then use **Packages →
+Host agent** to enroll the fixed update command over the verified SSH route.
+Use the root account's configured SSH key, certificate, or SSH password.
+Direct root enrollment does not require a sudo password or configure a sudo
+rule. ServerUpdateOps leaves the SSH server's authentication policy in place.
 
 If **Overview** reports missing or stale vendor data, use **Fetch vendor
 data and reassess**. The dashboard detects the release, refreshes that

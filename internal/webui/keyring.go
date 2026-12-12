@@ -194,6 +194,10 @@ func (d *dashboard) managePasswords(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "The configured SSH host key changed. Refresh and review the server before saving passwords.", http.StatusConflict)
 		return
 	}
+	if input.Sudo != "" && target.ExplicitRoot(host.Destination) {
+		http.Error(w, "A direct root SSH login uses its SSH credentials.", http.StatusBadRequest)
+		return
+	}
 	if user, _ := target.SplitDestination(host.Destination); !input.Forget && user == "" {
 		http.Error(w, "Save the SSH username in Inventory before saving passwords.", http.StatusBadRequest)
 		return

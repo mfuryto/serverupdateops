@@ -329,8 +329,12 @@ users:
     passwd: $fixture_password_hash
     ssh_authorized_keys:
       - $client_public
+  - name: root
+    lock_passwd: true
+    ssh_authorized_keys:
+      - $client_public
 ssh_pwauth: true
-disable_root: true
+disable_root: false
 ssh_keys:
   ed25519_private: |
 $(sed 's/^/    /' "$fixture/host")

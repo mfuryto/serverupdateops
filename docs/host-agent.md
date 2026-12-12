@@ -93,6 +93,11 @@ Labels from the selected container identify the project and files. Projects
 must use trusted environment and referenced configuration. The dashboard
 checks file access before opening the approval and reports which project
 file or parent directory failed the agent's ownership and mode checks.
+If Docker provides no usable project paths, a previously managed service can
+recover its registration only when protected files match its recorded
+fingerprint. If the files cannot be verified, recreate the service from the
+trusted Compose project directory with the same project name, then check it
+again.
 Image lookups
 use the controller's configured registry credentials. Private pulls on
 the target use the agent's root-owned Docker credential configuration.

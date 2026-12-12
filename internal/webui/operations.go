@@ -632,6 +632,8 @@ var updateErrors = []error{
 	errAgentContainerProtocol,
 	errAgentComposeMoved,
 	errAgentComposePaths,
+	errAgentComposeDirectory,
+	errAgentComposeIdentity,
 	errComposeStackMembership,
 	errComposeStackProtocol,
 	errComposeStackStopped,

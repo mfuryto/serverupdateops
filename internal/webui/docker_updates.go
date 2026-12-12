@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,6 +18,8 @@ type dockerUpdateRow struct {
 	Container           discovery.DockerContainer `json:"container"`
 	Suggested           string                    `json:"suggested,omitempty"`
 	PreviousComposePath string                    `json:"previous_compose_path,omitempty"`
+	ComposeDirectory    string                    `json:"compose_directory,omitempty"`
+	ComposeFiles        []string                  `json:"compose_files,omitempty"`
 	ComposeReady        bool                      `json:"compose_registered"`
 }
 
@@ -229,6 +232,13 @@ func (d *dashboard) dockerRows(target app.PlanTarget, snapshot discovery.DockerS
 	for _, container := range snapshot.Containers {
 		suggested, _ := app.DockerTrackingReference(container.ImageReference, container.TrackingImage)
 		row := dockerUpdateRow{Container: container, Suggested: suggested}
+		if container.ComposeProject != "" && discovery.ValidComposeDirectory(container.ComposeDirectory) {
+			row.ComposeDirectory = container.ComposeDirectory
+			files := strings.Split(container.ComposeFiles, ",")
+			if discovery.ValidComposePaths(row.ComposeDirectory, files) {
+				row.ComposeFiles = files
+			}
+		}
 		if project, ok := projects[container.ComposeProject]; ok {
 			row.ComposeReady = true
 			if composeLocationChanged(project, container) {

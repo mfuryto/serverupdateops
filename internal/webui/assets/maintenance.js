@@ -625,14 +625,14 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     heading.colSpan = selecting ? 6 : 5;
     heading.className = "compose-group";
     heading.append(element("h3", project));
-    const directories = [...new Set(members.map(({container}) => container.compose_directory).filter(Boolean))];
+    const directories = [...new Set(members.map((entry) => entry.compose_directory).filter(Boolean))];
     if (directories.length) heading.append(element("p", directories.join(" · "), "muted"));
     const moved = members.find((entry) => entry.previous_compose_path);
     const actions = element("div", "", "action-row");
     if (moved) {
-      const {compose_directory, compose_files} = moved.container;
-      const sameFiles = compose_directory && compose_files && members.every(({container}) =>
-        container.compose_directory === compose_directory && container.compose_files === compose_files);
+      const {compose_directory, compose_files} = moved;
+      const sameFiles = compose_directory && compose_files?.length && members.every((entry) =>
+        entry.compose_directory === compose_directory && entry.compose_files?.join(",") === compose_files.join(","));
       heading.append(element("p", sameFiles
         ? "Review the project files at the new location before updating."
         : "The containers report different project files.", "muted"));
@@ -641,7 +641,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
         register.disabled = busy;
         register.addEventListener("click", () => ask("compose-register", {
           host_id: host.id, registration: host.registration || undefined, project,
-          directory: compose_directory, files: compose_files.split(","), replace: true,
+          directory: compose_directory, files: compose_files, replace: true,
         }, undefined, "Update Compose project location",
         "Verify " + compose_directory + " on " + host.id + " and save its file fingerprints.", false, [host.id]));
         actions.append(register);
@@ -1605,13 +1605,14 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     if (result && !job.error && job.action === "compose-register" && sameRoute(dockerInventory?.target, host) &&
         result.host_id === host.id && kind() === "compose") {
       for (const row of dockerInventory.images) {
-        if (row.container.compose_project === result.project && row.container.compose_directory === result.directory &&
-            row.container.compose_files === result.files.map((file) => file.path).join(",")) {
+        if (row.container.compose_project === result.project && row.compose_directory === result.directory &&
+            row.compose_files?.join(",") === result.files.map((file) => file.path).join(",")) {
           row.compose_registered = true;
           delete row.previous_compose_path;
         }
       }
       await loadProjects();
+      composeScanAttempted = false;
       drawDockerInventory();
       message("Compose project location verified and saved.");
       return;

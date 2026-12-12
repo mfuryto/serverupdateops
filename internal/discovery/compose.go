@@ -41,7 +41,7 @@ type ComposeFiles struct {
 }
 
 func ValidComposePaths(directory string, files []string) bool {
-	if !composePathPattern.MatchString(directory) || path.Clean(directory) == "/" || len(files) == 0 || len(files) > 8 {
+	if !ValidComposeDirectory(directory) || len(files) == 0 || len(files) > 8 {
 		return false
 	}
 	for _, file := range files {
@@ -50,6 +50,10 @@ func ValidComposePaths(directory string, files []string) bool {
 		}
 	}
 	return true
+}
+
+func ValidComposeDirectory(directory string) bool {
+	return composePathPattern.MatchString(directory) && path.Clean(directory) != "/"
 }
 
 func (s SSH) InspectComposeFiles(ctx context.Context, destination, bastion, directory string, files []string) (ComposeFiles, error) {

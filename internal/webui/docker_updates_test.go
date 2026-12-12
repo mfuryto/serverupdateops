@@ -31,17 +31,61 @@ func TestComposeReadinessDistinguishesManagedFilesFromMovedProject(t *testing.T)
 		t.Fatal(err)
 	}
 	container := discovery.DockerContainer{
-		ComposeProject: "lab", ComposeDirectory: project.Directory, ComposeFiles: "-",
+		ComposeProject: "lab", ComposeService: "web", ComposeDirectory: project.Directory, ComposeFiles: "-",
 		ComposeRegistration: fmt.Sprintf("%x", sha256.Sum256(payload)),
 	}
-	if err := d.ensureAgentComposeProject(t.Context(), host, container, transport); err != nil {
+	if err := d.ensureAgentComposeProject(t.Context(), host, discovery.DockerSnapshot{}, container, transport); err != nil {
 		t.Fatalf("a service recreated from its registered model was marked as moved: %v", err)
 	}
 	container.ComposeDirectory = "/opt/compose/lab"
 	container.ComposeFiles = "/opt/compose/lab/compose.yaml"
-	err = d.ensureAgentComposeProject(t.Context(), host, container, transport)
+	err = d.ensureAgentComposeProject(t.Context(), host, discovery.DockerSnapshot{}, container, transport)
 	if !errors.Is(err, errAgentComposeMoved) || !strings.Contains(updateError(err), "Review project location") {
 		t.Fatalf("moved project did not get actionable guidance: %v (%q)", err, updateError(err))
+	}
+}
+
+func TestManagedComposeProjectRecoversOnlyMatchingFiles(t *testing.T) {
+	d, transport := newUpdateFixture(t)
+	host, err := d.app.Host("fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := transport.InspectComposeFiles(t.Context(), host.Destination, host.Bastion, "/srv/lab", []string{"/srv/lab/compose.yaml"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := app.ComposeProject{HostID: host.ID, HostRegistration: host.Registration, Name: "lab", ComposeFiles: files}
+	observed := discovery.DockerContainer{
+		ComposeProject: "lab", ComposeService: "web", ComposeDirectory: files.Directory, ComposeFiles: "-",
+		ComposeRegistration: project.ModelRequest("web").Registration,
+	}
+	recovered, registered, err := d.reviewAgentComposeProject(t.Context(), host, discovery.DockerSnapshot{}, observed, transport)
+	if err != nil || registered || !recovered.MatchesContainerFiles(observed) {
+		t.Fatalf("could not recover the original Compose registration: %+v (%v)", recovered, err)
+	}
+	if projects, err := d.app.ComposeProjects(); err != nil || len(projects.Projects) != 0 {
+		t.Fatalf("read-only review created a registration: %+v (%v)", projects, err)
+	}
+	observed.ComposeRegistration = strings.Repeat("0", 64)
+	if _, _, err := d.reviewAgentComposeProject(t.Context(), host, discovery.DockerSnapshot{}, observed, transport); !errors.Is(err, errAgentComposeIdentity) {
+		t.Fatalf("accepted files with a different fingerprint: %v", err)
+	}
+}
+
+func TestDockerDashboardIncludesReviewedComposePaths(t *testing.T) {
+	d, transport := newUpdateFixture(t)
+	host, err := d.app.Host("fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inventory, err := d.dockerUpdateInventory(t.Context(), host.PlanTarget(), transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := json.Marshal(inventory)
+	if err != nil || !strings.Contains(string(wire), `"compose_directory":"/srv/lab","compose_files":["/srv/lab/compose.yaml"]`) {
+		t.Fatalf("Compose paths missing from the dashboard response: %s (%v)", wire, err)
 	}
 }
 

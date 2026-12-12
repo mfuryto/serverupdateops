@@ -3,7 +3,6 @@ package webui
 import (
 	"context"
 	"errors"
-	"reflect"
 	"strings"
 
 	"github.com/mfuryto/serverupdateops/internal/agentwire"
@@ -62,7 +61,7 @@ func (d *dashboard) checkImageReadiness(ctx context.Context, host app.Host, tran
 				return errComposeScaled
 			}
 		}
-		return d.checkComposeModelReadiness(ctx, host, transport, container)
+		return d.checkComposeModelReadiness(ctx, host, transport, snapshot, container)
 	}
 	updates, err := d.app.DockerUpdates()
 	if err != nil {
@@ -88,39 +87,11 @@ func (d *dashboard) checkImageReadiness(ctx context.Context, host app.Host, tran
 }
 
 func (d *dashboard) checkComposeModelReadiness(ctx context.Context, host app.Host, transport imageReadinessTransport,
-	container discovery.DockerContainer) error {
-	projects, err := d.app.ComposeProjects()
+	snapshot discovery.DockerSnapshot, container discovery.DockerContainer) error {
+	project, _, err := d.reviewAgentComposeProject(ctx, host, snapshot, container, transport)
 	if err != nil {
 		return err
 	}
-	project := app.ComposeProject{HostID: host.ID, HostRegistration: host.Registration, Name: container.ComposeProject}
-	directory, files := container.ComposeDirectory, strings.Split(container.ComposeFiles, ",")
-	for _, registered := range projects.Projects {
-		if registered.HostID != host.ID || registered.HostRegistration != host.Registration || registered.Name != project.Name {
-			continue
-		}
-		if composeLocationChanged(registered, container) {
-			return errAgentComposeMoved
-		}
-		project = registered
-		directory = project.Directory
-		files = make([]string, 0, len(project.Files))
-		for _, file := range project.Files {
-			files = append(files, file.Path)
-		}
-		break
-	}
-	if !discovery.ValidComposePaths(directory, files) || container.ComposeService == "" {
-		return errAgentComposePaths
-	}
-	observed, err := transport.InspectComposeFiles(ctx, host.Destination, host.Bastion, directory, files)
-	if err != nil {
-		return err
-	}
-	if project.Directory != "" && !reflect.DeepEqual(project.ComposeFiles, observed) {
-		return app.ErrComposeDrift
-	}
-	project.ComposeFiles = observed
 	_, err = transport.InspectComposeModel(ctx, host.Destination, host.Bastion, project.ModelRequest(container.ComposeService))
 	var agentErr discovery.AgentError
 	if errors.Is(err, discovery.ErrComposeTransaction) ||

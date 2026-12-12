@@ -415,14 +415,16 @@ func (d *dashboard) hostAgentClient(ctx context.Context, host app.Host) (discove
 
 var errAgentCandidateDrift = errors.New("The candidate image changed since review. Check for updates and review the new digest.")
 var errAgentComposeMoved = errors.New("The Compose project location changed. Choose Review project location on the Compose stack before updating")
-var errAgentComposePaths = errors.New("Compose project files could not be identified. Update the host agent and check the service again.")
+var errAgentComposePaths = errors.New("Docker did not record usable Compose file paths. Recreate the service from its trusted project files, then check again.")
+var errAgentComposeDirectory = errors.New("Docker did not record a usable Compose working directory. Recreate the service from its trusted project directory, then check again.")
+var errAgentComposeIdentity = errors.New("The running service could not be matched to the registered Compose files. Recreate it from the reviewed project files, then check again.")
 var errAgentContainerProtocol = errors.New("Choose Update agent before updating containers without a Docker health check.")
 var errAgentImageUnverified = errors.New("The current and candidate image could not both be verified")
 
 func (d *dashboard) runAgentImageUpdate(ctx context.Context, host app.Host, target app.PlanTarget, container, reviewedImage string,
 	client discovery.AgentClient, resolver registry.Resolver) (agentUpdateResult, error) {
 	result := agentUpdateResult{Target: target, Image: reviewedImage}
-	observed, err := observedAgentContainer(ctx, client, container)
+	snapshot, observed, err := observedAgentContainer(ctx, client, container)
 	if err != nil {
 		return result, err
 	}
@@ -466,7 +468,7 @@ func (d *dashboard) runAgentImageUpdate(ctx context.Context, host app.Host, targ
 		result.State, result.Receipt = updated.State, updated
 		return result, err
 	}
-	if err := d.ensureAgentComposeProject(ctx, host, observed, client); err != nil {
+	if err := d.ensureAgentComposeProject(ctx, host, snapshot, observed, client); err != nil {
 		return result, err
 	}
 	draft, err := d.app.CreateComposePlan(ctx, host.ID, observed.ComposeProject, container, image, client, resolver)
@@ -516,35 +518,29 @@ func (d *dashboard) rolloutAgentComposePlan(ctx context.Context, digest string, 
 	return updated, err
 }
 
-func observedAgentContainer(ctx context.Context, client discovery.AgentClient, id string) (discovery.DockerContainer, error) {
+func observedAgentContainer(ctx context.Context, client discovery.AgentClient, id string) (discovery.DockerSnapshot, discovery.DockerContainer, error) {
 	snapshot, err := client.InspectDocker(ctx, client.Destination, client.Bastion)
 	if err != nil {
-		return discovery.DockerContainer{}, err
+		return discovery.DockerSnapshot{}, discovery.DockerContainer{}, err
 	}
 	for _, entry := range snapshot.Containers {
 		if entry.ID == id {
-			return entry, nil
+			return snapshot, entry, nil
 		}
 	}
-	return discovery.DockerContainer{}, app.ErrDockerContainer
+	return discovery.DockerSnapshot{}, discovery.DockerContainer{}, app.ErrDockerContainer
 }
 
-func (d *dashboard) ensureAgentComposeProject(ctx context.Context, host app.Host, observed discovery.DockerContainer, client app.ComposeInspector) error {
-	projects, err := d.app.ComposeProjects()
-	if err != nil {
+func (d *dashboard) ensureAgentComposeProject(ctx context.Context, host app.Host, snapshot discovery.DockerSnapshot,
+	observed discovery.DockerContainer, client app.ComposeInspector) error {
+	project, registered, err := d.reviewAgentComposeProject(ctx, host, snapshot, observed, client)
+	if err != nil || registered {
 		return err
 	}
-	for _, project := range projects.Projects {
-		if project.HostID == host.ID && project.HostRegistration == host.Registration && project.Name == observed.ComposeProject {
-			if composeLocationChanged(project, observed) {
-				return errAgentComposeMoved
-			}
-			return nil
-		}
+	files := make([]string, 0, len(project.Files))
+	for _, file := range project.Files {
+		files = append(files, file.Path)
 	}
-	if observed.ComposeDirectory == "" {
-		return errAgentComposePaths
-	}
-	_, err = d.app.RegisterCompose(ctx, host.ID, observed.ComposeProject, observed.ComposeDirectory, strings.Split(observed.ComposeFiles, ","), false, client)
+	_, err = d.app.RegisterCompose(ctx, host.ID, project.Name, project.Directory, files, false, client)
 	return err
 }

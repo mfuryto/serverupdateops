@@ -144,7 +144,7 @@ func (d *dashboard) runComposeStack(ctx context.Context, host app.Host, project 
 		}
 	}
 	report()
-	if err := d.ensureAgentComposeProject(ctx, host, byID[selections[0].Container], client); err != nil {
+	if err := d.ensureAgentComposeProject(ctx, host, snapshot, byID[selections[0].Container], client); err != nil {
 		return result, err
 	}
 	plans := make([]string, len(selections))

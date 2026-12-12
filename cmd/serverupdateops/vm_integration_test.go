@@ -253,7 +253,7 @@ func verifyVMHostAgent(t *testing.T, ctx, passwordContext context.Context, ssh d
 	if err := ssh.InstallHostAgentBinary(passwordContext, destination, "", key, secret, file); err != nil {
 		t.Fatalf("update host agent using existing enrollment: %v", err)
 	}
-	if err := client.Call(ctx, "ping", nil, &protocol); err != nil || protocol != agentwire.ProtocolV11 {
+	if err := client.Call(ctx, "ping", nil, &protocol); err != nil || protocol != agentwire.ProtocolV12 {
 		t.Fatalf("updated host agent protocol: %q (%v)", protocol, err)
 	}
 	wrong := client
@@ -296,7 +296,7 @@ func verifyVMHostAgent(t *testing.T, ctx, passwordContext context.Context, ssh d
 		t.Fatal("old enrollment key still works after re-enrollment")
 	}
 	client = next
-	if err := client.Call(ctx, "ping", nil, &protocol); err != nil || protocol != agentwire.ProtocolV11 {
+	if err := client.Call(ctx, "ping", nil, &protocol); err != nil || protocol != agentwire.ProtocolV12 {
 		t.Fatalf("new enrollment did not authenticate: %q (%v)", protocol, err)
 	}
 	t.Log("verified re-enrollment requires sudo and idle agent state, and rotates the controller key")
@@ -326,8 +326,9 @@ func verifyVMHostAgent(t *testing.T, ctx, passwordContext context.Context, ssh d
 		} `json:"skipped"`
 		OverridePhasing bool `json:"override_phasing"`
 		Scope           *struct {
-			Additional  []agentwire.APTSelection `json:"additional"`
-			PlanChanged bool                     `json:"plan_changed"`
+			Additional      []agentwire.APTSelection `json:"additional"`
+			NewDependencies []agentwire.APTSelection `json:"new_dependencies"`
+			PlanChanged     bool                     `json:"plan_changed"`
 		} `json:"scope"`
 	}
 	var result aptReceipt
@@ -346,9 +347,19 @@ func verifyVMHostAgent(t *testing.T, ctx, passwordContext context.Context, ssh d
 	if selection[0].ArchiveSHA256 == "" {
 		t.Fatal("disposable VM archive digest fixture is missing")
 	}
+	result = aptReceipt{}
+	group := agentwire.APTGroup{Selected: selection, OverridePhasing: true}
+	dependency := agentwire.APTSelection{Package: "serverupdateops-agent-dependency", Architecture: "amd64", Candidate: "1.0"}
+	if err := client.Call(ctx, agentwire.APTUpgradeGroup, group, &result); err == nil || result.State != "blocked_scope" ||
+		result.Scope == nil || result.Scope.PlanChanged || !slices.Equal(result.Scope.NewDependencies, []agentwire.APTSelection{dependency}) ||
+		len(result.Packages) != 0 {
+		t.Fatalf("agent did not preview the new dependency before installing: %+v (%v)", result, err)
+	}
+	group.Reviewed, group.NewDependencies = true, result.Scope.NewDependencies
+	result = aptReceipt{}
 	var stages []agentwire.APTStage
 	client.APTProgress = func(stage agentwire.APTStage) { stages = append(stages, stage) }
-	if err := client.Call(ctx, agentwire.APTUpgradeOverridePhasing, selection, &result); err != nil || result.State != "verified" || !result.OverridePhasing ||
+	if err := client.Call(ctx, agentwire.APTUpgradeGroup, group, &result); err != nil || result.State != "verified" || !result.OverridePhasing ||
 		len(result.Packages) != 2 ||
 		result.Packages[0].Package != "serverupdateops-agent-dependency" || result.Packages[0].Before != "" || result.Packages[0].After != "1.0" ||
 		result.Packages[1].Package != "serverupdateops-rollout-fixture" || result.Packages[1].Before != "1.0" || result.Packages[1].After != "2.0" {
@@ -361,14 +372,15 @@ func verifyVMHostAgent(t *testing.T, ctx, passwordContext context.Context, ssh d
 	result = aptReceipt{}
 	followup := []agentwire.APTSelection{{Package: "serverupdateops-agent-followup", Architecture: "amd64", Candidate: "2.0"}}
 	required := agentwire.APTSelection{Package: "serverupdateops-agent-followup-lib", Architecture: "amd64", Candidate: "2.0"}
-	if err := client.Call(ctx, agentwire.APTUpgradeSelected, followup, &result); err == nil || result.State != "blocked_scope" ||
+	group = agentwire.APTGroup{Selected: followup}
+	if err := client.Call(ctx, agentwire.APTUpgradeGroup, group, &result); err == nil || result.State != "blocked_scope" ||
 		result.Scope == nil || result.Scope.PlanChanged || !slices.Equal(result.Scope.Additional, []agentwire.APTSelection{required}) {
 		t.Fatalf("the unselected installed dependency was not identified before installation: %+v (%v)", result, err)
 	}
 	t.Log("verified APT blocks an unselected installed dependency and reports its exact required version")
 	result = aptReceipt{}
-	followup = append(followup, required)
-	if err := client.Call(ctx, agentwire.APTUpgradeSelected, followup, &result); err != nil || result.State != "verified" ||
+	group.Reviewed, group.Additional = true, []agentwire.APTSelection{required}
+	if err := client.Call(ctx, agentwire.APTUpgradeGroup, group, &result); err != nil || result.State != "verified" ||
 		len(result.Packages) != 2 || result.Packages[0].Package != followup[0].Package || result.Packages[1].Package != required.Package ||
 		result.Packages[0].Before != "1.0" || result.Packages[0].After != "2.0" || result.Packages[1].Before != "1.0" || result.Packages[1].After != "2.0" {
 		t.Fatalf("the next APT selection did not produce its own verified receipt: %+v (%v)", result, err)

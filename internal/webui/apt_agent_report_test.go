@@ -3,11 +3,14 @@ package webui
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"testing"
+	"time"
 
+	"github.com/mfuryto/serverupdateops/internal/agentwire"
 	"github.com/mfuryto/serverupdateops/internal/app"
 	"github.com/mfuryto/serverupdateops/internal/discovery"
 )
@@ -64,5 +67,32 @@ func TestAgentAPTRefreshesCandidatesAndKeepsLastVerifiedInstallation(t *testing.
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &restored) != nil ||
 		restored.LastVerified == nil || !restored.LastVerified.At.Equal(installed.Finished) || restored.Error != failed.Error {
 		t.Fatalf("could not reload APT update evidence: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestAPTDependencyApprovalUsesLatestAdvisoryReceipt(t *testing.T) {
+	d, _ := newFixture(t)
+	target := app.PlanTarget{HostID: "fixture", Destination: "fixture-target", Bastion: "fixture-jump"}
+	original := agentwire.APTSelection{Package: "fixture-app", Architecture: "amd64", Candidate: "2.0", ArchiveSHA256: "approved-hash"}
+	fix := &aptFixIntent{Finding: app.APTFixRequest{Target: target, Package: original.Package, Architecture: original.Architecture}}
+	client := &aptAgentReportFixture{
+		err: errors.New("dependency review fixture"),
+		receipt: json.RawMessage(`{"state":"blocked_scope","scope":{
+			"selected":[{"package":"fixture-app","architecture":"amd64","candidate":"2.0"}],
+			"additional":[{"package":"fixture-lib","architecture":"amd64","candidate":"2.0"}],
+			"new_dependencies":[{"package":"fixture-new","architecture":"all","candidate":"1.0"}]}}`),
+	}
+	report, _ := d.recordAgentAPTWithVerification(t.Context(), target, client, "apt-upgrade", agentwire.APTUpgradeGroup, nil, []agentwire.APTSelection{original}, fix, nil)
+	stored, group, err := d.reviewedAPTGroup(target, report.Finished, true)
+	if err != nil || !group.Reviewed || len(group.Selected) != 1 || len(group.Additional) != 1 || len(group.NewDependencies) != 1 ||
+		!bindAPTAdvisorySelection(&group, original) || group.Selected[0] != original ||
+		stored.FixReview == nil || *stored.FixReview != *fix {
+		t.Fatalf("advisory review did not retain the exact dependency group: %+v, %v", group, err)
+	}
+	if _, _, err := d.reviewedAPTGroup(target, report.Finished.Add(-time.Second), true); !errors.Is(err, errAPTDependencyReview) {
+		t.Fatalf("stale approval returned %v", err)
+	}
+	if _, _, err := d.reviewedAPTGroup(target, report.Finished, false); !errors.Is(err, errAPTDependencyReview) {
+		t.Fatalf("advisory receipt was accepted through the ordinary update path: %v", err)
 	}
 }

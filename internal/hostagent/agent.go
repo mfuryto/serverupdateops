@@ -254,7 +254,7 @@ func requestKind(req agentwire.Request) (bool, error) {
 	switch req.Action {
 	case "ping", "docker-inventory", "docker-inventory-v2", "docker-inventory-v3":
 		return false, nil
-	case "apt-refresh", "apt-upgrade", agentwire.APTUpgradeSelected, agentwire.APTUpgradeOverridePhasing:
+	case "apt-refresh", "apt-upgrade", agentwire.APTUpgradeGroup, agentwire.APTUpgradeSelected, agentwire.APTUpgradeOverridePhasing:
 		return true, nil
 	case "compose-model", "compose-files":
 		return false, nil
@@ -281,15 +281,23 @@ func execute(ctx context.Context, req agentwire.Request, report func(agentwire.A
 	var err error
 	switch req.Action {
 	case "ping":
-		return success(agentwire.ProtocolV11)
+		return success(agentwire.ProtocolV12)
 	case "apt-refresh", "apt-upgrade":
-		result, err = runAPTWorkflow(ctx, req.Action == "apt-upgrade", nil, false, report)
+		result, err = runAPTWorkflow(ctx, req.Action == "apt-upgrade", nil, false, nil, report)
 	case agentwire.APTUpgradeSelected, agentwire.APTUpgradeOverridePhasing:
 		var selected []agentwire.APTSelection
 		if len(req.Data) > agentwire.MaxAPTSelectionBytes || agentwire.Decode(req.Data, &selected) != nil || !validSelection(selected) {
 			return failure(agentwire.ErrRequest.Error())
 		}
-		result, err = runAPTWorkflow(ctx, true, selected, req.Action == agentwire.APTUpgradeOverridePhasing, report)
+		result, err = runAPTWorkflow(ctx, true, selected, req.Action == agentwire.APTUpgradeOverridePhasing, nil, report)
+	case agentwire.APTUpgradeGroup:
+		var group agentwire.APTGroup
+		if len(req.Data) > agentwire.MaxAPTSelectionBytes || agentwire.Decode(req.Data, &group) != nil ||
+			!validSelection(group.Selected) || (len(group.Additional) > 0 && (!group.Reviewed || !validSelection(group.Additional))) ||
+			(len(group.NewDependencies) > 0 && (!group.Reviewed || !validSelection(group.NewDependencies))) {
+			return failure(agentwire.ErrRequest.Error())
+		}
+		result, err = runAPTWorkflow(ctx, true, group.Selected, group.OverridePhasing, &group, report)
 	case "docker-inventory":
 		snapshot, inspectErr := transport.InspectDocker(ctx, "", "")
 		for i := range snapshot.Containers {

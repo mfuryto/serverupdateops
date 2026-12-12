@@ -84,7 +84,8 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     if (!finding || busy) return;
     reviewedFix = undefined;
     planFields().namedItem("artifact").value = "";
-    setText("apt-fix-status", finding.advisory + " · Checking the cached APT candidate…");
+    setText("apt-fix-status", finding.advisory + " · " + finding.package + ":" + finding.architecture +
+      " · Checking the cached APT candidate…");
     for (const id of ["apt-fix-vendor", "apt-fix-delivery", "apt-fix-advisory"]) show(id, false);
     run("apt-fix-check", {finding, security_only: agentReady || securityOnly()}, [finding.target.host_id]);
   }
@@ -121,7 +122,8 @@ export function initializeMaintenance(request, showAssessment, showArea) {
         " reaches the vendor fix " + check.fix.fixed_version + "." + (agentReady ? " Review the exact update before installing." : " Simulate a plan to check whether it can be applied."),
       fixed_version_installed: "The installed version " + check.installed + " reaches the vendor fix " + check.fix.fixed_version + ".",
     };
-    setText("apt-fix-status", finding.advisory + detail + " · " + descriptions[check.status]);
+    setText("apt-fix-status", finding.advisory + " · " + finding.package + ":" + finding.architecture +
+      detail + " · " + descriptions[check.status]);
     if (check.status === "candidate_fixes") planFields().namedItem("artifact").value = check.fix.archive.sha256;
     drawFix();
   }
@@ -155,9 +157,12 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     all.indeterminate = count > 0 && count < rows.length;
     all.disabled = busy || rows.length === 0;
     setText("apt-selected-count", count + " of " + rows.length + " selected");
-    $("agent-apt-upgrade").disabled = busy || !agentReady || count === 0;
+    const reviewing = matchesRequiredAPTSelection();
+    setText("agent-apt-upgrade", reviewing ? "Review required package changes" : "Update selected packages");
+    $("agent-apt-upgrade").disabled = busy || !agentReady || (!reviewing && count === 0);
   }
 
+  $("apt-override-phasing").addEventListener("change", drawAPTSelection);
   $("apt-select-all").addEventListener("change", (event) => {
     if (busy || !sameRoute(updates?.target, host)) return;
     selectedAPT.clear();
@@ -234,6 +239,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     if (displayedAPTReport !== report || aptAgentAction) {
       $("apt-agent-installed").open = false;
       $("apt-skipped-packages").open = false;
+      if (!aptAgentAction) $("apt-required-updates").open = Boolean(report?.receipt?.scope);
     }
     displayedAPTReport = report;
     drawAPTRequiredUpdates(aptAgentAction ? undefined : report);
@@ -271,7 +277,9 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     const finished = new Date(report.finished_at).toLocaleString();
     const counts = (count) => count + (count === 1 ? " package" : " packages");
     let status;
-    if (report.error) {
+    if (requiredAPTReview(report)) {
+      status = "Package changes ready for review";
+    } else if (report.error) {
       status = report.action === "apt-upgrade" ? "APT upgrade could not be confirmed" : "APT refresh could not be confirmed";
     } else if (verified) {
       const dependencies = packages.filter((pkg) => !pkg.before).length;
@@ -320,36 +328,77 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     }
   }
 
-  function requiredAPTSelection(report) {
+  function requiredAPTReview(report = aptAgentReport) {
     const scope = report?.receipt?.scope;
-    if (report?.advisory_fix || scope?.plan_changed || !scope?.additional?.length || !sameRoute(updates?.target, host)) return [];
-    const selected = [...scope.selected, ...scope.additional];
+    if (!sameRoute(report?.target, host) || report?.receipt?.state !== "blocked_scope" ||
+        scope?.plan_changed || !scope?.selected?.length || (report.advisory_fix && !report.fix_review)) return undefined;
+    return {report, upgrades: [...scope.selected, ...(scope.additional || [])], dependencies: scope.new_dependencies || []};
+  }
+
+  function describeAPTSelection(pkg) {
+    return pkg.package + ":" + pkg.architecture + " → " + pkg.candidate;
+  }
+
+  function reviewRows(review) {
+    const requested = new Set((review.report.requested || review.report.receipt.scope.selected).map(aptKey));
+    return [
+      ...review.upgrades.map((pkg) => (requested.has(aptKey(pkg)) ? "Requested: " : "Required upgrade: ") + describeAPTSelection(pkg)),
+      ...review.dependencies.map((pkg) => "New dependency: " + describeAPTSelection(pkg)),
+    ];
+  }
+
+  function selectRequiredAPT() {
+    const review = requiredAPTReview();
+    if (!review || !sameRoute(updates?.target, host)) return;
     const available = new Set(updates.updates.map(aptKey));
-    return selected.every((pkg) => available.has(aptKey(pkg))) ? selected : [];
+    for (const pkg of review.upgrades) {
+      if (available.has(aptKey(pkg))) selectedAPT.add(aptKey(pkg));
+    }
+    $("apt-override-phasing").checked = Boolean(review.report.receipt.override_phasing);
+    $("apt-updates-filter").value = "";
+  }
+
+  function matchesRequiredAPTSelection() {
+    const review = requiredAPTReview();
+    if (!review || aptAgentAction ||
+        $("apt-override-phasing").checked !== Boolean(review.report.receipt.override_phasing)) return false;
+    const candidateKeys = new Set(review.upgrades.map(aptKey));
+    const available = sameRoute(updates?.target, host)
+      ? updates.updates.filter((pkg) => candidateKeys.has(aptKey(pkg))) : [];
+    return available.length === selectedAPT.size && available.every((pkg) => selectedAPT.has(aptKey(pkg)));
   }
 
   function drawAPTRequiredUpdates(report) {
-    const additional = report?.receipt?.scope?.additional || [];
-    show("apt-required-updates", additional.length > 0);
-    const button = $("review-apt-required");
-    button.disabled = busy;
-    show("review-apt-required", requiredAPTSelection(report).length > 0);
-    setText("apt-required-summary", additional.length + (additional.length === 1 ? " additional update required by APT" : " additional updates required by APT"));
-    $("apt-required-list").replaceChildren(...additional.map((pkg) => element("li",
-      pkg.package + ":" + pkg.architecture + " → " + pkg.candidate)));
+    const scope = report?.receipt?.scope;
+    const review = report && requiredAPTReview(report);
+    show("apt-required-updates", Boolean(scope));
+    show("review-apt-required", Boolean(review));
+    $("review-apt-required").disabled = busy;
+    setText("apt-required-summary", review ? "Requested packages and required changes" : "APT package scope");
+    const list = $("apt-required-list");
+    list.replaceChildren();
+    if (!scope) return;
+    const labels = review ? reviewRows(review) : [
+      ...(report.requested || scope.selected || []).map((pkg) => "Requested: " + describeAPTSelection(pkg)),
+      ...(scope.additional || []).map((pkg) => "Required upgrade: " + describeAPTSelection(pkg)),
+      ...(scope.new_dependencies || []).map((pkg) => "New dependency: " + describeAPTSelection(pkg)),
+    ];
+    for (const label of labels) list.append(element("li", label));
   }
 
-  $("review-apt-required").addEventListener("click", () => {
-    if (busy || !agentReady || !sameRoute(aptAgentReport?.target, host)) return;
-    const selection = requiredAPTSelection(aptAgentReport);
-    if (!selection.length) return;
-    selectedAPT.clear();
-    for (const pkg of selection) selectedAPT.add(aptKey(pkg));
-    $("apt-override-phasing").checked = Boolean(aptAgentReport.receipt.override_phasing);
-    $("apt-updates-filter").value = "";
-    drawAPTUpdates();
-    $("agent-apt-upgrade").focus();
-  });
+  function reviewRequiredAPT() {
+    const review = requiredAPTReview();
+    if (!review || busy || !agentReady) return;
+    const advisory = review.report.fix_review?.finding.advisory;
+    const action = advisory ? "agent-apt-fix" : "agent-apt-upgrade-selected";
+    const phasing = review.report.receipt.override_phasing ? " This also approves the phased rollout override." : "";
+    ask(action, {target: targetOf(host), dependency_review_at: review.report.finished_at}, undefined,
+      "Install reviewed package group", "Review the exact versions for " + host.id +
+      (advisory ? " and recheck " + advisory + " after installation." : ".") + phasing,
+      false, [host.id], reviewRows(review));
+  }
+
+  $("review-apt-required").addEventListener("click", reviewRequiredAPT);
 
   function advisoryResult(verification) {
     const text = {
@@ -996,6 +1045,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
   });
   $("agent-apt-upgrade").addEventListener("click", () => {
     if (!host) return;
+    if (matchesRequiredAPTSelection()) return reviewRequiredAPT();
     const selected = aptSelection().map(({package: name, architecture, candidate}) => ({
       package: name, architecture, candidate,
     }));
@@ -1409,6 +1459,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
         updates = result.updates;
         selectedAPT.clear();
         $("apt-override-phasing").checked = false;
+        selectRequiredAPT();
         drawAPTUpdates();
       }
       if (job.action === "agent-apt-refresh") {
@@ -1418,8 +1469,9 @@ export function initializeMaintenance(request, showAssessment, showArea) {
       }
       if (job.action === "agent-apt-fix" && finding && sameRoute(finding.target, host)) {
         reviewedFix = undefined;
-        setText("apt-fix-status", result?.advisory_verification ? advisoryResult(result.advisory_verification)
-          : job.error || "The advisory outcome could not be confirmed.");
+        setText("apt-fix-status", finding.advisory + " · " + finding.package + ":" + finding.architecture + " · " +
+          (result?.advisory_verification ? advisoryResult(result.advisory_verification)
+            : job.error || "The advisory outcome could not be confirmed."));
         drawFix();
       }
       return;
@@ -1504,6 +1556,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
       updates = result;
       selectedAPT.clear();
       $("apt-override-phasing").checked = false;
+      selectRequiredAPT();
       drawAPTUpdates();
       drawAPTAgentReport();
       message("");
@@ -1640,10 +1693,10 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     });
   }
 
-  function ask(action, input, reference, title, effect, issuer = false, targets) {
+  function ask(action, input, reference, title, effect, issuer = false, targets, aptReview) {
     if (busy) return;
-    const phasedUpdate = action === "agent-apt-upgrade-selected";
-    const acknowledge = phasedUpdate || ["docker-access-grant", "docker-approve", "docker-start", "agent-image-update", "agent-apt-fix", "agent-compose-stack-update"].includes(action);
+    const phasedUpdate = action === "agent-apt-upgrade-selected" && !aptReview;
+    const acknowledge = Boolean(aptReview) || phasedUpdate || ["docker-access-grant", "docker-approve", "docker-start", "agent-image-update", "agent-apt-fix", "agent-compose-stack-update"].includes(action);
     pending = {action, input, reference, issuer, targets, acknowledge, phasedUpdate};
     confirmation.reset();
     setText("confirmation-title", title);
@@ -1655,15 +1708,15 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     confirmation.elements.namedItem("confirm").required = Boolean(reference) && !acknowledge;
     show("confirmation-acknowledgement", acknowledge);
     confirmation.elements.namedItem("acknowledge").required = acknowledge;
-    setText("confirmation-acknowledgement-text", phasedUpdate
+    setText("confirmation-acknowledgement-text", aptReview ? "I approve this exact group of packages and dependencies." : phasedUpdate
       ? "I approve overriding phased rollout for these exact package versions."
       : action === "agent-apt-fix" ? "I approve installing this exact package version for the advisory."
         : action === "agent-compose-stack-update" ? "I approve these exact images for the selected services."
         : action === "docker-access-grant" ? "Grant root-equivalent Docker access to this account."
         : "I have reviewed this exact container update.");
-    $("confirmation-apt-packages").replaceChildren(...(phasedUpdate ? input.selected.map((pkg) =>
-      element("li", pkg.package + ":" + pkg.architecture + " → " + pkg.candidate)) : []));
-    show("confirmation-apt-packages", phasedUpdate);
+    const packages = aptReview || (phasedUpdate ? input.selected.map(describeAPTSelection) : []);
+    $("confirmation-apt-packages").replaceChildren(...packages.map((pkg) => element("li", pkg)));
+    show("confirmation-apt-packages", packages.length > 0);
     show("confirmation-compose-services", false);
     show("confirmation-issuer", issuer);
     dialog.showModal();
@@ -1959,6 +2012,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
             if (selected !== host || aptAgentReport || aptAgentAction || !sameRoute(report?.target, host)) return;
             aptAgentReport = report;
             if (!updates && report.updates) updates = report.updates;
+            selectRequiredAPT();
             drawAPTUpdates();
             drawAPTAgentReport();
           });

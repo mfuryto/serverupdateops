@@ -39,12 +39,13 @@ After signing in to the dashboard, choose the update action to start it.
   or use **Select all candidates** to select the complete available list.
   **Update selected packages** refreshes
   configured sources, simulates the selected exact versions, applies the
-  eligible upgrades and verifies installed versions and dpkg audit. APT may
-  install required new dependencies. Removals, changes to held packages and
-  upgrades to unselected installed packages are blocked. If the simulation
-  requires other installed packages to be upgraded, the result lists their
-  exact versions. Use **Include required updates in selection** to review a
-  new selection before starting another update. The receipt shows
+  eligible upgrades and verifies installed versions and dpkg audit.
+  If APT requires extra upgrades or new dependencies, the dashboard selects
+  them for review with the original package names and exact versions.
+  **Review and install package group** requires explicit approval. The
+  agent repeats the simulation and stops for a new review if the group
+  changes. The CVE path keeps its archive check and advisory verification.
+  Removals and held package changes remain blocked. The receipt shows
   why APT skipped selected packages and reports newly failed systemd units
   when that evidence is available. The dashboard refreshes the candidate
   list and keeps the date and versions from the last verified installation.

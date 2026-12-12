@@ -35,6 +35,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 		ApproveImage           bool                     `json:"approve_image,omitempty"`
 		TokenOrigin            string                   `json:"token_origin,omitempty"`
 		Selected               []agentwire.APTSelection `json:"selected,omitempty"`
+		DependencyReviewAt     *time.Time               `json:"dependency_review_at,omitempty"`
 		ApprovePhasingOverride bool                     `json:"approve_phasing_override,omitempty"`
 		Confirm                string                   `json:"confirm,omitempty"`
 		Finding                *app.APTFixRequest       `json:"finding,omitempty"`
@@ -48,7 +49,12 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 	if !readOperationJSON(w, r, limit, &input) {
 		return nil, false
 	}
-	if action == "agent-apt-upgrade-selected" && len(input.Selected) == 0 {
+	if input.DependencyReviewAt != nil && ((action != "agent-apt-upgrade-selected" && action != "agent-apt-fix") ||
+		len(input.Selected) != 0 || input.Finding != nil || input.Reviewed != nil || input.ApprovePhasingOverride) {
+		http.Error(w, "Approve only the exact package group shown in the dependency review.", http.StatusBadRequest)
+		return nil, false
+	}
+	if action == "agent-apt-upgrade-selected" && len(input.Selected) == 0 && input.DependencyReviewAt == nil {
 		http.Error(w, "Select at least one package update.", http.StatusBadRequest)
 		return nil, false
 	}
@@ -56,8 +62,8 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 		http.Error(w, "Phasing override requires a selected package update.", http.StatusBadRequest)
 		return nil, false
 	}
-	if action == "agent-apt-fix" && (!input.ApproveFix || input.Finding == nil || input.Reviewed == nil ||
-		input.Finding.Target != input.Target || input.Reviewed.Status != "candidate_fixes") {
+	if action == "agent-apt-fix" && (!input.ApproveFix || (input.DependencyReviewAt == nil &&
+		(input.Finding == nil || input.Reviewed == nil || input.Finding.Target != input.Target || input.Reviewed.Status != "candidate_fixes"))) {
 		http.Error(w, "Review and approve the exact candidate for this advisory before updating.", http.StatusForbidden)
 		return nil, false
 	}
@@ -128,7 +134,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 		case "agent-install", "agent-reenroll", "agent-state":
 			var version string
 			err := client.Call(ctx, "ping", nil, &version)
-			if err == nil && version == agentwire.ProtocolV11 && !reenroll {
+			if err == nil && version == agentwire.ProtocolV12 && !reenroll {
 				matches, matchErr := ssh.HostAgentMatches(ctx, host.Destination, host.Bastion, key)
 				switch {
 				case matchErr != nil:
@@ -151,7 +157,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 					return nil, err
 				}
 				err = client.Call(ctx, "ping", nil, &version)
-				if err == nil && version == agentwire.ProtocolV11 {
+				if err == nil && version == agentwire.ProtocolV12 {
 					// Bootstrap verified the exact binary checksum before replacement.
 					result.Build, result.Detail = "current", ""
 				}
@@ -159,7 +165,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			if err != nil {
 				return nil, err
 			}
-			if !supportedAgent(version) || (install && version != agentwire.ProtocolV11) {
+			if !supportedAgent(version) || (install && version != agentwire.ProtocolV12) {
 				return nil, discovery.ErrAgentUnavailable
 			}
 			if install && !enrolled.Installed {
@@ -191,8 +197,22 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			if err := client.Call(ctx, "ping", nil, &protocol); err != nil {
 				return nil, err
 			}
-			if protocol != agentwire.ProtocolV8 && protocol != agentwire.ProtocolV9 && protocol != agentwire.ProtocolV10 && protocol != agentwire.ProtocolV11 {
+			if protocol != agentwire.ProtocolV8 && protocol != agentwire.ProtocolV9 && protocol != agentwire.ProtocolV10 && protocol != agentwire.ProtocolV11 && protocol != agentwire.ProtocolV12 {
 				return nil, errAgentFixProtocol
+			}
+			fix := &aptFixIntent{}
+			var group agentwire.APTGroup
+			if input.DependencyReviewAt == nil {
+				fix.Finding, fix.Check = *input.Finding, *input.Reviewed
+			} else {
+				if protocol != agentwire.ProtocolV12 {
+					return nil, errAgentDependencyProtocol
+				}
+				review, reviewedGroup, err := d.reviewedAPTGroup(input.Target, *input.DependencyReviewAt, true)
+				if err != nil {
+					return nil, err
+				}
+				fix, group = review.FixReview, reviewedGroup
 			}
 			pinned, err := ssh.PinHostKey(key)
 			if err != nil {
@@ -202,20 +222,29 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			if !ok {
 				return nil, app.ErrFixUnavailable
 			}
-			check, err := d.app.CheckAPTFix(ctx, *input.Finding, true, observer)
+			check, err := d.app.CheckAPTFix(ctx, fix.Finding, true, observer)
 			if err != nil {
 				return nil, err
 			}
-			if check != *input.Reviewed {
+			if check != fix.Check {
 				return nil, app.ErrFixUnavailable
 			}
-			selection := []agentwire.APTSelection{{Package: input.Finding.Package, Architecture: input.Finding.Architecture,
-				Candidate: check.Candidate, ArchiveSHA256: check.Fix.Archive.SHA256}}
-			return d.recordAgentAPTWithVerification(ctx, input.Target, client, "apt-upgrade", agentwire.APTUpgradeSelected, selection,
+			original := agentwire.APTSelection{Package: fix.Finding.Package, Architecture: fix.Finding.Architecture,
+				Candidate: check.Candidate, ArchiveSHA256: check.Fix.Archive.SHA256}
+			requested := []agentwire.APTSelection{original}
+			if group.Reviewed {
+				if !bindAPTAdvisorySelection(&group, original) {
+					return nil, errAPTDependencyReview
+				}
+			} else {
+				group.Selected = requested
+			}
+			command, data := aptGroupCommand(protocol, group)
+			return d.recordAgentAPTWithVerification(ctx, input.Target, client, "apt-upgrade", command, data, requested, fix,
 				func() aptAdvisoryVerification {
 					reportAPTProgress(ctx, input.Target, "reassessing")
-					verified, err := d.app.CheckAPTFix(ctx, *input.Finding, true, observer)
-					result := aptAdvisoryVerification{Advisory: input.Finding.Advisory, Status: "still_affected"}
+					verified, err := d.app.CheckAPTFix(ctx, fix.Finding, true, observer)
+					result := aptAdvisoryVerification{Advisory: fix.Finding.Advisory, Status: "still_affected"}
 					if err != nil {
 						result.Status = "unverified"
 					} else if verified.Status == "fixed_version_installed" {
@@ -231,17 +260,26 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			if !supportedAgent(protocol) || protocol == agentwire.ProtocolV1 {
 				return nil, errAgentSelectionProtocol
 			}
-			if limit := agentAPTSelectionLimit(protocol); limit != 0 && len(input.Selected) > limit {
+			group := agentwire.APTGroup{Selected: input.Selected, OverridePhasing: input.ApprovePhasingOverride}
+			requested := input.Selected
+			if input.DependencyReviewAt != nil {
+				if protocol != agentwire.ProtocolV12 {
+					return nil, errAgentDependencyProtocol
+				}
+				review, reviewedGroup, err := d.reviewedAPTGroup(input.Target, *input.DependencyReviewAt, false)
+				if err != nil {
+					return nil, err
+				}
+				group, requested = reviewedGroup, review.Requested
+			}
+			if limit := agentAPTSelectionLimit(protocol); limit != 0 && len(group.Selected) > limit {
 				return nil, errAgentLargeSelectionProtocol
 			}
-			command := agentwire.APTUpgradeSelected
-			if input.ApprovePhasingOverride {
-				if protocol == agentwire.ProtocolV2 {
-					return nil, errAgentOverrideProtocol
-				}
-				command = agentwire.APTUpgradeOverridePhasing
+			if group.OverridePhasing && protocol == agentwire.ProtocolV2 {
+				return nil, errAgentOverrideProtocol
 			}
-			return d.recordAgentAPT(ctx, input.Target, client, "apt-upgrade", command, input.Selected)
+			command, data := aptGroupCommand(protocol, group)
+			return d.recordAgentAPTWithVerification(ctx, input.Target, client, "apt-upgrade", command, data, requested, nil, nil)
 		case "agent-image-update":
 			result, err := d.runAgentImageUpdate(ctx, host, input.Target, input.Container, input.Image, client, resolver)
 			result.FinishedAt = time.Now().UTC().Format(time.RFC3339)
@@ -261,19 +299,44 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 func supportedAgent(protocol string) bool {
 	switch protocol {
 	case agentwire.ProtocolV1, agentwire.ProtocolV2, agentwire.ProtocolV3, agentwire.ProtocolV4,
-		agentwire.ProtocolV5, agentwire.ProtocolV6, agentwire.ProtocolV7, agentwire.ProtocolV8, agentwire.ProtocolV9, agentwire.ProtocolV10, agentwire.ProtocolV11:
+		agentwire.ProtocolV5, agentwire.ProtocolV6, agentwire.ProtocolV7, agentwire.ProtocolV8, agentwire.ProtocolV9, agentwire.ProtocolV10, agentwire.ProtocolV11, agentwire.ProtocolV12:
 		return true
 	default:
 		return false
 	}
 }
 
+func aptGroupCommand(protocol string, group agentwire.APTGroup) (string, any) {
+	if protocol == agentwire.ProtocolV12 {
+		return agentwire.APTUpgradeGroup, group
+	}
+	if group.OverridePhasing {
+		return agentwire.APTUpgradeOverridePhasing, group.Selected
+	}
+	return agentwire.APTUpgradeSelected, group.Selected
+}
+
+func bindAPTAdvisorySelection(group *agentwire.APTGroup, original agentwire.APTSelection) bool {
+	if group.OverridePhasing {
+		return false
+	}
+	for i, pkg := range group.Selected {
+		if pkg.Package == original.Package && pkg.Architecture == original.Architecture && pkg.Candidate == original.Candidate {
+			group.Selected[i] = original
+			return true
+		}
+	}
+	return false
+}
+
+var errAgentDependencyProtocol = errors.New("Choose Update agent before installing a reviewed package group with dependencies.")
+
 var errAgentSelectionProtocol = errors.New("Choose Update agent before upgrading selected packages on this server.")
 var errAgentLargeSelectionProtocol = errors.New("Choose Update agent before installing a package selection of this size.")
 
 func agentAPTSelectionLimit(protocol string) int {
 	switch protocol {
-	case agentwire.ProtocolV11:
+	case agentwire.ProtocolV11, agentwire.ProtocolV12:
 		return 0
 	case agentwire.ProtocolV10:
 		return agentwire.V10MaxAPTSelections

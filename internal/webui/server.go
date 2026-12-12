@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mfuryto/serverupdateops/internal/app"
@@ -39,6 +40,7 @@ type dashboard struct {
 	transport    readOnlyTransport
 	host         string
 	sessionStore local.Store
+	agentCheck   sync.Mutex
 	keyring      credentialKeyring
 	code         string
 	running      chan struct{}

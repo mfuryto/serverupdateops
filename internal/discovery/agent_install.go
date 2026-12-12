@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -209,6 +210,47 @@ func (s SSH) agentInstallTarget(ctx context.Context, destination, bastion, key, 
 		return agentInstallPeer{}, errors.Join(err, ErrAgentInstall)
 	}
 	return parseAgentInstallTarget(output)
+}
+
+// HostAgentMatches checks the installed executable against the same local
+// architecture-specific artifact that installation would use.
+func (s SSH) HostAgentMatches(ctx context.Context, destination, bastion, key string) (bool, error) {
+	if rolloutwire.ValidateHostKey(key) != nil {
+		return false, ErrAgentUnavailable
+	}
+	s.hostKey = key
+	output, err := s.runBounded(ctx, destination, bastion,
+		`PATH=/usr/bin:/bin; export PATH; id -un && uname -s && uname -m && getconf LONG_BIT && sha256sum -- `+agentwire.Path, "", 2048)
+	if err != nil {
+		return false, err
+	}
+	return matchAgentArtifact(output, agentBinaryFor)
+}
+
+func matchAgentArtifact(output string, openBinary func(agentInstallPeer) (*os.File, error)) (bool, error) {
+	lines := strings.Split(strings.TrimSuffix(output, "\n"), "\n")
+	if len(lines) != 5 {
+		return false, ErrAgentUnavailable
+	}
+	digest, ok := strings.CutSuffix(lines[4], "  "+agentwire.Path)
+	if !ok || !agentwire.Token(digest) {
+		return false, ErrAgentUnavailable
+	}
+	peer, err := parseAgentInstallTarget(strings.Join(lines[:4], "\n"))
+	if err != nil {
+		return false, err
+	}
+	binary, err := openBinary(peer)
+	if err != nil {
+		return false, err
+	}
+	defer binary.Close()
+	hash := sha256.New()
+	n, err := io.Copy(hash, io.LimitReader(binary, agentwire.MaxBinary+1))
+	if err != nil || n == 0 || n > agentwire.MaxBinary {
+		return false, ErrAgentBinary
+	}
+	return digest == hex.EncodeToString(hash.Sum(nil)), nil
 }
 
 func (s SSH) writeHostAgentBinary(ctx context.Context, destination, bastion, key, secret string, peer agentInstallPeer, binary io.Reader, reenroll bool) error {

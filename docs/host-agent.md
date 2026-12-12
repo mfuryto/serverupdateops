@@ -1,7 +1,7 @@
 # Host agent
 
 The standalone dashboard can optionally enroll a Debian or Ubuntu server with
-systemd. Select the host, open **Host agent** at the top of **Updates**, then
+systemd. Select the host, open **Host agent** at the top of **Packages**, then
 choose **Install agent** and confirm with the target administrator's sudo
 credentials.
 The dashboard detects the target's Linux CPU and userspace bit width over
@@ -26,6 +26,11 @@ requires a recent request authenticated by the enrolled controller. SSH is
 the transport. The agent has no listening network port. For routine use,
 configure OpenSSH key or certificate authentication on the client.
 
+**Packages → Host agent** displays the status of the installed build.
+**Check agent status** compares the executable on the verified SSH route
+with the local binary for the target architecture. **Update agent** installs
+the build supplied with this controller when you approve it.
+
 ## Start an update
 
 After signing in to the dashboard, choose the update action to start it.
@@ -49,14 +54,14 @@ After signing in to the dashboard, choose the update action to start it.
   To include upgrades waiting for phased rollout, select **Include updates
   waiting for phased rollout** and approve the displayed package versions.
   The exception applies to that operation. The receipt records it.
-- **Docker containers** and **Compose services** list workloads through the
+- **Containers → Docker** and **Containers → Compose** list workloads through the
   agent. Choose **Check for updates** to see the tracked image and candidate
   platform digest. Review and approve that digest for the healthy workload
   before the controller starts the rollout. The receipt shows the resulting
   image and health. Numeric tags stay within the current major
   version. A failed health check can restore the previous image. An image
   rollback cannot reverse a data migration or restore volumes.
-  In **Compose services**, choose one stack and select the updatable services
+  In **Containers → Compose**, choose one stack and select the updatable services
   individually or with **Select all updatable**. **Review stack update** lists
   the exact images in execution order. The controller verifies the selected
   service plans before dispatching updates. It then updates and verifies one
@@ -86,7 +91,7 @@ no maintenance operation is running or unresolved before replacing the
 executable.
 
 After reusing a Host ID for the same server, select **Re-enroll existing
-agent** in **Updates → Host agent**. Confirm the displayed Host ID and
+agent** in **Packages → Host agent**. Confirm the displayed Host ID and
 authorize sudo on the target. The dashboard uses the verified SSH route and
 replaces the old controller key for the same SSH account. An active or
 unresolved agent job blocks re-enrollment. The dashboard verifies the new

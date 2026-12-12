@@ -180,9 +180,30 @@ func (d *dashboard) maintenance(w http.ResponseWriter, r *http.Request, action s
 	}
 	ssh, sudo := passwordAction(action)
 	passwords, ok := d.bindPasswords(r.Context(), w, &input, ssh, sudo)
-	if ok {
-		d.submit(w, action, run, passwords)
+	if !ok {
+		return
 	}
+	if action == "agent-state" {
+		defer clearPasswords(passwords)
+		if !d.agentCheck.TryLock() {
+			http.Error(w, "An agent status check is already running.", http.StatusTooManyRequests)
+			return
+		}
+		defer d.agentCheck.Unlock()
+		ctx, cancel := context.WithTimeout(r.Context(), 24*time.Second)
+		defer cancel()
+		result, err := run(discovery.WithPasswords(ctx, passwords))
+		if err != nil {
+			if field := rejectedPassword(err); field != "" {
+				w.Header().Set("X-ServerUpdateOps-Rejected-Password", field)
+			}
+			http.Error(w, updateError(err), http.StatusBadGateway)
+			return
+		}
+		writeJSON(w, result)
+		return
+	}
+	d.submit(w, action, run, passwords)
 }
 
 func (d *dashboard) maintenanceStatus(w http.ResponseWriter, action string) {

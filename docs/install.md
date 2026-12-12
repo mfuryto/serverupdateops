@@ -71,7 +71,7 @@ installed binaries.
 ```
 
 Open `http://127.0.0.1:8765/` on that workstation. Register and verify the
-target's SSH route. Choose **Updates → Host agent → Install agent** for a
+target's SSH route. Choose **Packages → Host agent → Install agent** for a
 new server or **Update agent** for an enrolled one. See the
 [browser guide](https://github.com/mfuryto/serverupdateops/blob/v0.2.0/docs/browser.md) and [agent prerequisites](https://github.com/mfuryto/serverupdateops/blob/v0.2.0/docs/host-agent.md).
 

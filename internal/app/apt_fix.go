@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"regexp"
 	"strings"
 
 	"github.com/mfuryto/serverupdateops/internal/discovery"
@@ -15,6 +16,9 @@ var (
 	ErrFindingStale   = errors.New("fresh vendor data is required. Fetch vulnerability data and run assessment again")
 	ErrFixUnavailable = errors.New("there is no verified APT candidate for this fix")
 )
+
+var cveAdvisoryID = regexp.MustCompile(`^CVE-[0-9]{4}-[0-9]{4,}$`)
+var ubuntuESMVersion = regexp.MustCompile(`[~+]esm[0-9]+$`)
 
 type APTFixRequest struct {
 	Target       PlanTarget `json:"target"`
@@ -36,6 +40,8 @@ type APTFixCheck struct {
 	Candidate        string `json:"candidate,omitempty"`
 	CandidateVersion string `json:"compared_candidate_version,omitempty"`
 	Fix              APTFix `json:"fix"`
+	AdvisoryURL      string `json:"advisory_url,omitempty"`
+	FixDelivery      string `json:"fix_delivery,omitempty"`
 }
 
 type candidateObserver interface {
@@ -91,6 +97,17 @@ func (a App) assessAPTFix(ctx context.Context, request APTFixRequest, securityOn
 		return check, evidence, ErrFindingStale
 	}
 	check.Fix = APTFix{Advisory: finding.Advisory.ID, Fixed: finding.Advisory.FixedVersion, Basis: "binary"}
+	if cveAdvisoryID.MatchString(check.Fix.Advisory) {
+		switch report.Release.Distribution {
+		case "debian":
+			check.AdvisoryURL = "https://security-tracker.debian.org/tracker/" + check.Fix.Advisory
+		case "ubuntu":
+			check.AdvisoryURL = "https://ubuntu.com/security/" + check.Fix.Advisory
+		}
+	}
+	if report.Release.Distribution == "ubuntu" && ubuntuESMVersion.MatchString(check.Fix.Fixed) {
+		check.FixDelivery = "ubuntu_esm"
+	}
 	if finding.Advisory.BinaryPackage == "" {
 		check.Fix.Basis = "source"
 	}

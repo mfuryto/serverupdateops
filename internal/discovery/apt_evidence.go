@@ -120,7 +120,13 @@ func securityPocket(source APTSource, os releaseIdentity) string {
 			return "vendor_security"
 		}
 	case "ubuntu":
-		if source.Origin == "Ubuntu" && source.Label == "Ubuntu" && source.Codename == os.codename && source.Suite == pocket {
+		if source.Codename != os.codename {
+			return "other"
+		}
+		if source.Origin == source.Label &&
+			(source.Origin == "Ubuntu" && source.Suite == pocket ||
+				source.Origin == "UbuntuESMApps" && source.Suite == os.codename+"-apps-security" ||
+				source.Origin == "UbuntuESM" && source.Suite == os.codename+"-infra-security") {
 			return "vendor_security"
 		}
 	default:

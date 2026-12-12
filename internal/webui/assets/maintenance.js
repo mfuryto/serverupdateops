@@ -85,6 +85,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     reviewedFix = undefined;
     planFields().namedItem("artifact").value = "";
     setText("apt-fix-status", finding.advisory + " · Checking the cached APT candidate…");
+    for (const id of ["apt-fix-vendor", "apt-fix-delivery", "apt-fix-advisory"]) show(id, false);
     run("apt-fix-check", {finding, security_only: agentReady || securityOnly()}, [finding.target.host_id]);
   }
 
@@ -95,9 +96,23 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     planFields().namedItem("package").value = selector(finding.package, finding.architecture);
     const check = result.check;
     const detail = check.candidate ? " · APT candidate " + check.candidate : "";
+    const fixed = check.fix.fixed_version;
+    setText("apt-fix-vendor", fixed ? "Vendor fix version: " + fixed : "");
+    show("apt-fix-vendor", Boolean(fixed));
+    const esm = check.fix_delivery === "ubuntu_esm";
+    const blocked = ["no_newer_candidate", "candidate_below_fix", "no_eligible_source"].includes(check.status);
+    setText("apt-fix-delivery", esm ? "Available through Ubuntu Pro (ESM)." +
+      (blocked ? " Check the vendor advisory for the required ESM service, then refresh the server's package lists." : "") : "");
+    show("apt-fix-delivery", esm);
+    const advisory = $("apt-fix-advisory");
+    const url = check.advisory_url || "";
+    const official = /^https:\/\/(?:ubuntu\.com\/security|security-tracker\.debian\.org\/tracker)\/CVE-[0-9]{4}-[0-9]{4,}$/.test(url);
+    if (official) advisory.href = url;
+    else advisory.removeAttribute("href");
+    show("apt-fix-advisory", official);
     const descriptions = {
       no_fixed_version: "The vendor has not reported a fixed version.",
-      no_newer_candidate: "The cached APT indexes contain no newer candidate. Check the server's APT sources and metadata.",
+      no_newer_candidate: "A vendor fix exists. The server's current APT candidate does not offer an upgrade to it.",
       no_eligible_source: "No fresh, trusted APT source qualifies in the selected update scope.",
       candidate_unverified: "The exact candidate archive or source could not be verified.",
       candidate_below_fix: "The candidate's " + check.fix.version_basis + " version " + check.compared_candidate_version +

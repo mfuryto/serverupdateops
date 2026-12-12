@@ -152,3 +152,23 @@ func TestSecurityScopeDoesNotTrustLabelsAlone(t *testing.T) {
 		}
 	}
 }
+
+func TestUbuntuESMSecurityPocket(t *testing.T) {
+	os := releaseIdentity{id: "ubuntu", codename: "resolute"}
+	for _, tc := range []struct {
+		origin, label, suite, codename string
+		security                       bool
+	}{
+		{"UbuntuESMApps", "UbuntuESMApps", "resolute-apps-security", "resolute", true},
+		{"UbuntuESM", "UbuntuESM", "resolute-infra-security", "resolute", true},
+		{"UbuntuESMApps", "UbuntuESMApps", "resolute-apps-updates", "resolute", false},
+		{"UbuntuESMApps", "UbuntuESMApps", "noble-apps-security", "noble", false},
+		{"UbuntuESMApps", "Other", "resolute-apps-security", "resolute", false},
+		{"ThirdParty", "UbuntuESMApps", "resolute-apps-security", "resolute", false},
+	} {
+		source := APTSource{Origin: tc.origin, Label: tc.label, Suite: tc.suite, Codename: tc.codename}
+		if got := securityPocket(source, os) == "vendor_security"; got != tc.security {
+			t.Errorf("security pocket for %+v = %t; want %t", source, got, tc.security)
+		}
+	}
+}

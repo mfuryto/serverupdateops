@@ -1017,18 +1017,19 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     const build = agentStatus?.build;
     const checking = agentCheck?.host === host && Boolean(host);
     const current = build === "current";
-    const status = checking ? "Checking installed agent…" : {
-      current: "Up to date with this client",
-      older: "Older agent · update available",
-      different: "Different build · update available",
-      unverified: "Installed build could not be verified",
-      not_installed: "Agent not enrolled in this inventory",
-    }[build] || (agentReady ? "Enrolled · build not checked" : "Agent not enrolled in this inventory");
+    const [indicator, status] = checking ? ["checking", "Checking installed agent…"] : {
+      current: ["current", "Up to date with this client"],
+      older: ["update", "Older agent · update available"],
+      different: ["update", "Different build · update available"],
+      unverified: ["unverified", "Installed build could not be verified"],
+      not_installed: ["not-installed", "Agent not enrolled in this inventory"],
+    }[build] || (agentReady ? ["unchecked", "Enrolled · build not checked"] : ["not-installed", "Agent not enrolled in this inventory"]);
     show("open-host-agent", Boolean(host));
     $("open-host-agent").disabled = busy || !host;
+    $("open-host-agent").title = status;
+    $("host-agent-indicator").dataset.status = indicator;
+    setText("host-agent-button-description", status);
     $("open-update-history").disabled = busy || !host;
-    setText("open-host-agent", build === "older" || build === "different" ? "Host agent · Update available" :
-      current ? "Host agent · Up to date" : build === "unverified" ? "Host agent · Unverified" : "Host agent");
     show("install-host-agent", Boolean(host) && !current);
     show("reenroll-host-agent", Boolean(host?.registration && !agentReady));
     setText("install-host-agent", agentReady ? "Update agent" : "Install agent");

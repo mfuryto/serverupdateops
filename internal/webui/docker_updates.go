@@ -140,8 +140,8 @@ func (d *dashboard) prepareDockerUpdates(w http.ResponseWriter, r *http.Request,
 			scoped := inventory
 			scoped.Images = nil
 			for _, row := range inventory.Images {
-				if row.Container.ComposeProject == input.Project ||
-					(input.ComposeOnly && row.Container.ComposeProject != "") {
+				if row.Container.ComposeProject != "" &&
+					(input.ComposeOnly || row.Container.ComposeProject == input.Project) {
 					scoped.Images = append(scoped.Images, row)
 				}
 			}

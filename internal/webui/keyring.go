@@ -161,12 +161,15 @@ func (d *dashboard) loadKeyringPasswords(ctx context.Context, scope string) (key
 func (d *dashboard) managePasswords(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		submittedPassword
-		Forget bool `json:"forget"`
+		Forget          bool    `json:"forget"`
+		VerifySSH       string  `json:"verification_ssh_password,omitempty"`
+		ReviewedHostKey *string `json:"reviewed_host_key,omitempty"`
 	}
 	if !readJSON(w, r, 8192, &input) {
 		return
 	}
-	if input.SavedSSH || input.SavedSudo || !validPassword(input.SSH) || !validPassword(input.Sudo) ||
+	if input.SavedSSH || input.SavedSudo || !validPassword(input.SSH) || !validPassword(input.Sudo) || !validPassword(input.VerifySSH) ||
+		(input.VerifySSH != "" && (input.Forget || input.Sudo == "" || input.SSH != "")) ||
 		(input.Forget == (input.SSH != "" || input.Sudo != "")) {
 		http.Error(w, "Enter SSH or sudo passwords to save, or choose to forget the saved passwords.", http.StatusBadRequest)
 		return
@@ -187,6 +190,10 @@ func (d *dashboard) managePasswords(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
+	if input.ReviewedHostKey != nil && host.HostKey != *input.ReviewedHostKey {
+		http.Error(w, "The configured SSH host key changed. Refresh and review the server before saving passwords.", http.StatusConflict)
+		return
+	}
 	if user, _ := target.SplitDestination(host.Destination); !input.Forget && user == "" {
 		http.Error(w, "Save the SSH username in Inventory before saving passwords.", http.StatusBadRequest)
 		return
@@ -194,7 +201,7 @@ func (d *dashboard) managePasswords(w http.ResponseWriter, r *http.Request) {
 	scope := d.passwordScope(host)
 	var roles savedRoles
 	err = d.credentialStore().WithLock(true, func(tx local.Tx) error {
-		return d.changeSavedPasswords(r.Context(), tx, host, scope, input.SSH, input.Sudo, input.Forget, &roles)
+		return d.changeSavedPasswords(r.Context(), tx, host, scope, keyringPasswords{SSH: input.SSH, Sudo: input.Sudo}, input.VerifySSH, input.Forget, &roles)
 	})
 	if err != nil {
 		var message publicCredentialError
@@ -210,7 +217,7 @@ func (d *dashboard) managePasswords(w http.ResponseWriter, r *http.Request) {
 
 type publicCredentialError struct{ error }
 
-func (d *dashboard) changeSavedPasswords(ctx context.Context, tx local.Tx, host app.Host, scope, ssh, sudo string, forget bool, roles *savedRoles) error {
+func (d *dashboard) changeSavedPasswords(ctx context.Context, tx local.Tx, host app.Host, scope string, secret keyringPasswords, verificationSSH string, forget bool, roles *savedRoles) error {
 	record, err := readPasswordMetadata(tx, scope)
 	if err != nil {
 		return err
@@ -222,22 +229,24 @@ func (d *dashboard) changeSavedPasswords(ctx context.Context, tx local.Tx, host 
 		return tx.Replace("credential-"+scope+".json", []byte("{}"))
 	}
 
-	secret := keyringPasswords{SSH: ssh, Sudo: sudo}
-	if (record.SSH && ssh == "") || (record.Sudo && sudo == "") {
+	if (record.SSH && secret.SSH == "") || (record.Sudo && secret.Sudo == "") {
 		existing, err := d.loadKeyringPasswords(ctx, scope)
 		if err != nil {
 			return publicCredentialError{err}
 		}
-		if ssh == "" {
+		if secret.SSH == "" {
 			secret.SSH = existing.SSH
 		}
-		if sudo == "" {
+		if secret.Sudo == "" {
 			secret.Sudo = existing.Sudo
 		}
 	}
 	key := record.HostKey
 	if key == "" {
-		passwords := []discovery.Password{{Destination: host.Destination, Bastion: host.Bastion, SSH: []byte(secret.SSH)}}
+		if verificationSSH == "" {
+			verificationSSH = secret.SSH
+		}
+		passwords := []discovery.Password{{Destination: host.Destination, Bastion: host.Bastion, SSH: []byte(verificationSSH)}}
 		defer clearPasswords(passwords)
 		key, err = app.EffectiveHostKey(discovery.WithPasswords(ctx, passwords), host, d.transport)
 		if err != nil || rolloutwire.ValidateHostKey(key) != nil {

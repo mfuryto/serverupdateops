@@ -167,5 +167,6 @@ dialog summary { cursor: pointer; font-weight: 650; }
 #password-routes { display: grid; gap: .6rem; }
 .password-row { display: grid; gap: .35rem; min-width: 0; border: 1px solid var(--line); border-radius: .4rem; }
 .password-row label { display: grid; gap: .25rem; }
+.password-row .password-choice { display: flex; gap: .5rem; margin-top: .2rem; }
 .password-row small { overflow-wrap: anywhere; }
 .password-row button { justify-self: start; }

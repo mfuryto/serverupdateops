@@ -90,6 +90,14 @@ an agent, use the APT plan on the same screen. Coverage here is limited to
 Debian and Ubuntu packages recorded by dpkg. Container images and software
 installed outside the OS package database have separate update paths.
 
+The review shows the vendor's fixed version separately from the server's
+current APT candidate. If the advisory version indicates Ubuntu Pro
+Expanded Security Maintenance (ESM), the review identifies ESM and links
+to Canonical's advisory. Check the advisory for the required ESM service.
+Refresh package lists after the administrator enables the relevant source.
+Installation still requires a trusted, fresh APT candidate and approval of
+the exact package version and archive.
+
 Select a server in Inventory. Use **Overview** for SSH checks, findings and
 configuration evidence. Use **Packages** for APT updates and vulnerability
 data, or **Containers** for Docker and Compose. **Check for fix** in a finding

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	goversion "go/version"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -24,6 +25,7 @@ import (
 )
 
 const clientUpdateStateFile = "client-update.json"
+const clientUpdateStateLimit = 8 << 20
 const branchRepository = "https://github.com/mfuryto/serverupdateops.git"
 
 var clientRevision = regexp.MustCompile(`^[0-9a-f]{40}$`)
@@ -35,12 +37,27 @@ type savedClientUpdate struct {
 
 func newClientUpdater(state local.Store) *webui.ClientUpdate {
 	return &webui.ClientUpdate{
-		Check:       checkClientRelease,
-		CheckBranch: checkClientBranch,
+		Check: func(ctx context.Context) (webui.ClientRelease, error) {
+			release, err := checkClientRelease(ctx)
+			if err == nil && release.Available {
+				release.SupportsAgentBatch = supportsClientAgentBatch(ctx, "refs/tags/"+release.Latest)
+			}
+			return release, err
+		},
+		CheckBranch: func(ctx context.Context, branch string) (webui.ClientRelease, error) {
+			release, err := checkClientBranch(ctx, branch)
+			if err == nil && release.Available {
+				release.SupportsAgentBatch = supportsClientAgentBatch(ctx, release.Latest)
+			}
+			return release, err
+		},
 		Status: func() webui.ClientUpdateStatus {
 			return currentClientUpdate(state)
 		},
-		Start: func(ctx context.Context, approved string) error {
+		SaveAgentBatch: func(previous string, batch *webui.ClientAgentBatch) error {
+			return saveClientAgentBatch(state, previous, batch)
+		},
+		Start: func(ctx context.Context, approved string, batch *webui.ClientAgentBatch) error {
 			if !clientrelease.ValidVersion(approved) {
 				return errors.New("Approve a valid stable release version.")
 			}
@@ -51,9 +68,12 @@ func newClientUpdater(state local.Store) *webui.ClientUpdate {
 			if err != nil || release.Latest != approved || !release.Available {
 				return errors.New("Check for the latest stable release and review it again.")
 			}
-			return launchClientUpdate(ctx, state, webui.ClientUpdateStatus{State: "installing", Version: approved}, "apply-release", approved)
+			if batch != nil && !supportsClientAgentBatch(ctx, "refs/tags/"+approved) {
+				return errors.New("This client version could not be verified to support grouped host agent updates.")
+			}
+			return launchClientUpdate(ctx, state, webui.ClientUpdateStatus{State: "installing", Version: approved, AgentBatch: batch}, "apply-release", approved)
 		},
-		StartBranch: func(ctx context.Context, branch, approved string) error {
+		StartBranch: func(ctx context.Context, branch, approved string, batch *webui.ClientAgentBatch) error {
 			if !validClientBranch(branch) || !clientRevision.MatchString(approved) {
 				return errors.New("Select a channel and confirm its exact commit.")
 			}
@@ -64,10 +84,38 @@ func newClientUpdater(state local.Store) *webui.ClientUpdate {
 			if err != nil || release.Latest != approved || !release.Available {
 				return errors.New("The branch changed or is already installed. Check for updates again.")
 			}
-			status := webui.ClientUpdateStatus{State: "installing", Channel: branch, Version: approved}
+			if batch != nil && !supportsClientAgentBatch(ctx, approved) {
+				return errors.New("This client version could not be verified to support grouped host agent updates.")
+			}
+			status := webui.ClientUpdateStatus{State: "installing", Channel: branch, Version: approved, AgentBatch: batch}
 			return launchClientUpdate(ctx, state, status, "apply-branch", branch, approved)
 		},
 	}
+}
+
+// Check the approved source before offering work that must survive the
+// restart. Older clients can still be installed on their own.
+func supportsClientAgentBatch(ctx context.Context, ref string) bool {
+	const source = "https://raw.githubusercontent.com/mfuryto/serverupdateops/"
+	const marker = "// ServerUpdateOps client agent batch protocol 1\n"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, source+ref+"/internal/webui/client_agents.go", nil)
+	if err != nil {
+		return false
+	}
+	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	response, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return false
+	}
+	prefix := make([]byte, len(marker))
+	_, err = io.ReadFull(response.Body, prefix)
+	return err == nil && string(prefix) == marker
 }
 
 func launchClientUpdate(ctx context.Context, state local.Store, status webui.ClientUpdateStatus, args ...string) error {
@@ -148,7 +196,7 @@ func checkClientRelease(ctx context.Context) (webui.ClientRelease, error) {
 func currentClientUpdate(store local.Store) webui.ClientUpdateStatus {
 	var record savedClientUpdate
 	err := store.WithLock(false, func(tx local.Tx) error {
-		data, err := tx.ReadLimit(clientUpdateStateFile, 2048)
+		data, err := tx.ReadLimit(clientUpdateStateFile, clientUpdateStateLimit)
 		if err != nil {
 			return err
 		}
@@ -165,11 +213,39 @@ func currentClientUpdate(store local.Store) webui.ClientUpdateStatus {
 }
 
 func saveClientUpdate(store local.Store, status webui.ClientUpdateStatus) error {
-	raw, err := json.Marshal(savedClientUpdate{Status: status, At: time.Now().UTC()})
+	return store.WithLock(true, func(tx local.Tx) error {
+		return writeClientUpdate(tx, savedClientUpdate{Status: status, At: time.Now().UTC()})
+	})
+}
+
+func saveClientAgentBatch(store local.Store, previous string, batch *webui.ClientAgentBatch) error {
+	return store.WithLock(false, func(tx local.Tx) error {
+		var record savedClientUpdate
+		data, err := tx.ReadLimit(clientUpdateStateFile, clientUpdateStateLimit)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(data, &record); err != nil {
+			return err
+		}
+		current := record.Status.AgentBatch
+		if record.Status.State != "installed" || current == nil || current.ID != batch.ID || current.State != previous {
+			return errors.New("the approved host agent update changed")
+		}
+		record.Status.AgentBatch = batch
+		return writeClientUpdate(tx, record)
+	})
+}
+
+func writeClientUpdate(tx local.Tx, record savedClientUpdate) error {
+	raw, err := json.Marshal(record)
 	if err != nil {
 		return err
 	}
-	return store.WithLock(true, func(tx local.Tx) error { return tx.Replace(clientUpdateStateFile, raw) })
+	if len(raw) > clientUpdateStateLimit {
+		return errors.New("the client update record exceeds its size limit")
+	}
+	return tx.Replace(clientUpdateStateFile, raw)
 }
 
 func installedWebBinary() (string, error) {
@@ -199,12 +275,11 @@ func applyClientRelease(ctx context.Context, version string, store local.Store) 
 		return errors.New("no approved client release is pending")
 	}
 	err := installClientRelease(ctx, version)
-	state := "installed"
-	detail := "Signed release installed and the dashboard restarted."
+	status.State, status.Detail = "installed", "Signed release installed and the dashboard restarted."
 	if err != nil {
-		state, detail = "failed", err.Error()
+		status.State, status.Detail = "failed", err.Error()
 	}
-	return errors.Join(err, saveClientUpdate(store, webui.ClientUpdateStatus{State: state, Version: version, Detail: detail}))
+	return errors.Join(err, saveClientUpdate(store, status))
 }
 
 func installClientRelease(ctx context.Context, version string) error {

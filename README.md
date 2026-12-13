@@ -19,8 +19,9 @@ Screenshots use example servers.
    its SSH connection in the server editor.
 3. Select **Check server** to view its assessment. Open **Host agent** to
    enable package and container updates on that server.
-4. To update the workstation, open **Client updates** in the sidebar of the
-   installed dashboard service. [See client update options](docs/install.md#update-the-workstation-client).
+4. Open **Client updates** to update the workstation and optionally its
+   enrolled host agents. Open **Help** beside **Sign out** for the dashboard
+   manual. [See client update options](docs/browser.md#update-the-workstation-client).
 
 The CLI is available for inventory, scripted assessment and approved plans.
 The terminal interface provides inventory and discovery views.

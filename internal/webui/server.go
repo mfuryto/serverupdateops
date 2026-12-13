@@ -91,11 +91,17 @@ func Serve(ctx context.Context, a app.App, transport readOnlyTransport, output i
 	}
 
 	go d.runFleetScheduler(ctx)
+	agentUpdatesDone := make(chan struct{})
+	go func() {
+		defer close(agentUpdatesDone)
+		d.resumeClientAgentBatch(ctx)
+	}()
 	stop := context.AfterFunc(ctx, func() { _ = server.Close() })
 	defer stop()
 	err = server.Serve(listener)
 	if errors.Is(err, http.ErrServerClosed) {
 		d.operations.wait()
+		<-agentUpdatesDone
 		return nil
 	}
 	return err

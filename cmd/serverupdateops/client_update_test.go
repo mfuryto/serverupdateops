@@ -70,3 +70,30 @@ func TestBranchWorkerRequiresTheExactPendingApproval(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentBatchCanBeClaimedOnlyAfterClientInstallation(t *testing.T) {
+	store := local.Store(filepath.Join(t.TempDir(), "state"))
+	batch := &webui.ClientAgentBatch{ID: "synthetic-approval", State: "pending"}
+	status := webui.ClientUpdateStatus{Version: "v2.0.0", State: "installing", AgentBatch: batch}
+	if err := saveClientUpdate(store, status); err != nil {
+		t.Fatal(err)
+	}
+	claim := &webui.ClientAgentBatch{ID: batch.ID, State: "running"}
+	if err := saveClientAgentBatch(store, "pending", claim); err == nil {
+		t.Fatal("claimed rollout before client installation")
+	}
+	status.State = "installed"
+	if err := saveClientUpdate(store, status); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveClientAgentBatch(store, "pending", claim); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveClientAgentBatch(store, "pending", claim); err == nil {
+		t.Fatal("claimed rollout twice")
+	}
+	record := currentClientUpdate(store)
+	if record.Version != status.Version || record.AgentBatch == nil || record.AgentBatch.State != "running" {
+		t.Fatalf("unexpected record %+v", record)
+	}
+}

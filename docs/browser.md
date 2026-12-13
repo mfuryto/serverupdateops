@@ -2,7 +2,7 @@
 
 Use the dashboard for SSH inventory and assessment. Enroll the
 [host agent](host-agent.md) to apply reviewed APT, Docker and Compose updates
-from the browser.
+from the browser. Open **Help** beside **Sign out** for the built-in manual.
 
 Run the dashboard on the Linux workstation that has OpenSSH access to the
 servers. Open `http://127.0.0.1:8765/` in a browser on the same workstation
@@ -51,6 +51,18 @@ Use **Client updates** in the sidebar of the installed dashboard service.
 Select **Signed release**, **main** or **staging**, then check for updates and
 confirm the available version or commit. The updater restarts the dashboard
 under your account. See [client installation and updates](install.md#update-the-workstation-client).
+
+To update the enrolled host agents in the same operation, review the server
+list and enable **Update enrolled host agents after the client restarts**
+before approving the client update. The new client checks and updates the
+reviewed agents sequentially after a verified restart. It compares each
+agent with the packaged build for its architecture and verifies the agent
+after replacement. SSH and sudo access still apply. The operation can use
+passwords saved to the workstation's desktop keyring and may install
+`jq` if the agent requires it. Reopen **Client updates** for per-server
+results. An offline server or failed update does not stop the remaining
+checks. A service restart during the agent operation leaves the recorded
+progress available and requires checking the unfinished servers before retrying.
 
 ## Register and assess a server
 

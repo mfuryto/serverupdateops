@@ -246,11 +246,14 @@ import { initializeMaintenance, describeImageStage } from "/maintenance.js";
   let clientUpdateTimer;
   const clientDialog = byID("client-update-dialog");
   const clientChannel = byID("client-update-channel");
+  const updateAgents = byID("update-enrolled-agents");
 
   function clearClientOffer() {
     clientOffer = undefined;
+    updateAgents.checked = false;
     show("install-client-update", false);
     show("client-update-offer", false);
+    show("client-agent-choice", false);
   }
 
   function setClientUpdateBusy(busy) {
@@ -259,17 +262,41 @@ import { initializeMaintenance, describeImageStage } from "/maintenance.js";
     byID("install-client-update").disabled = busy;
   }
 
+  function showClientAgentProgress(status) {
+    const batch = status.agent_batch;
+    show("client-agent-progress", Boolean(batch));
+    if (!batch) return false;
+    const total = batch.targets.length;
+    const results = batch.results || [];
+    const parts = {
+      pending: status.state === "failed" ? "Skipped because the client update failed." : "Waiting for the updated dashboard.",
+      running: results.length + " of " + total + " checked" + (batch.current ? " · " + batch.current : ""),
+      completed: results.filter((result) => result.state !== "failed").length + " of " + total + " verified",
+      interrupted: batch.current ? "Interrupted while checking " + batch.current + ". Check its agent status and the remaining servers."
+        : "Interrupted. Check the agent status on any unfinished servers.",
+    };
+    text("client-agent-status", parts[batch.state]);
+    const labels = {updated: "Updated and verified", current: "Already current", failed: "Could not confirm update"};
+    byID("client-agent-results").replaceChildren(...results.map((result) => {
+      const item = document.createElement("li");
+      item.textContent = result.host_id + " · " + labels[result.state] + (result.detail ? " · " + result.detail : "");
+      return item;
+    }));
+    return status.state === "installed" && ["pending", "running"].includes(batch.state);
+  }
+
   async function refreshClientUpdateStatus() {
     clearTimeout(clientUpdateTimer);
     if (!clientDialog.open) return;
     try {
       const status = await request("/api/client-update");
       const installing = status.state === "installing";
-      setClientUpdateBusy(installing);
+      const updatingAgents = showClientAgentProgress(status);
+      setClientUpdateBusy(installing || updatingAgents);
       text("client-update-status", status.detail || (installing
         ? "Installing " + [status.channel, status.channel ? status.version?.slice(0, 7) : status.version].filter(Boolean).join(" · ") + "…"
         : "Installed · " + byID("client-build").textContent));
-      if (installing) clientUpdateTimer = setTimeout(refreshClientUpdateStatus, 1500);
+      if (installing || updatingAgents) clientUpdateTimer = setTimeout(refreshClientUpdateStatus, 1500);
       else if (status.state === "installed") await reloadInventory();
     } catch (error) {
       if (error.status === 401) {
@@ -301,13 +328,23 @@ import { initializeMaintenance, describeImageStage } from "/maintenance.js";
       const name = channel === "stable" ? release.latest : channel + " · " + release.latest.slice(0, 7);
       text("client-update-status", release.available ? "Available · " + name : "Up to date · " + name);
       if (release.available) {
-        clientOffer = {channel, approve_version: release.latest};
+        clientOffer = {channel, approve_version: release.latest, agents: release.agents};
         text("client-update-offer", channel === "stable"
           ? "Install the signed release and restart the dashboard."
           : "Build commit " + release.latest + " from GitHub and restart the dashboard.");
         text("install-client-update", channel === "stable" ? "Install release" : "Update client");
         show("client-update-offer", true);
         show("install-client-update", true);
+        if (release.agents) {
+          const list = byID("client-agent-hosts");
+          list.replaceChildren(...release.agents.hosts.map((host) => {
+            const item = document.createElement("li");
+            item.textContent = host;
+            return item;
+          }));
+          text("client-agent-host-count", release.agents.hosts.length + " enrolled servers");
+          show("client-agent-choice", true);
+        }
       }
     } catch (error) {
       text("client-update-status", error.message);
@@ -318,7 +355,9 @@ import { initializeMaintenance, describeImageStage } from "/maintenance.js";
 
   byID("install-client-update").addEventListener("click", async () => {
     if (!clientOffer || clientOffer.channel !== clientChannel.value) return;
-    const offer = clientOffer;
+    const {channel, approve_version, agents} = clientOffer;
+    const offer = {channel, approve_version};
+    if (updateAgents.checked && agents) offer.approve_agents = agents.digest;
     clearClientOffer();
     setClientUpdateBusy(true);
     try {
@@ -335,7 +374,7 @@ import { initializeMaintenance, describeImageStage } from "/maintenance.js";
     document.body.classList.add("workspace-open");
     show("workspace", true);
     show("workspace-nav", true);
-    show("sign-out", true);
+    show("workspace-actions", true);
     show("workspace-label", true);
     const initial = location.hash.slice(1);
     if (initial === "activity" || initial === "fleet") openGlobal(initial);
@@ -346,6 +385,19 @@ import { initializeMaintenance, describeImageStage } from "/maintenance.js";
     }
     loadFleet();
     loadActivity();
+  }
+
+  const helpDialog = byID("help-dialog");
+  byID("open-help").addEventListener("click", () => {
+    helpDialog.showModal();
+    helpDialog.scrollTop = 0;
+  });
+  for (const button of helpDialog.querySelectorAll("[data-help]")) {
+    button.addEventListener("click", () => {
+      const section = byID(button.dataset.help);
+      section.focus({preventScroll: true});
+      section.scrollIntoView({block: "start"});
+    });
   }
 
   function browserStorage(action, value) {

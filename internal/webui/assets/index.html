@@ -11,7 +11,10 @@
   <header class="top">
     <span class="brand"><span class="brand-mark" aria-hidden="true">↯</span>ServerUpdateOps</span>
     <span id="workspace-label" class="workspace-label" hidden>Local workspace</span>
-    <button id="sign-out" class="secondary" type="button" hidden>Sign out</button>
+    <div id="workspace-actions" class="workspace-actions" hidden>
+      <button id="open-help" class="secondary" type="button" aria-haspopup="dialog">Help</button>
+      <button id="sign-out" class="secondary" type="button">Sign out</button>
+    </div>
   </header>
 
   <main id="unlock" class="unlock panel">
@@ -501,6 +504,19 @@
     </select>
     <p id="client-update-status" class="muted" role="status"></p>
     <p id="client-update-offer" class="muted" hidden></p>
+    <div id="client-agent-choice" hidden>
+      <label class="password-choice"><input id="update-enrolled-agents" type="checkbox"> Update enrolled host agents after the client restarts</label>
+      <p class="muted">Runs once on the servers listed below. Uses SSH and sudo or passwords saved for those servers in the desktop keyring. The installer may install jq if missing.</p>
+      <details>
+        <summary id="client-agent-host-count"></summary>
+        <ul id="client-agent-hosts" class="client-agent-list"></ul>
+      </details>
+    </div>
+    <section id="client-agent-progress" aria-labelledby="client-agent-title" hidden>
+      <h3 id="client-agent-title">Host agent updates</h3>
+      <p id="client-agent-status" class="muted" role="status"></p>
+      <ul id="client-agent-results" class="client-agent-list"></ul>
+    </section>
     <div class="action-row">
       <button id="check-client-update" class="secondary" type="button">Check for updates</button>
       <button id="install-client-update" class="primary" type="button" hidden></button>
@@ -508,6 +524,86 @@
     <form method="dialog" class="host-agent-close">
       <button class="secondary" type="submit" autofocus>Close</button>
     </form>
+  </dialog>
+  <dialog id="help-dialog" class="help-dialog" aria-labelledby="help-title">
+    <header class="help-header">
+      <h2 id="help-title">ServerUpdateOps manual</h2>
+      <form method="dialog"><button class="secondary" type="submit">Close</button></form>
+    </header>
+    <nav class="help-contents" aria-label="Manual sections">
+      <button class="secondary" type="button" data-help="help-start">Getting started</button>
+      <button class="secondary" type="button" data-help="help-ssh">SSH and passwords</button>
+      <button class="secondary" type="button" data-help="help-agent">Host agent</button>
+      <button class="secondary" type="button" data-help="help-findings">Vulnerability findings</button>
+      <button class="secondary" type="button" data-help="help-packages">APT packages</button>
+      <button class="secondary" type="button" data-help="help-containers">Docker and Compose</button>
+      <button class="secondary" type="button" data-help="help-history">Activity and verification</button>
+      <button class="secondary" type="button" data-help="help-client">Updating ServerUpdateOps</button>
+      <button class="secondary" type="button" data-help="help-security">Security and troubleshooting</button>
+    </nav>
+    <section id="help-start" tabindex="-1">
+      <h3>Getting started</h3>
+      <ol>
+        <li>Open the dashboard on the Linux computer running ServerUpdateOps. Sign in with the local access code. The managed service supports remembering this browser for 30 days.</li>
+        <li>Use <strong>+</strong> next to <strong>Servers</strong> to register a server. Set a unique Host ID, the SSH destination (for example, <code>operator@server.example</code>), and a jump host if needed.</li>
+        <li>Open the pencil icon on the server card and run <strong>Test SSH</strong>. Click the server card itself to switch the active server.</li>
+        <li>Use <strong>Overview</strong> for findings and server status, <strong>Packages</strong> for APT, and <strong>Containers</strong> for Docker and Compose. Use <strong>Fleet overview</strong> to see assessment status across servers.</li>
+      </ol>
+      <p>Use the pencil icon to change or delete a registration. Check the agent enrollment and saved credentials again after changing the SSH route or reusing a retired Host ID.</p>
+    </section>
+    <section id="help-ssh" tabindex="-1">
+      <h3>SSH and passwords</h3>
+      <p>ServerUpdateOps uses the client account’s OpenSSH configuration. Put <code>user@jump.example</code> or a configured SSH alias in the jump host field when the target is reached through a bastion. The client must trust the SSH host keys for the route. The target key can be taken from <code>known_hosts</code> when the saved entry can be resolved unambiguously. Verify a new or changed fingerprint through a trusted source before accepting it.</p>
+      <p>Use SSH keys or certificates where available. Enter SSH and sudo passwords separately in <strong>Edit server</strong>. The SSH password opens the connection. The sudo password authorizes privileged setup for a non-root account. An explicitly registered <code>root@host</code> connection uses root access directly and must be allowed by the server’s SSH policy.</p>
+      <p>Choose the desktop keyring option to reuse credentials across browser sessions and client restarts. It requires <code>secret-tool</code> and an unlocked Linux Secret Service keyring. Session-only credentials are lost when the browser signs out or reloads. Bulk agent updates after a client restart can use SSH configuration or saved keyring credentials.</p>
+    </section>
+    <section id="help-agent" tabindex="-1">
+      <h3>Host agent</h3>
+      <p>Use the <strong>Host agent</strong> button on the selected server to check, install or update the agent. Installation uses the registered SSH route, chooses the matching Linux architecture and requires sudo authorization or an explicit root connection. The installer can install <code>jq</code> from the server’s configured APT sources when it is missing.</p>
+      <p>The agent is invoked over SSH for privileged maintenance. Its status shows whether it is enrolled and whether its build matches the client’s packaged agent. Use <strong>Update agent</strong> when the build is out of date or an operation requires a newer agent. Re-enroll explicitly if you have registered the same server again and need to replace the existing enrollment key.</p>
+      <p>Read-only SSH assessments work without the agent. Use it for dashboard-managed APT updates and verified Docker and Compose updates.</p>
+    </section>
+    <section id="help-findings" tabindex="-1">
+      <h3>Vulnerability findings</h3>
+      <p>Run an assessment from <strong>Overview</strong>. ServerUpdateOps detects the distribution and release and compares installed distribution packages with the applicable Debian or Ubuntu vendor data. Refresh vendor data and re-run the assessment if a snapshot is missing or old.</p>
+      <p>Open a finding to see the affected package, candidate version, vendor fix and advisory. A CVE can remain open even after all available upgrades were applied. A vendor fix may require an enabled security repository or Ubuntu Pro ESM. The advisory identifies the relevant service. Refresh the APT index after enabling it and check the fix again.</p>
+      <p>System package findings cover the distribution package inventory. Python packages installed independently with pip and libraries bundled inside containers are outside that inventory. Container image assessments use a separate workflow with a scanner, an SBOM and a verified image manifest.</p>
+    </section>
+    <section id="help-packages" tabindex="-1">
+      <h3>APT packages</h3>
+      <ol>
+        <li>Open <strong>Packages</strong> and check available updates. Refresh package lists through the host agent if cached indexes are stale.</li>
+        <li>Select packages individually or select all available updates. Review the exact versions and additional package changes found by APT simulation. Approve the resulting package group.</li>
+        <li>When Ubuntu is phasing an update, use the explicit override only if you want to install that version ahead of the normal rollout. Held packages and changes outside the approved plan can block an upgrade.</li>
+        <li>Follow the progress and read the result. Check verified installed versions, remaining candidates and any restart requirement separately. For a CVE fix, rerun the assessment to verify the finding is cleared.</li>
+      </ol>
+      <p>If the plan changes before installation, refresh and review it again. If the result is uncertain after a connection drops, use Activity to reconcile the recorded request before retrying.</p>
+    </section>
+    <section id="help-containers" tabindex="-1">
+      <h3>Docker and Compose</h3>
+      <p>Load the inventory in <strong>Containers</strong>, then check available updates across the server. The list groups Compose services by project and distinguishes them from standalone containers. A candidate identifies the image tag, platform and exact manifest digest. An unchanged tag can still point to a newer digest.</p>
+      <p>Review and approve a standalone container, or select multiple outdated services within a Compose project and approve the stack update together. The agent must be able to verify the configuration and image. Compose files and their parent directories must meet the root ownership and write restrictions shown in any blocked result. Keep bind mounts, volumes and project names consistent when moving a stack.</p>
+      <p>The rollout uses the approved digest and checks the running container. Docker health checks supply service health evidence when defined. A running-container check without a Docker health check provides less evidence. Confirm application behavior separately for workloads that need it. If registry access fails, review the registry authentication and allowed HTTPS token origin.</p>
+    </section>
+    <section id="help-history" tabindex="-1">
+      <h3>Activity and verification</h3>
+      <p>Open <strong>Activity</strong> for recent operations and recorded outcomes. Package and container views also show their relevant results. Use reconciliation when a connection was lost after dispatch or the operation’s outcome is uncertain.</p>
+      <p>Treat the installed package version, running software or image, cleared vulnerability finding and service health as separate checks. An image digest or package version alone cannot establish that an application works. Review failed or interrupted entries before starting another change on the same server.</p>
+    </section>
+    <section id="help-client" tabindex="-1">
+      <h3>Updating ServerUpdateOps</h3>
+      <p>Open <strong>Client updates</strong>, choose <strong>Signed release</strong>, <strong>main</strong> or <strong>staging</strong>, and check for updates. Signed releases are verified and installed from release artifacts. Branch channels build the exact commit offered from GitHub. The managed user service restarts after installation.</p>
+      <p>To update the already enrolled host agents too, review the server list and tick the checkbox before installing the client update. Once the new dashboard is running, it checks the agents one at a time and updates those whose builds differ. Open <strong>Client updates</strong> again to see per-server results. An offline server, changed registration or missing credentials can fail independently. Check that server’s agent status and retry there when it is reachable.</p>
+    </section>
+    <section id="help-security" tabindex="-1">
+      <h3>Security and troubleshooting</h3>
+      <ul>
+        <li>Run the dashboard on your trusted Linux client. It listens on the loopback address by default. Protect local access, the SSH account and the keyring. Treat an account with Docker socket access as privileged.</li>
+        <li>For an SSH failure, verify the registered user, target, jump route and host key using <strong>Test SSH</strong>. If sudo fails, check the registered account’s authorization and its separate sudo password.</li>
+        <li>If agent setup is blocked, check the per-server reason. An active APT or container operation can block agent replacement. Wait for completion or reconcile its outcome.</li>
+        <li>When a server is unreachable or its data is stale, refresh the relevant check before interpreting missing or outdated results.</li>
+      </ul>
+    </section>
   </dialog>
   <dialog id="host-dialog" aria-labelledby="add-host-title">
     <h2 id="add-host-title">Add server</h2>

@@ -14,15 +14,18 @@ func TestClientBranchUpdateRequiresSelectionAndLocalApproval(t *testing.T) {
 	checks, starts := 0, 0
 	d.clientUpdate = &ClientUpdate{
 		Status: func() ClientUpdateStatus {
+			if starts == 0 {
+				return ClientUpdateStatus{}
+			}
 			return ClientUpdateStatus{State: "installing", Channel: "staging", Version: commit}
 		},
 		CheckBranch: func(_ context.Context, branch string) (ClientRelease, error) {
 			checks++
 			return ClientRelease{Channel: branch, Latest: commit, Available: true}, nil
 		},
-		StartBranch: func(_ context.Context, branch, revision string) error {
+		StartBranch: func(_ context.Context, branch, revision string, batch *ClientAgentBatch) error {
 			starts++
-			if branch != "staging" || revision != commit {
+			if branch != "staging" || revision != commit || batch != nil {
 				t.Fatalf("approved %s at %s", branch, revision)
 			}
 			return nil

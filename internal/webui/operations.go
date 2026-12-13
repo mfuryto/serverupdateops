@@ -613,6 +613,8 @@ func updateError(err error) string {
 }
 
 var updateErrors = []error{
+	errKeyring,
+	errSavedPassword,
 	errUpdateConfirmation,
 	errUnsupportedVendor,
 	errVendorReleaseChanged,

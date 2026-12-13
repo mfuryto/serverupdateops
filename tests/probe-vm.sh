@@ -89,7 +89,7 @@ sources=/etc/apt/sources.list.d/serverupdateops-fixture.list
 CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$fixture/apt-helper" ./cmd/serverupdateops-apt-helper
 # Build the previously approved standalone source and the current candidate
 # for the private guest lifecycle fixture. No release artifact is uploaded.
-baseline=32c495185498e0490849d2c1e0b26a00afac513a
+baseline=c48070d3e71ab9ef7ea124c16e8838d7c6d588e5
 qualification="$fixture/qualification"
 mkdir -p "$fixture/previous-source" "$qualification/previous"
 git archive "$baseline" | tar -xf - -C "$fixture/previous-source"
@@ -155,7 +155,7 @@ fixture_password_hash=$(printf '%s\n' "$fixture_password" | openssl passwd -6 -s
 printf 'probe ALL=(root) PASSWD: /usr/libexec/serverupdateops-apt-helper "", /usr/libexec/serverupdateops-apt-helper-installer "", /usr/sbin/usermod -aG docker -- probe, /usr/bin/python3\nprobe ALL=(root) NOPASSWD: /usr/libexec/serverupdateops-agent-test-fixture "", /usr/libexec/serverupdateops-agent-test-fixture busy, /usr/libexec/serverupdateops-agent-test-fixture idle\n' > "$fixture/sudoers"
 CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$fixture/host-agent" ./cmd/serverupdateops
 mkdir "$fixture/agent-v1-source"
-git archive a74ac3dcdb45f67f39776ccafe0825747b147b48 | tar -xf - -C "$fixture/agent-v1-source"
+git archive 71e34bcb923e3cc6e9c215a7afc42da349664925 | tar -xf - -C "$fixture/agent-v1-source"
 (
   cd "$fixture/agent-v1-source"
   CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "$fixture/host-agent-v1" ./cmd/serverupdateops

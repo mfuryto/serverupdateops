@@ -17,7 +17,7 @@ ARM smoke testing uses emulation of the distributed binaries.
 | Central lab | Exercise mutual TLS, scoped job submission, lease replacement, audit export and offline backup/restore. The loopback lab drives read-only job execution through an isolated SSH bastion. |
 
 The guest lifecycle uses the approved reference
-`32c495185498e0490849d2c1e0b26a00afac513a` as its upgrade source.
+`c48070d3e71ab9ef7ea124c16e8838d7c6d588e5` as its upgrade source.
 The fixture public key is transferred through the pinned test SSH route.
 Artifacts and keys are kept in disposable test fixtures. Central APT and
 Compose execution require their own qualification and authorization.

@@ -54,7 +54,7 @@ input, select, textarea { min-width: 0; padding: .6rem .75rem; color: var(--ink)
 .inventory-actions, .dialog-actions { display: flex; flex-wrap: wrap; gap: .45rem; }
 .dialog-actions { justify-content: flex-end; }
 .muted { color: var(--muted); }
-.inventory > .muted { margin: .55rem 0 .9rem; font-size: .88rem; }
+#inventory-count { margin: .55rem 0 .9rem; font-size: .88rem; }
 .hosts { list-style: none; padding: 0; margin: 0; display: grid; gap: .35rem; }
 .hosts li { display: grid; grid-template-columns: minmax(0, 1fr) 44px; border: 1px solid var(--line); border-radius: .4rem; }
 .hosts .selected { background: #fff; border-color: #a4c9c5; box-shadow: inset 3px 0 var(--accent); }
@@ -206,7 +206,7 @@ dialog summary { cursor: pointer; font-weight: 650; }
 .inventory { background: var(--nav); color: #e6e8fb; border-color: var(--nav-line); padding: .9rem .75rem; gap: .55rem; }
 .inventory .muted, .inventory .host-destination { color: #b7bdd7; }
 .inventory #inventory-title { font-size: .85rem; color: #b7bdd7; }
-.inventory > .muted { margin: 0; }
+.inventory > #inventory-count { margin: 0; }
 .inventory .section-heading { padding-top: .55rem; border-top: 1px solid var(--nav-line); justify-content: space-between; gap: .2rem; }
 .inventory .inventory-actions { gap: .25rem; }
 .inventory .inventory-actions button { padding: .2rem .5rem; }

@@ -647,6 +647,10 @@ import { initializeMaintenance, describeImageStage } from "/maintenance.js";
 
   byID("assess").addEventListener("click", async () => {
     if (!selected || busy) return;
+    if (view !== "overview") {
+      setWorkspaceArea("overview");
+      focusViewTitle("host-title");
+    }
     setBusy(true);
     byID("assess").textContent = "Assessing…";
     notice("assessment-status", "Reading package and configuration evidence over SSH.");
@@ -928,6 +932,10 @@ import { initializeMaintenance, describeImageStage } from "/maintenance.js";
     const local = reports.get(routeKey(selected))?.summary;
     const evidence = local?.checked_at > (cached?.checked_at || "") ? local : cached || local || {};
     text("host-route", [platform(evidence), route(selected), selected.environment].filter(Boolean).join(" · "));
+    text("empty-report-title", evidence.checked_at ? "Detailed assessment" : "No assessment for this server");
+    text("empty-report-detail", evidence.checked_at
+      ? "Use Check server to open a fresh package and configuration report."
+      : "Use Check server to read installed packages and the active Linux configuration.");
     summaryCards("host-summary", [
       ["Actionable security findings", evidence.fixes, evidence.coverage === "partial" ? "Partial evidence" : ""],
       ["APT updates", evidence.package_count],
@@ -966,9 +974,22 @@ import { initializeMaintenance, describeImageStage } from "/maintenance.js";
       ["APT metadata", evidence.metadata_at],
       ["Advisory data", evidence.advisories_at],
       ["Container check", evidence.images_at],
-    ].map(([title, at]) => node("p", title + " · " + (at ? timestamp(at) : "Not checked"), "muted"));
+    ].map(([title, at]) => {
+      const row = node("p", title + " · " + (at ? relativeTimestamp(at) : "Not checked"), "muted");
+      if (at) row.title = timestamp(at);
+      return row;
+    });
     byID("host-evidence").replaceChildren(...evidenceRows);
     drawHostOperation();
+  }
+
+  function relativeTimestamp(at) {
+    const minutes = Math.floor((Date.now() - Date.parse(at)) / 60000);
+    if (minutes < 0 || !Number.isFinite(minutes)) return timestamp(at);
+    if (minutes === 0) return "less than a minute ago";
+    if (minutes < 60) return minutes + " min ago";
+    const hours = Math.floor(minutes / 60);
+    return hours < 24 ? hours + " h ago" : timestamp(at);
   }
 
   function drawHostOperation() {

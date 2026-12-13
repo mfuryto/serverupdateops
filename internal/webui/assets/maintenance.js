@@ -76,7 +76,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
   function drawFix() {
     show("apt-fix-view", kind() === "apt" && Boolean(finding));
     show("apply-apt-fix", agentReady && reviewedFix?.status === "candidate_fixes");
-    $("apply-apt-fix").disabled = busy || !finding;
+    $("apply-apt-fix").disabled = busy || !finding || Boolean(aptAgentReport?.pending);
     planFields().namedItem("package").readOnly = Boolean(finding);
     planFields().namedItem("artifact").readOnly = Boolean(finding);
     planFields().namedItem("security-only").disabled = busy;
@@ -170,7 +170,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     setText("apt-selected-count", count + " of " + rows.length + " selected");
     const reviewing = matchesRequiredAPTSelection();
     setText("agent-apt-upgrade", reviewing ? "Review required package changes" : "Review selected updates");
-    $("agent-apt-upgrade").disabled = busy || !agentReady || (!reviewing && count === 0);
+    $("agent-apt-upgrade").disabled = busy || !agentReady || Boolean(aptAgentReport?.pending) || (!reviewing && count === 0);
   }
 
   $("apt-override-phasing").addEventListener("change", drawAPTSelection);
@@ -290,7 +290,9 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     const finished = new Date(report.finished_at).toLocaleString();
     const counts = (count) => count + (count === 1 ? " package" : " packages");
     let status;
-    if (requiredAPTReview(report)) {
+    if (report.pending) {
+      status = "APT outcome awaiting verification";
+    } else if (requiredAPTReview(report)) {
       status = "Package changes ready for review";
     } else if (report.error) {
       status = report.action === "apt-upgrade" ? "APT upgrade could not be confirmed" : "APT refresh could not be confirmed";
@@ -306,6 +308,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     const legacyScopeError = report.error?.startsWith("The selected upgrades affect other installed packages or the plan changed.");
     const detail = [
       legacyScopeError ? "An older host agent reported a change outside the approved package selection. Check the host agent for an update, then check available packages again." : report.error,
+      report.pending ? "Open Activity and choose Check outcome for this request." : "",
       report.advisory_verification && advisoryResult(report.advisory_verification),
       receipt?.override_phasing ? "Phased rollout was overridden for this selection." : "",
       remaining && receipt?.state === "current"
@@ -2097,10 +2100,22 @@ export function initializeMaintenance(request, showAssessment, showArea) {
   return {
     resume,
     checkHostAgent,
-    recoverActivity(kind, reference) {
+    async recoverActivity(kind, reference) {
       if (!host || busy) return;
-      return run("agent-latest", {target: targetOf(host), activity_kind: kind,
+      const selected = host;
+      const job = await run("agent-latest", {target: targetOf(host), activity_kind: kind,
         activity_reference: kind === "apt" ? undefined : reference}, [host.id]);
+      if (kind === "apt" && job?.result && !job.error && host === selected) {
+        const report = await request("/api/maintenance/agent-apt-report", targetOf(selected));
+        if (host === selected && sameRoute(report?.target, selected)) {
+          aptAgentReport = report;
+          if (report.updates) updates = report.updates;
+          drawAPTUpdates();
+          drawAPTAgentReport();
+          drawFix();
+        }
+      }
+      return job;
     },
     setPackageFindings(report) {
       const fixes = report?.freshness === "fresh" ? report.findings.filter((item) => item.result === "affected" && item.candidate_reaches_fix) : [];
@@ -2194,6 +2209,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
             selectRequiredAPT();
             drawAPTUpdates();
             drawAPTAgentReport();
+            drawFix();
           });
         }).catch((error) => message(error.message));
       }

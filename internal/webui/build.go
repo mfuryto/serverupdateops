@@ -5,13 +5,27 @@ import (
 	"strings"
 )
 
-const sourceVersion = "v1.2.0"
+const sourceVersion = "v1.3.0"
 
 // Release and branch builds set these through the Go linker.
 var releaseVersion string
 var updateChannel string
 
 func InstalledRelease() string { return releaseVersion }
+
+func InstalledBranch() (channel, revision string) {
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, setting := range info.Settings {
+			if setting.Key == "vcs.revision" {
+				revision = setting.Value
+			}
+			if setting.Key == "vcs.modified" && setting.Value == "true" {
+				return updateChannel, ""
+			}
+		}
+	}
+	return updateChannel, revision
+}
 
 func clientBuildLabel() string {
 	if releaseVersion != "" {

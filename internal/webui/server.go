@@ -137,13 +137,15 @@ func (d *dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "The local inventory could not be read.", http.StatusInternalServerError)
 				return
 			}
+			channel, _ := InstalledBranch()
 			writeJSON(w, struct {
 				app.Inventory
 				RememberSignIn bool                  `json:"remember_sign_in"`
 				SavedPasswords map[string]savedRoles `json:"saved_passwords,omitempty"`
 				ClientBuild    string                `json:"client_build"`
 				ClientUpdate   bool                  `json:"client_update"`
-			}{inventory, d.sessionStore != "", d.savedPasswordStatus(inventory.Hosts), clientBuildLabel(), d.clientUpdate != nil})
+				ClientChannel  string                `json:"client_channel,omitempty"`
+			}{inventory, d.sessionStore != "", d.savedPasswordStatus(inventory.Hosts), clientBuildLabel(), d.clientUpdate != nil, channel})
 		}
 	case "/api/fleet":
 		if acceptMethod(w, r, http.MethodGet) && d.authorize(w, r) {
@@ -304,6 +306,10 @@ func (d *dashboard) changeInventory(w http.ResponseWriter, change func() error, 
 		http.Error(w, "An assessment or maintenance operation is active. Try again when it finishes.", http.StatusTooManyRequests)
 		return
 	}
+	if d.clientUpdate != nil && d.clientUpdate.Status().State == "installing" {
+		http.Error(w, "Wait for the client update to finish before editing the inventory.", http.StatusConflict)
+		return
+	}
 	switch err := change(); {
 	case errors.Is(err, app.ErrInvalidHost):
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -352,6 +358,10 @@ func (d *dashboard) assess(w http.ResponseWriter, r *http.Request, sshCheck bool
 		defer func() { <-d.running }()
 	default:
 		http.Error(w, "An assessment is already running. Try again when it finishes.", http.StatusTooManyRequests)
+		return
+	}
+	if d.clientUpdate != nil && d.clientUpdate.Status().State == "installing" {
+		http.Error(w, "Wait for the client update to finish before checking a server.", http.StatusConflict)
 		return
 	}
 	host, err := d.app.Host(request.HostID)

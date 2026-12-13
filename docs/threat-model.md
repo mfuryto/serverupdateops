@@ -73,6 +73,15 @@ The browser confirms the exact digest and independently pinned host key,
 then checks the installed digest over that pinned route. The signing account
 and root provisioning are trusted to approve code that will run as root.
 
+The authenticated dashboard can update the installed workstation client
+through a transient systemd user unit. The signed channel verifies the
+release manifest with a pinned key. Branch channels build an explicitly
+approved commit from the fixed HTTPS repository and abort if the branch
+moves before the fetch. Browser and terminal installations share an update
+lock. The browser checks the running executable and authenticated loopback
+endpoint after restart. A failed activation attempts to restore the
+previous client and companion agents.
+
 ## Standalone host agent
 
 The controller selects a static binary matching the target CPU and checks

@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -18,9 +20,13 @@ import (
 	"github.com/mfuryto/serverupdateops/internal/clientrelease"
 	"github.com/mfuryto/serverupdateops/internal/local"
 	"github.com/mfuryto/serverupdateops/internal/webui"
+	"github.com/mfuryto/serverupdateops/scripts"
 )
 
 const clientUpdateStateFile = "client-update.json"
+const branchRepository = "https://github.com/mfuryto/serverupdateops.git"
+
+var clientRevision = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 type savedClientUpdate struct {
 	Status webui.ClientUpdateStatus
@@ -29,7 +35,8 @@ type savedClientUpdate struct {
 
 func newClientUpdater(state local.Store) *webui.ClientUpdate {
 	return &webui.ClientUpdate{
-		Check: checkClientRelease,
+		Check:       checkClientRelease,
+		CheckBranch: checkClientBranch,
 		Status: func() webui.ClientUpdateStatus {
 			return currentClientUpdate(state)
 		},
@@ -44,27 +51,86 @@ func newClientUpdater(state local.Store) *webui.ClientUpdate {
 			if err != nil || release.Latest != approved || !release.Available {
 				return errors.New("Check for the latest stable release and review it again.")
 			}
-			binary, err := installedWebBinary()
-			if err != nil {
-				return err
+			return launchClientUpdate(ctx, state, webui.ClientUpdateStatus{State: "installing", Version: approved}, "apply-release", approved)
+		},
+		StartBranch: func(ctx context.Context, branch, approved string) error {
+			if !validClientBranch(branch) || !clientRevision.MatchString(approved) {
+				return errors.New("Select a channel and confirm its exact commit.")
 			}
-			status := webui.ClientUpdateStatus{State: "installing", Version: approved}
-			if err := saveClientUpdate(state, status); err != nil {
-				return errors.New("Could not save the client update status.")
+			if currentClientUpdate(state).State == "installing" {
+				return errors.New("A client update is already being installed.")
 			}
-			// The user unit survives restarting the web dashboard.
-			command := exec.CommandContext(ctx, "systemd-run", "--user", "--quiet", "--collect",
-				"--unit=serverupdateops-client-update", "--property=Type=exec", "--property=RuntimeMaxSec=10min",
-				binary, "web", "apply-release", approved)
-			command.Env = os.Environ()
-			if err := command.Run(); err != nil {
-				// The manager may have accepted the unit already. Leave the
-				// installing record for the worker to replace or expire.
-				return errors.New("Could not confirm that the client update started. Check its status before retrying.")
+			release, err := checkClientBranch(ctx, branch)
+			if err != nil || release.Latest != approved || !release.Available {
+				return errors.New("The branch changed or is already installed. Check for updates again.")
 			}
-			return nil
+			status := webui.ClientUpdateStatus{State: "installing", Channel: branch, Version: approved}
+			return launchClientUpdate(ctx, state, status, "apply-branch", branch, approved)
 		},
 	}
+}
+
+func launchClientUpdate(ctx context.Context, state local.Store, status webui.ClientUpdateStatus, args ...string) error {
+	binary, err := installedWebBinary()
+	if err != nil {
+		return err
+	}
+	if err := saveClientUpdate(state, status); err != nil {
+		return errors.New("Could not save the client update status.")
+	}
+	command := exec.CommandContext(ctx, "systemd-run", append([]string{"--user", "--quiet", "--collect",
+		"--unit=serverupdateops-client-update", "--property=Type=exec", "--property=RuntimeMaxSec=10min", binary, "web"}, args...)...)
+	if err := command.Run(); err != nil {
+		// The manager might have accepted the unit before the caller lost its reply.
+		return errors.New("Could not confirm that the client update started. Check its status before retrying.")
+	}
+	return nil
+}
+
+func validClientBranch(branch string) bool { return branch == "main" || branch == "staging" }
+
+func checkClientBranch(ctx context.Context, branch string) (webui.ClientRelease, error) {
+	if !validClientBranch(branch) {
+		return webui.ClientRelease{}, errors.New("invalid client branch")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	ref := "refs/heads/" + branch
+	cmd := exec.CommandContext(ctx, "git", "-c", "http.followRedirects=false", "-c", "http.sslVerify=true", "ls-remote", "--exit-code", "--refs", branchRepository, ref)
+	cmd.Dir = "/"
+	env := slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		key, _, _ := strings.Cut(entry, "=")
+		return key == "GIT_SSL_NO_VERIFY" || key == "GIT_CONFIG_COUNT" || key == "GIT_CONFIG_PARAMETERS"
+	})
+	cmd.Env = append(env, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0")
+	body, err := cmd.Output()
+	if err != nil {
+		return webui.ClientRelease{}, err
+	}
+	commit, name, _ := strings.Cut(strings.TrimSuffix(string(body), "\n"), "\t")
+	if !clientRevision.MatchString(commit) || name != ref {
+		return webui.ClientRelease{}, errors.New("unexpected branch reference")
+	}
+	channel, revision := webui.InstalledBranch()
+	return webui.ClientRelease{Channel: branch, Installed: revision, Latest: commit,
+		Available: channel != branch || revision != commit}, nil
+}
+
+func applyClientBranch(ctx context.Context, branch, revision string, store local.Store) error {
+	status := currentClientUpdate(store)
+	if !validClientBranch(branch) || !clientRevision.MatchString(revision) ||
+		status.State != "installing" || status.Channel != branch || status.Version != revision {
+		return errors.New("no approved branch update is pending")
+	}
+	command := exec.CommandContext(ctx, "/bin/sh", "-s", "--", branch, revision)
+	command.Stdin = strings.NewReader(scripts.BranchUpdater)
+	command.Stdout, command.Stderr = os.Stdout, os.Stderr
+	err := command.Run()
+	status.State, status.Detail = "installed", "Client updated and dashboard restart verified."
+	if err != nil {
+		status.State, status.Detail = "failed", "The client update failed. Check the installed build and the client update service log."
+	}
+	return errors.Join(err, saveClientUpdate(store, status))
 }
 
 func checkClientRelease(ctx context.Context) (webui.ClientRelease, error) {
@@ -129,7 +195,7 @@ func installedWebBinary() (string, error) {
 
 func applyClientRelease(ctx context.Context, version string, store local.Store) error {
 	status := currentClientUpdate(store)
-	if !clientrelease.ValidVersion(version) || status.State != "installing" || status.Version != version {
+	if !clientrelease.ValidVersion(version) || status.State != "installing" || status.Version != version || status.Channel != "" {
 		return errors.New("no approved client release is pending")
 	}
 	err := installClientRelease(ctx, version)

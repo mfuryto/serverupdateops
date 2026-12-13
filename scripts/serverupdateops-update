@@ -3,12 +3,18 @@ set -eu
 umask 077
 
 case "${1:-}" in
-  main|staging) [ "$#" -eq 1 ] || exit 2; branch=$1 ;;
+  main|staging) [ "$#" -le 2 ] || exit 2; branch=$1 ;;
   *)
     printf 'Usage: serverupdateops-update main|staging\n' >&2
     exit 2
     ;;
 esac
+approved=${2-}
+if [ "$#" -eq 2 ]; then
+  printf '%s\n' "$approved" | grep -Eq '^[0-9a-f]{40}$' || exit 2
+fi
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
+unset GIT_SSL_NO_VERIFY GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
 
 fail() {
   printf '%s\n' "$*" >&2
@@ -19,6 +25,9 @@ fail() {
 for tool in git systemctl flock; do
   command -v "$tool" >/dev/null || fail "Install $tool on the workstation before updating."
 done
+if [ -n "$approved" ]; then
+  command -v curl >/dev/null || fail 'Install curl to verify the dashboard restart.'
+fi
 systemctl --user show-environment >/dev/null ||
   fail 'Run this command from the workstation user session.'
 
@@ -86,11 +95,12 @@ trap 'exit 143' TERM
 
 printf 'Fetching the latest %s commit…\n' "$branch"
 git init -q "$work/source"
-git -C "$work/source" -c http.followRedirects=false fetch --quiet --depth=1 --no-tags \
+git -C "$work/source" -c http.followRedirects=false -c http.sslVerify=true fetch --quiet --depth=1 --no-tags \
   https://github.com/mfuryto/serverupdateops.git "refs/heads/$branch"
 git -C "$work/source" -c core.hooksPath=/dev/null checkout --quiet --detach FETCH_HEAD
 cd -- "$work/source"
 revision=$(git rev-parse HEAD)
+[ -z "$approved" ] || [ "$approved" = "$revision" ] || fail 'The branch changed. Review the current commit before installing.'
 printf 'Building %s at %s.\n' "$branch" "$revision"
 
 export GOENV=off GOTOOLCHAIN=local GOWORK=off GOFLAGS='' GOEXPERIMENT=''
@@ -150,6 +160,25 @@ fi
 activating=true
 "$bin/serverupdateops" web install-service
 systemctl --user is-active --quiet "$service"
-"$bin/serverupdateops" web code
+if [ -n "$approved" ]; then
+  ready=false
+  for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    pid=$(systemctl --user show -p MainPID --value "$service" 2>/dev/null || :)
+    if [ -n "$pid" ] && [ "$bin/serverupdateops" -ef "/proc/$pid/exe" ] &&
+       code=$("$bin/serverupdateops" web code 2>/dev/null) &&
+       [ "${#code}" -eq 64 ] &&
+       printf '%s\n' "$code" | grep -Eq '^[0-9a-f]{64}$' &&
+       response=$(printf 'header = "Authorization: Bearer %s"\n' "$code" |
+         curl -q --config - --noproxy '*' -fsS --max-time 1 --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8765/api/inventory) &&
+       [ "$response" = 200 ]; then
+      ready=true
+      break
+    fi
+    sleep 1
+  done
+  [ "$ready" = true ] || fail 'Could not verify the replacement dashboard.'
+else
+  "$bin/serverupdateops" web code
+fi
 replacing=false
 printf 'Installed %s at %s.\n' "$branch" "$revision"

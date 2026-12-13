@@ -45,6 +45,13 @@ OpenSSH agent is available only in the terminal, run
 `systemctl --user import-environment SSH_AUTH_SOCK` from the session where
 the agent works, then restart the service.
 
+## Update the workstation client
+
+Use **Client updates** in the sidebar of the installed dashboard service.
+Select **Signed release**, **main** or **staging**, then check for updates and
+confirm the available version or commit. The updater restarts the dashboard
+under your account. See [client installation and updates](install.md#update-the-workstation-client).
+
 ## Register and assess a server
 
 In **Inventory**, select **Add server**. For example:
@@ -115,7 +122,7 @@ the exact package version and archive.
 Select a server from the sidebar. The pencil in its row opens the editor
 with its SSH test, saved credentials and delete action. **Overview** shows
 security findings, evidence freshness and links to package and image
-updates. Filter findings by next action. **Review APT fix** opens the exact
+updates. Filter findings by next action. **Open APT fix** opens the exact
 package and advisory. **Packages** shows current and candidate versions and
 leads to a review of the selected changes. **Containers** groups Compose
 services by stack and lists standalone containers separately.
@@ -213,10 +220,10 @@ mixed-architecture setup and re-enrollment.
 Under **Packages → Package updates**, choose **Refresh package lists** for a
 fresh view or **Check cached package updates** to inspect existing indexes.
 Select packages individually or choose **Select all candidates** to select
-the complete list. Choose **Review selected updates** to start the reviewed
+the complete list. Choose **Update selected packages…** to start the reviewed
 selection. When APT requires additional upgrades or new dependencies, the dashboard
 selects the required package group and displays the original package names
-and exact versions. Choose **Review and install package group** to approve
+and exact versions. Choose **Install required package group…** to approve
 that group. This also works when starting from a CVE, and a successful CVE
 update still triggers a separate advisory check. Update the host agent to use
 this review workflow. The progress
@@ -283,7 +290,7 @@ agent, the candidate's tag, platform and exact digest appear before you
 approve the update. The receipt shows the resulting image and health.
 
 In **Containers**, choose a stack and select the services to update
-individually or use **Select all updatable**. **Review stack update** shows
+individually or use **Select all updatable**. **Update stack…** shows
 the order and exact digests. Later services wait for verification of the
 preceding one. A failure stops the remaining selection. The result shows an
 outcome for each service.

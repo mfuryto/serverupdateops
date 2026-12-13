@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mfuryto/serverupdateops/internal/local"
+	"github.com/mfuryto/serverupdateops/internal/webui"
 )
 
 func TestClientReleaseRestoresBinaryAndCompanionsOnFailedRestart(t *testing.T) {
@@ -50,6 +53,20 @@ func TestClientReleaseRestoresBinaryAndCompanionsOnFailedRestart(t *testing.T) {
 		raw, err := os.ReadFile(filepath.Join(bin, name))
 		if err != nil || string(raw) != "old" {
 			t.Fatalf("%s was not restored: %q, %v", name, raw, err)
+		}
+	}
+}
+
+func TestBranchWorkerRequiresTheExactPendingApproval(t *testing.T) {
+	store := local.Store(filepath.Join(t.TempDir(), "state"))
+	commit := strings.Repeat("a", 40)
+	if err := saveClientUpdate(store, webui.ClientUpdateStatus{State: "installing", Channel: "staging", Version: commit}); err != nil {
+		t.Fatal(err)
+	}
+	for _, input := range [][2]string{{"main", commit}, {"staging", strings.Repeat("b", 40)}, {"staging", "HEAD"}, {"other", commit}} {
+		err := applyClientBranch(t.Context(), input[0], input[1], store)
+		if err == nil || err.Error() != "no approved branch update is pending" {
+			t.Fatalf("unexpected branch approval result for %v: %v", input, err)
 		}
 	}
 }

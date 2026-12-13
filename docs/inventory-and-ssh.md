@@ -90,44 +90,8 @@ source, collection time and facts. The overall deadline is 20 seconds and
 stdout and stderr are each limited to 32 KiB. Known OpenSSH diagnostics map
 to coarse failure categories. CLI errors omit raw SSH output and fingerprints.
 
-## Synthetic validation
+## Platform coverage
 
-The Go tests run the system OpenSSH client and a disposable system `sshd` over
-IPv4 and IPv6 loopback. A Go test owns the listener for its lifetime. Each
-accepted socket feeds an unprivileged `sshd -i` instance using generated keys,
-a temporary client configuration and a forced synthetic response. The
-fixture relaxes daemon path checks for its private temporary authorized-keys
-file under `/tmp`. This setting belongs only to the fixture.
-
-System OpenSSH exercises native host-key and authentication behavior directly.
-The loopback fixture needs no Docker socket, VM management, permanent daemon,
-or third-party Go SSH implementation. Disposable Debian and Ubuntu VMs remain
-appropriate for later operating-system and native probe qualification.
-
-```sh
-SERVERUPDATEOPS_TEST_OPENSSH=1 go test -race ./cmd/serverupdateops -run '^TestOpenSSHDiscovery$' -count=1
-go test ./internal/discovery -run '^$' -fuzz '^FuzzFacts$' -fuzztime 10s -parallel 2
-```
-
-The loopback test needs `ssh`, `sshd`, `ssh-keygen` and both loopback address
-families. It covers known, unknown and changed host keys, failed key
-authentication, connection refusal, explicit bastion forwarding and refusal
-when either hop lacks a trusted key. It also exercises discovery from the
-TUI. The forced responses represent Debian and Ubuntu.
-
-The CI VM matrix uses QEMU and official Debian 12 and Ubuntu 24.04 amd64
-cloud images. The harness checks each download against its published
-checksum over HTTPS, injects temporary SSH keys using cloud-init, and launches
-the guest with restricted networking and a loopback-only forwarded SSH port.
-The guest uses an unprivileged probe account and the actual fixed discovery
-command. QEMU uses KVM when available and software emulation otherwise.
-
-```sh
-tests/probe-vm.sh debian
-tests/probe-vm.sh ubuntu
-```
-
-Run each fixture with QEMU, OVMF, cloud-image-utils, curl, OpenSSH and Go on the
-host. Set `SERVERUPDATEOPS_VM_PORT` to use a different loopback port. The VM
-checks qualify discovery on the two amd64 images. Broader architecture and
-release qualification remains on the roadmap.
+Debian 12 and Ubuntu 22.04 and 24.04 LTS are covered by the amd64 SSH and VM
+qualification matrix. The [qualification guide](qualification.md) documents
+the test scope and the architecture-specific checks.

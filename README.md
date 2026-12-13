@@ -1,97 +1,62 @@
 # ServerUpdateOps
 
-**Linux patch management and vulnerability assessment for Debian and Ubuntu.**
+**Local Linux server patching and vulnerability management for Debian and Ubuntu.**
 
-ServerUpdateOps is a local web dashboard and CLI for assessing and updating
-Linux servers. It uses your system OpenSSH client and keeps inventory,
-approvals, and operational evidence on the controller. Inventory and read-only
-assessments use the registered SSH account directly. The recommended browser
-workflow installs a [host agent](docs/host-agent.md) for controlled APT, Docker,
-and Compose updates. The agent receives authenticated requests over OpenSSH.
-A terminal interface provides an interactive inventory and discovery view.
+ServerUpdateOps gives you a browser dashboard for checking servers, updating
+APT packages, and rolling out Docker and Compose images. It runs on your Linux
+workstation, connects over OpenSSH, and keeps inventory, approvals, and update
+evidence locally. An enrolled host agent handles approved changes.
 
-## What it can do
+![ServerUpdateOps server overview showing actionable security findings, available updates, and activity](docs/images/overview.png)
 
-| Workflow | Capabilities |
+Screenshots use example servers.
+
+## Install and use
+
+1. Download a [signed Linux release](https://github.com/mfuryto/serverupdateops/releases/latest)
+   and follow the [installation guide](docs/install.md).
+2. Open the local dashboard at `http://127.0.0.1:8765/`. Add a server and test
+   its SSH connection in the server editor.
+3. Select **Check server** to view its assessment. Open **Host agent** to
+   enable package and container updates on that server.
+4. To update the workstation, open **Client updates** in the sidebar of the
+   installed dashboard service. [See client update options](docs/install.md#update-the-workstation-client).
+
+The CLI is available for inventory, scripted assessment and approved plans.
+The terminal interface provides inventory and discovery views.
+
+## What you can do
+
+| Area | Workflow |
 | --- | --- |
-| [Inventory and SSH](docs/inventory-and-ssh.md) | Register hosts explicitly, import inventory, and discover Debian and Ubuntu systems through direct connections or a bastion. |
-| [APT assessment and patching](docs/apt-assessment.md) | Compare package versions and security sources, then update selected packages or the complete available list from the browser. Review additional installed packages required by APT, follow progress, and verify installed versions. [Approved plans](docs/update-plans.md) support canary execution and reconciliation. |
-| [Vulnerability management](docs/intelligence.md) | Match Debian and Ubuntu vendor advisories to installed OS packages. Review an available APT fix, apply it through the host agent, and recheck the advisory. Import signed offline feeds when needed. |
-| [Docker and Compose](docs/docker-inventory.md) | Check all tracked images on a host. Review exact platform digests for a Docker container or for selected services in one Compose stack, then verify each replacement. [Compose rollouts](docs/compose-rollout.md) support health checks and controlled rollback. |
-| [Image scanning and SBOM](docs/image-assessment.md) | Scan verified OCI image content with offline Trivy and inspect CycloneDX inventory and findings. |
-| [Configuration drift and scheduling](docs/configuration-assessment.md) | Capture baselines, compare live settings, verify remediation, and [schedule read-only assessments](docs/scheduling.md). |
+| [Fleet and SSH](docs/browser.md) | Manage explicitly registered servers, connect through an optional bastion, and see the latest read-only checks across your fleet. |
+| [APT updates](docs/apt-assessment.md) | Select packages, review exact versions and necessary dependencies, install updates and verify the installed versions. |
+| [Vulnerability management](docs/intelligence.md) | Match vendor advisories to installed packages, review available fixes and reassess the advisory after installation. |
+| [Docker and Compose](docs/docker-inventory.md) | Check running workloads for compatible images. Update one container or selected services in a stack at approved platform digests. |
+| [Activity and recovery](docs/browser.md) | See progress, saved results and unresolved operations. Check an interrupted operation before retrying. |
+| [Configuration and image evidence](docs/configuration-assessment.md) | Compare Linux settings against saved baselines. Use the separate [image-scanning workflow](docs/image-assessment.md) for OCI image evidence and SBOMs. |
 
-Verification records installation, the observed running version or image,
-vulnerability reassessment, and service health as separate evidence where
-available. Package and container write operations have separate prerequisites
-and explicit approval steps.
+![ServerUpdateOps Containers view showing grouped Compose services and standalone Docker containers](docs/images/containers.png)
 
-## Install on Linux
+## Compatibility and security
 
-Download a signed Linux build for your workstation and follow the
-[installation guide](docs/install.md) to verify the archive, install the
-local dashboard service, and enroll a server. Each archive includes agents
-for the other supported CPU architectures. Get the archives from the
-[latest release](https://github.com/mfuryto/serverupdateops/releases/latest).
+The Linux client and host agents support amd64, arm64 and 32-bit ARMv6 or
+later. The managed workstation dashboard uses a systemd user service.
+Debian and Ubuntu servers use OpenSSH for assessment. Host-agent enrollment
+uses a verified SSH host key and administrator access through sudo or an
+existing explicit root SSH login.
 
-## Quick start from source
-
-Build on Linux with the Go version in [go.mod](go.mod). Run the controller as
-a regular user with system OpenSSH. For the SSH example, configure
-`debian-lab` as an OpenSSH alias for a disposable host, verify its host key
-and enroll it in `known_hosts` through a trusted channel, and make sure the
-login works with noninteractive authentication.
-
-```sh
-CGO_ENABLED=0 go build -trimpath -o ./serverupdateops ./cmd/serverupdateops
-./serverupdateops config init
-./serverupdateops state init
-./serverupdateops inventory add debian-test debian-lab
-./serverupdateops inventory discover debian-test
-./serverupdateops apt assess debian-test openssl
-```
-
-These assessment commands use existing APT metadata and do not apply updates.
-Open the inventory view with `./serverupdateops tui`. See the
-[foundation guide](docs/foundation.md) for storage, backup, and restore.
-
-## Local browser dashboard
-
-Run `./serverupdateops web` on the workstation with SSH access to the
-registered hosts. The [dashboard](docs/browser.md) opens on loopback port
-8765 with an access code. Add a server in **Inventory** and open **Host agent**
-in the server header when you are ready to enroll it for browser updates.
-Enrollment requires a verified SSH host key and administrator access through
-sudo or an existing explicit root SSH login. For a controller and server with different CPU architectures,
-[prepare matching companion binaries](docs/host-agent.md) so the controller
-can send the right agent automatically. A systemd user service can start the
-dashboard at login.
-
-Use `serverupdateops-update main` or `serverupdateops-update staging` to
-update the Linux workstation from the latest commit on that branch.
-See the [one-time updater setup](docs/install.md#update-from-main-or-staging).
-
-To save SSH or sudo passwords across sessions, install `secret-tool` and use
-a Linux desktop keyring on the workstation. See
-[optional password storage setup](docs/install.md#optional-save-server-passwords).
-
-## Compatibility and release status
-
-Development CI exercises **Debian 12** and **Ubuntu 22.04 and 24.04 LTS** in
-isolated VMs. Host-agent enrollment supports **Linux amd64**, **arm64**, and
-**32-bit ARMv6 or later** with a matching static binary. Docker, Compose,
-and Trivy are optional tools for their respective workflows. The central
-API and worker are experimental.
-
-[ServerUpdateOps v0.2.0](docs/release-notes-v0.2.0.md) packages Linux
-**amd64**, **arm64**, and **armv6** controller builds. Full guest lifecycle
-qualification covers amd64. ARM binary smoke tests use CPU emulation. See
-[qualification](docs/qualification.md) for the test scope.
+The dashboard listens on loopback. APT package versions and image digests
+require explicit approval. Results distinguish installed versions, running
+images, advisory reassessment and service health. SSH and sudo passwords can
+be saved in the workstation's [desktop keyring](docs/install.md#optional-save-server-passwords).
+See the [security model](docs/threat-model.md) and [runtime requirements](docs/dependencies.md).
 
 ## Project resources
 
-- [Architecture](docs/architecture.md) and [threat model](docs/threat-model.md)
-- [Roadmap](docs/roadmap.md) and [dependencies](docs/dependencies.md)
+- [Dashboard guide](docs/browser.md)
+- [Supported workflows](docs/roadmap.md)
+- [Architecture](docs/architecture.md)
 - [Contributing](CONTRIBUTING.md) and [security reporting](SECURITY.md)
 
 ## License

@@ -46,12 +46,12 @@ After signing in to the dashboard, choose the update action to start it.
 
 - In **APT packages**, check available updates and select individual packages
   or use **Select all candidates** to select the complete available list.
-  **Review selected updates** opens the version review. After approval the agent refreshes
+  **Update selected packages…** opens the version review. After approval the agent refreshes
   configured sources, simulates the selected exact versions, applies the
   eligible upgrades and verifies installed versions and dpkg audit.
   If APT requires extra upgrades or new dependencies, the dashboard selects
   them for review with the original package names and exact versions.
-  **Review and install package group** requires explicit approval. The
+  **Install required package group…** requires explicit approval. The
   agent repeats the simulation and stops for a new review if the group
   changes. The CVE path keeps its archive check and advisory verification.
   Removals and held package changes remain blocked. The receipt shows
@@ -82,7 +82,7 @@ After signing in to the dashboard, choose the update action to start it.
   opened for the selected server. The manual check also covers standalone
   containers. Select services within a stack individually or with
   **Select all updatable**. If an enrolled project moved,
-  **Review project location** verifies its current files and updates the registration. **Review stack update** lists
+  **Verify project location…** verifies its current files and updates the registration. **Update stack…** lists
   the exact images in execution order. The controller verifies the selected
   service plans before dispatching updates. It then updates and verifies one
   service at a time. The stack shows which service is being checked,

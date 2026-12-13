@@ -95,40 +95,43 @@ installed binaries.
 ```
 
 Open `http://127.0.0.1:8765/` on that workstation. Register and verify the
-target's SSH route. Choose **Packages → Host agent → Install agent** for a
+target's SSH route. Choose **Host agent → Install agent** for a
 new server or **Update agent** for an enrolled one. See the
-[browser guide](https://github.com/mfuryto/serverupdateops/blob/v0.2.0/docs/browser.md) and [agent prerequisites](https://github.com/mfuryto/serverupdateops/blob/v0.2.0/docs/host-agent.md).
+[browser guide](https://github.com/mfuryto/serverupdateops/blob/main/docs/browser.md) and [agent prerequisites](https://github.com/mfuryto/serverupdateops/blob/main/docs/host-agent.md).
 
 The separately supplied `serverupdateops-apt-helper` is for the scoped
-helper workflow described in [APT helper installation](https://github.com/mfuryto/serverupdateops/blob/v0.2.0/docs/apt-helper-installation.md).
+helper workflow described in [APT helper installation](https://github.com/mfuryto/serverupdateops/blob/main/docs/apt-helper-installation.md).
 
-## Update from main or staging
+## Update the workstation client
 
-The install block above installs the updater when the verified archive
-includes it. From a reviewed source checkout, install it once with:
+Open **Client updates** in the sidebar and choose a channel. **Signed
+release** downloads and verifies the latest signed release. **main**
+builds the current commit on the product branch. **staging** builds the
+current commit on the review branch. Choose **Check for updates**, then
+**Install release** or **Update client**.
+
+The browser updater uses the local systemd user session. Branch updates
+require Git, curl and flock. The updater uses the Go version required by
+the approved commit and can download the bundled checksum-pinned toolchain
+when needed. The client builds matching agents for supported architectures.
+The dashboard restarts to activate the installed build. The sidebar displays
+the version, branch and commit. A remembered browser session can reconnect
+after restart. Retrieve the new access code with `serverupdateops web code`
+if the dashboard asks you to sign in.
+
+### Update from a terminal
+
+From a reviewed source checkout, install the updater if your archive did not
+include it.
 
 ```sh
 mkdir -p "$HOME/.local/bin"
 install -m 700 scripts/serverupdateops-update "$HOME/.local/bin/serverupdateops-update"
 ```
 
-Then choose the branch to update to:
+Choose the branch to install as the workstation user.
 
 ```sh
-serverupdateops-update main
-serverupdateops-update staging
+~/.local/bin/serverupdateops-update main
+~/.local/bin/serverupdateops-update staging
 ```
-
-Run the command as the workstation user who runs the dashboard. It needs
-Git, a systemd user session and `flock`. It fetches the current branch tip
-from GitHub over HTTPS, builds the client and matching agent files, and
-restarts the dashboard. The dashboard footer shows the source version, branch
-and commit. Update the source version in `internal/webui/build.go` on
-`staging` before promoting a new version to `main`.
-If the required Go 1.26.12 toolchain is unavailable,
-it downloads a checksum-pinned copy using curl. Use the release verification
-instructions above to install a signed release archive.
-
-For a dashboard running as the systemd user service, **Client updates**
-can also install a signed stable release. The command above selects the
-current source commit by branch.

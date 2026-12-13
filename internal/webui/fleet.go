@@ -216,6 +216,10 @@ func (d *dashboard) runScheduledFleetCheck(ctx context.Context, now time.Time) {
 		default:
 			return
 		}
+		if d.clientUpdate != nil && d.clientUpdate.Status().State == "installing" {
+			<-d.running
+			return
+		}
 		check, cancel := context.WithTimeout(ctx, assessmentTimeout)
 		d.assessment(check, host.ID)
 		cancel()

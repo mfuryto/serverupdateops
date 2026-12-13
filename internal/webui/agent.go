@@ -434,7 +434,7 @@ func (d *dashboard) hostAgentClient(ctx context.Context, host app.Host) (discove
 }
 
 var errAgentCandidateDrift = errors.New("The candidate image changed since review. Check for updates and review the new digest.")
-var errAgentComposeMoved = errors.New("The Compose project location changed. Choose Review project location on the Compose stack before updating")
+var errAgentComposeMoved = errors.New("The Compose project location changed. Choose Verify project location… on the Compose stack before updating")
 var errAgentComposePaths = errors.New("Docker did not record usable Compose file paths. Recreate the service from its trusted project files, then check again.")
 var errAgentComposeDirectory = errors.New("Docker did not record a usable Compose working directory. Recreate the service from its trusted project directory, then check again.")
 var errAgentComposeIdentity = errors.New("The running service could not be matched to the registered Compose files. Recreate it from the reviewed project files, then check again.")

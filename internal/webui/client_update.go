@@ -9,18 +9,22 @@ type ClientRelease struct {
 	Installed string `json:"installed"`
 	Latest    string `json:"latest"`
 	Available bool   `json:"available"`
+	Channel   string `json:"channel,omitempty"`
 }
 
 type ClientUpdateStatus struct {
 	State   string `json:"state"`
 	Version string `json:"version,omitempty"`
+	Channel string `json:"channel,omitempty"`
 	Detail  string `json:"detail,omitempty"`
 }
 
 type ClientUpdate struct {
-	Check  func(context.Context) (ClientRelease, error)
-	Start  func(context.Context, string) error
-	Status func() ClientUpdateStatus
+	Check       func(context.Context) (ClientRelease, error)
+	Start       func(context.Context, string) error
+	Status      func() ClientUpdateStatus
+	CheckBranch func(context.Context, string) (ClientRelease, error)
+	StartBranch func(context.Context, string, string) error
 }
 
 func (d *dashboard) clientUpdateRequest(w http.ResponseWriter, r *http.Request, sameOrigin bool) {
@@ -43,14 +47,26 @@ func (d *dashboard) clientUpdateRequest(w http.ResponseWriter, r *http.Request, 
 	}
 	var input struct {
 		Version string `json:"approve_version,omitempty"`
+		Channel string `json:"channel,omitempty"`
 	}
 	if !readJSON(w, r, 256, &input) {
 		return
 	}
+	branch := input.Channel != "" && input.Channel != "stable"
+	if branch && ((input.Channel != "main" && input.Channel != "staging") || d.clientUpdate.CheckBranch == nil || d.clientUpdate.StartBranch == nil) {
+		http.Error(w, "Choose a supported client update channel.", http.StatusBadRequest)
+		return
+	}
 	if input.Version == "" {
-		release, err := d.clientUpdate.Check(r.Context())
+		var release ClientRelease
+		var err error
+		if branch {
+			release, err = d.clientUpdate.CheckBranch(r.Context(), input.Channel)
+		} else {
+			release, err = d.clientUpdate.Check(r.Context())
+		}
 		if err != nil {
-			http.Error(w, "The latest stable release could not be checked. Try again.", http.StatusBadGateway)
+			http.Error(w, "The selected update channel could not be checked.", http.StatusBadGateway)
 			return
 		}
 		writeJSON(w, release)
@@ -63,7 +79,13 @@ func (d *dashboard) clientUpdateRequest(w http.ResponseWriter, r *http.Request, 
 		http.Error(w, "Wait for the current operation to finish before updating this client.", http.StatusConflict)
 		return
 	}
-	if err := d.clientUpdate.Start(r.Context(), input.Version); err != nil {
+	var err error
+	if branch {
+		err = d.clientUpdate.StartBranch(r.Context(), input.Channel, input.Version)
+	} else {
+		err = d.clientUpdate.Start(r.Context(), input.Version)
+	}
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}

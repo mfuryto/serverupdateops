@@ -169,7 +169,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     all.disabled = busy || rows.length === 0;
     setText("apt-selected-count", count + " of " + rows.length + " selected");
     const reviewing = matchesRequiredAPTSelection();
-    setText("agent-apt-upgrade", reviewing ? "Review required package changes" : "Review selected updates");
+    setText("agent-apt-upgrade", reviewing ? "Install required package group…" : "Update selected packages…");
     $("agent-apt-upgrade").disabled = busy || !agentReady || Boolean(aptAgentReport?.pending) || (!reviewing && count === 0);
   }
 
@@ -572,7 +572,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
       status.append(element("small", "Scaled service · needs individual review."));
     }
     if (finding?.error) status.append(element("small", finding.error));
-    const button = element("button", readiness?.state === "blocked" ? "Check again" : available ? "Review update" : finding?.check ? "View result"
+    const button = element("button", readiness?.state === "blocked" ? "Check again" : available ? "Update image…" : finding?.check ? "View result"
       : finding?.issuer ? "Set issuer" : finding ? "Retry check" : "Check for updates");
     button.type = "button";
     button.className = "secondary";
@@ -661,7 +661,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
         ? "Review the project files at the new location before updating."
         : "The containers report different project files.", "muted"));
       if (sameFiles && selecting) {
-        const register = element("button", "Review project location", "secondary");
+        const register = element("button", "Verify project location…", "secondary");
         register.disabled = busy;
         register.addEventListener("click", () => ask("compose-register", {
           host_id: host.id, registration: host.registration || undefined, project,
@@ -678,7 +678,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     label.append(selectAll, " Select all updatable");
     const summary = element("span", "", "muted");
     summary.setAttribute("role", "status");
-    const reviewButton = element("button", "Review stack update", "primary");
+    const reviewButton = element("button", "Update stack…", "primary");
     const checkboxes = new Map();
     reviewButton.addEventListener("click", () => reviewComposeStack(project, eligible));
     const refreshSelection = () => {
@@ -729,7 +729,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     const reviewed = [...eligible.values()].filter(({container}) => selectedCompose.has(container));
     if (!reviewed.length || reviewed.length > maxComposeServices) return;
     const services = reviewed.map(({container, image, token_origin}) => ({container, image, token_origin}));
-    ask("agent-compose-stack-update", {target: targetOf(host), project, services}, undefined, "Approve stack update",
+    ask("agent-compose-stack-update", {target: targetOf(host), project, services}, undefined, "Update stack",
       "Update the selected services in " + project + " on " + host.id + " in the order shown. Verify each service before proceeding. Image rollback can restore the previous image. Mounted data and database migrations require their own backup and recovery.",
       false, [host.id]);
     $("confirmation-compose-services").replaceChildren(...reviewed.map(({container, service, image}) => {
@@ -831,7 +831,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     const row = dockerSelection.container;
     const ready = dockerReadyForUpdate(row);
     show("approve-agent-image-update", Boolean(dockerInventory?.agent && ready));
-    setText("approve-agent-image-update", readiness?.state === "blocked" ? "Check requirements again" : row.compose_project ? "Review Compose service update" : "Review container update");
+    setText("approve-agent-image-update", readiness?.state === "blocked" ? "Check requirements again" : row.compose_project ? "Update service…" : "Update container…");
     show("docker-to-compose", !dockerInventory?.agent && Boolean(dockerSelection.compose_registered && row.compose_project));
     show("prepare-docker-rollout", !dockerInventory?.agent && !row.compose_project && ready);
     const prerequisite = readiness?.state === "blocked" ? readiness.detail : row.state !== "running" ? "Start the container before updating it."
@@ -886,7 +886,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
       candidate.readiness = check.result;
       show("docker-plan-prerequisite", false);
     }
-    ask("agent-image-update", {target, container, image, token_origin}, undefined, "Approve image update",
+    ask("agent-image-update", {target, container, image, token_origin}, undefined, "Update image",
       "Replace " + workload + " on " + host.id + " with " + image + ". Verify the running image and any configured Docker health check.",
       false, [host.id]);
   }
@@ -1178,7 +1178,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
         ") even if APT is still phasing them in. Phasing limits exposure to regressions.", false, [host.id]);
       return;
     }
-    ask("agent-apt-upgrade-selected", {target: targetOf(host), selected}, undefined, "Review selected updates",
+    ask("agent-apt-upgrade-selected", {target: targetOf(host), selected}, undefined, "Install selected package updates",
       "Install the selected package versions on " + host.id + " and verify the result. Review any additional changes APT requires before proceeding.",
       false, [host.id], selected.map(describeAPTSelection));
   });

@@ -40,7 +40,7 @@ func TestComposeReadinessDistinguishesManagedFilesFromMovedProject(t *testing.T)
 	container.ComposeDirectory = "/opt/compose/lab"
 	container.ComposeFiles = "/opt/compose/lab/compose.yaml"
 	err = d.ensureAgentComposeProject(t.Context(), host, discovery.DockerSnapshot{}, container, transport)
-	if !errors.Is(err, errAgentComposeMoved) || !strings.Contains(updateError(err), "Review project location") {
+	if !errors.Is(err, errAgentComposeMoved) || !strings.Contains(updateError(err), "Verify project location…") {
 		t.Fatalf("moved project did not get actionable guidance: %v (%q)", err, updateError(err))
 	}
 }

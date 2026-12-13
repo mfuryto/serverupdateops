@@ -244,7 +244,7 @@
             <p id="apt-fix-delivery" class="muted" hidden></p>
             <a id="apt-fix-advisory" target="_blank" rel="noopener noreferrer" hidden>Open vendor advisory</a>
             <div class="action-row">
-              <button id="apply-apt-fix" class="primary" type="button" hidden>Review and install fix</button>
+              <button id="apply-apt-fix" class="primary" type="button" hidden>Install fix…</button>
               <button id="recheck-apt-fix" class="secondary" type="button">Check fix again</button>
               <button id="clear-apt-fix" class="secondary" type="button">Close fix</button>
             </div>
@@ -253,7 +253,7 @@
           <section id="apt-workflow" class="panel">
             <h2>Available package updates</h2>
             <div class="action-row">
-              <button id="agent-apt-upgrade" class="primary" type="button" hidden>Review selected updates</button>
+              <button id="agent-apt-upgrade" class="primary" type="button" hidden>Update selected packages…</button>
               <button id="agent-apt-refresh" class="secondary" type="button" hidden>Refresh package lists</button>
               <button id="list-apt-updates" class="secondary" type="button">Check cached package updates</button>
             </div>
@@ -267,7 +267,7 @@
               <details id="apt-required-updates" hidden>
                 <summary id="apt-required-summary">Additional updates required by APT</summary>
                 <ul id="apt-required-list"></ul>
-                <button id="review-apt-required" class="secondary" type="button" hidden>Review and install package group</button>
+                <button id="review-apt-required" class="secondary" type="button" hidden>Install required package group…</button>
               </details>
               <p id="apt-agent-installed-at" class="muted" hidden></p>
             </div>
@@ -375,7 +375,7 @@
                 <div><dt>Candidate digest</dt><dd id="docker-candidate-digest"></dd></div>
               </dl>
               <p id="docker-plan-prerequisite" class="muted" hidden></p>
-              <button id="approve-agent-image-update" class="primary" type="button" hidden>Review update</button>
+              <button id="approve-agent-image-update" class="primary" type="button" hidden>Update container…</button>
               <button id="docker-to-compose" class="secondary" type="button" hidden>Plan Compose update</button>
               <button id="prepare-docker-rollout" class="secondary" type="button" hidden>Plan Docker update</button>
             </div>
@@ -399,7 +399,7 @@
               <label class="wide">Candidate image reference with platform digest
                 <input name="image" maxlength="1024" placeholder="registry.example/team/app@sha256:…" required>
               </label>
-              <button class="primary" type="submit">Review and create plan</button>
+              <button class="primary" type="submit">Create plan…</button>
             </form>
             <details class="registration">
               <summary>Register Compose project</summary>
@@ -410,7 +410,7 @@
                   <textarea name="files" maxlength="4096" rows="2" required></textarea>
                 </label>
                 <label class="choice wide"><input name="replace" type="checkbox">Replace an existing registration</label>
-                <button class="secondary" type="submit">Review registration</button>
+                <button class="secondary" type="submit">Register project…</button>
               </form>
             </details>
           </section>
@@ -428,9 +428,9 @@
             <p id="apt-plan-rollout-requirements" class="notice" hidden></p>
             <div id="plan-actions" class="action-row" hidden>
               <button id="approve-plan" type="button" class="primary">Approve plan</button>
-              <button id="preview-single-apt" type="button" class="primary">Review this rollout</button>
+              <button id="preview-single-apt" type="button" class="primary">Preview rollout</button>
               <button id="use-apt-plan" type="button" class="secondary">Add to a multi-server rollout</button>
-              <button id="deploy-compose" type="button" class="secondary">Review deployment</button>
+              <button id="deploy-compose" type="button" class="secondary">Deploy image…</button>
             </div>
           </section>
 
@@ -451,7 +451,7 @@
               <form id="apt-helper-form" class="operation-form">
                 <label class="wide">Signed helper bundle <input name="bundle" type="file" accept=".json,application/json" required></label>
                 <label class="wide">Verified SSH host public key (optional) <input name="host-key" maxlength="128" placeholder="Use OpenSSH or Inventory"></label>
-                <button type="submit" class="secondary">Review helper installation</button>
+                <button type="submit" class="secondary">Install helper…</button>
               </form>
             </details>
           </section>
@@ -463,7 +463,7 @@
                 <textarea name="digests" maxlength="2112" rows="3" required spellcheck="false"></textarea>
               </label>
               <p class="muted wide">The first plan is the canary. Followers run in the listed order after verification.</p>
-              <button type="submit" class="secondary">Review rollout</button>
+              <button type="submit" class="secondary">Preview rollout</button>
             </form>
             <div id="rollout-preview" hidden></div>
             <button id="deploy-apt" type="button" class="primary" hidden>Start rollout</button>
@@ -484,7 +484,7 @@
             <div id="rollout-actions" class="action-row" hidden>
               <button id="reconcile-rollout" type="button" class="secondary">Reconcile</button>
               <button id="continue-rollout" type="button" class="primary">Continue verified rollout</button>
-              <button id="rollback-compose" type="button" class="secondary">Review image rollback</button>
+              <button id="rollback-compose" type="button" class="secondary">Roll back image…</button>
             </div>
           </section>
         </div>
@@ -493,10 +493,16 @@
   </div>
   <dialog id="client-update-dialog" aria-labelledby="client-update-title">
     <h2 id="client-update-title">Client updates</h2>
+    <label for="client-update-channel">Channel</label>
+    <select id="client-update-channel">
+      <option value="stable">Signed release</option>
+      <option value="main">main</option>
+      <option value="staging">staging</option>
+    </select>
     <p id="client-update-status" class="muted" role="status"></p>
     <p id="client-update-offer" class="muted" hidden></p>
     <div class="action-row">
-      <button id="check-client-update" class="secondary" type="button">Check stable release</button>
+      <button id="check-client-update" class="secondary" type="button">Check for updates</button>
       <button id="install-client-update" class="primary" type="button" hidden></button>
     </div>
     <form method="dialog" class="host-agent-close">

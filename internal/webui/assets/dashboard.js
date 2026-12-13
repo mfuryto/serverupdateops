@@ -231,6 +231,7 @@ import { initializeMaintenance, describeImageStage } from "/maintenance.js";
     text("client-build", inventory.client_build || "");
     show("client-build", Boolean(inventory.client_build));
     show("open-client-update", Boolean(inventory.client_update));
+    installedClientChannel = inventory.client_channel || "stable";
     show("remember-sign-in-choice", inventory.remember_sign_in);
     selectHost(hosts.find((host) => host.id === selected?.id) || hosts[0] || null);
   }
@@ -240,55 +241,92 @@ import { initializeMaintenance, describeImageStage } from "/maintenance.js";
     fleet.hosts = fleet.hosts.filter((entry) => entry.host_id !== host.id);
   }
 
-  let approvedClientVersion = "";
+  let installedClientChannel = "stable";
+  let clientOffer;
+  let clientUpdateTimer;
   const clientDialog = byID("client-update-dialog");
-  byID("open-client-update").addEventListener("click", async () => {
-    approvedClientVersion = "";
+  const clientChannel = byID("client-update-channel");
+
+  function clearClientOffer() {
+    clientOffer = undefined;
     show("install-client-update", false);
     show("client-update-offer", false);
-    clientDialog.showModal();
+  }
+
+  function setClientUpdateBusy(busy) {
+    clientChannel.disabled = busy;
+    byID("check-client-update").disabled = busy;
+    byID("install-client-update").disabled = busy;
+  }
+
+  async function refreshClientUpdateStatus() {
+    clearTimeout(clientUpdateTimer);
+    if (!clientDialog.open) return;
     try {
       const status = await request("/api/client-update");
-      text("client-update-status", status.detail || (status.state === "installing"
-        ? "Installing " + status.version + "…" : "Installed build · " + byID("client-build").textContent));
+      const installing = status.state === "installing";
+      setClientUpdateBusy(installing);
+      text("client-update-status", status.detail || (installing
+        ? "Installing " + [status.channel, status.channel ? status.version?.slice(0, 7) : status.version].filter(Boolean).join(" · ") + "…"
+        : "Installed · " + byID("client-build").textContent));
+      if (installing) clientUpdateTimer = setTimeout(refreshClientUpdateStatus, 1500);
+      else if (status.state === "installed") await reloadInventory();
     } catch (error) {
-      text("client-update-status", error.message);
+      if (error.status === 401) {
+        text("client-update-status", "The dashboard restarted. Reload and sign in to see the result.");
+      } else {
+        text("client-update-status", "Waiting for the dashboard to restart…");
+        clientUpdateTimer = setTimeout(refreshClientUpdateStatus, 2000);
+      }
     }
+  }
+
+  byID("open-client-update").addEventListener("click", () => {
+    clientChannel.value = installedClientChannel;
+    clearClientOffer();
+    clientDialog.showModal();
+    refreshClientUpdateStatus();
   });
+  clientDialog.addEventListener("close", () => clearTimeout(clientUpdateTimer));
+  clientChannel.addEventListener("change", clearClientOffer);
 
   byID("check-client-update").addEventListener("click", async () => {
-    byID("check-client-update").disabled = true;
-    show("install-client-update", false);
-    show("client-update-offer", false);
-    approvedClientVersion = "";
-    text("client-update-status", "Checking the latest stable release…");
+    const channel = clientChannel.value;
+    setClientUpdateBusy(true);
+    clearClientOffer();
+    text("client-update-status", "Checking for updates…");
     try {
-      const release = await request("/api/client-update", {});
-      text("client-update-status", "Latest stable release · " + release.latest);
+      const release = await request("/api/client-update", {channel});
+      if (!clientDialog.open || channel !== clientChannel.value) return;
+      const name = channel === "stable" ? release.latest : channel + " · " + release.latest.slice(0, 7);
+      text("client-update-status", release.available ? "Available · " + name : "Up to date · " + name);
       if (release.available) {
-        approvedClientVersion = release.latest;
-        text("client-update-offer", "The signed release will replace this workstation's client and restart the dashboard.");
-        text("install-client-update", "Install " + release.latest);
+        clientOffer = {channel, approve_version: release.latest};
+        text("client-update-offer", channel === "stable"
+          ? "Install the signed release and restart the dashboard."
+          : "Build commit " + release.latest + " from GitHub and restart the dashboard.");
+        text("install-client-update", channel === "stable" ? "Install release" : "Update client");
         show("client-update-offer", true);
         show("install-client-update", true);
       }
     } catch (error) {
       text("client-update-status", error.message);
     } finally {
-      byID("check-client-update").disabled = false;
+      setClientUpdateBusy(false);
     }
   });
 
   byID("install-client-update").addEventListener("click", async () => {
-    if (!approvedClientVersion) return;
-    const version = approvedClientVersion;
-    approvedClientVersion = "";
-    show("install-client-update", false);
+    if (!clientOffer || clientOffer.channel !== clientChannel.value) return;
+    const offer = clientOffer;
+    clearClientOffer();
+    setClientUpdateBusy(true);
     try {
-      await request("/api/client-update", {approve_version: version});
-      text("client-update-status", "Installing " + version + ". Reload the dashboard after it restarts to see the result.");
+      await request("/api/client-update", offer);
+      refreshClientUpdateStatus();
     } catch (error) {
       text("client-update-status", error.message);
+      setClientUpdateBusy(false);
     }
   });
 
@@ -780,7 +818,7 @@ import { initializeMaintenance, describeImageStage } from "/maintenance.js";
         const button = document.createElement("button");
         button.type = "button";
         button.className = "secondary";
-        button.textContent = item.candidate_reaches_fix ? "Review APT fix" : "Check APT fix";
+        button.textContent = item.candidate_reaches_fix ? "Open APT fix" : "Check APT fix";
         button.disabled = busy;
         button.addEventListener("click", () => {
           if (!selected || busy) return;

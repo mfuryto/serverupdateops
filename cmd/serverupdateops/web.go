@@ -26,6 +26,16 @@ func runWeb(ctx context.Context, args []string, output, diagnostics io.Writer) i
 		}
 		return 0
 	}
+	if len(args) == 3 && args[0] == "apply-branch" {
+		a, err := app.FromEnvironment()
+		if err == nil {
+			err = applyClientBranch(ctx, args[1], args[2], a.StateDir)
+		}
+		if err != nil {
+			return report(diagnostics, "web apply-branch", err)
+		}
+		return 0
+	}
 	if len(args) == 1 {
 		switch args[0] {
 		case "install-service":

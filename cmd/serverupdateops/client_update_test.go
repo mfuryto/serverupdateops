@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mfuryto/serverupdateops/internal/app"
 	"github.com/mfuryto/serverupdateops/internal/local"
 	"github.com/mfuryto/serverupdateops/internal/webui"
 )
@@ -95,5 +96,22 @@ func TestAgentBatchCanBeClaimedOnlyAfterClientInstallation(t *testing.T) {
 	record := currentClientUpdate(store)
 	if record.Version != status.Version || record.AgentBatch == nil || record.AgentBatch.State != "running" {
 		t.Fatalf("unexpected record %+v", record)
+	}
+}
+
+func TestClientUpdateStoresLargeAgentBatches(t *testing.T) {
+	store := local.Store(filepath.Join(t.TempDir(), "state"))
+	targets := make([]app.PlanTarget, 600)
+	for i := range targets {
+		targets[i] = app.PlanTarget{HostID: "synthetic-host", Destination: "operator@server.example", Registration: strings.Repeat("a", 64)}
+	}
+	status := webui.ClientUpdateStatus{State: "installing", Version: "v2.0.0",
+		AgentBatch: &webui.ClientAgentBatch{ID: "synthetic-approval", State: "pending", Targets: targets}}
+	if err := saveClientUpdate(store, status); err != nil {
+		t.Fatal(err)
+	}
+	record := currentClientUpdate(store)
+	if record.AgentBatch == nil || len(record.AgentBatch.Targets) != len(targets) {
+		t.Fatal("large batch was not preserved")
 	}
 }

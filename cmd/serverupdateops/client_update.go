@@ -245,7 +245,7 @@ func writeClientUpdate(tx local.Tx, record savedClientUpdate) error {
 	if len(raw) > clientUpdateStateLimit {
 		return errors.New("the client update record exceeds its size limit")
 	}
-	return tx.Replace(clientUpdateStateFile, raw)
+	return tx.ReplaceLimit(clientUpdateStateFile, raw, clientUpdateStateLimit)
 }
 
 func installedWebBinary() (string, error) {

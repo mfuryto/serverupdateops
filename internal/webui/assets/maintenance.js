@@ -1,5 +1,14 @@
 "use strict";
 
+export function describeImageStage(stage) {
+  return {
+    pulling_image: "Downloading the approved image",
+    replacing_container: "Replacing the container",
+    verifying_image: "Verifying the running container and image",
+    restoring_image: "Restoring the previous image",
+  }[stage] || "";
+}
+
 export function initializeMaintenance(request, showAssessment, showArea) {
   const $ = (id) => document.getElementById(id);
   const form = (id) => $(id).elements;
@@ -12,7 +21,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
   const hostAgentDialog = $("host-agent-dialog");
   const historyDialog = $("update-history-dialog");
   let workflow = "apt";
-  let containerWorkflow = "docker";
+  let containerWorkflow = "compose";
   let updateView = "packages";
   const kind = () => workflow;
   const workflowButtons = $("update-workflows").querySelectorAll("button");
@@ -48,6 +57,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
   let aptAgentAction = "";
   let aptProgress;
   let aptAgentReport;
+  let aptSecurityFixes = new Set();
   const selectedAPT = new Set();
   const selectedCompose = new Set();
   let composeScanAttempted = false;
@@ -159,7 +169,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     all.disabled = busy || rows.length === 0;
     setText("apt-selected-count", count + " of " + rows.length + " selected");
     const reviewing = matchesRequiredAPTSelection();
-    setText("agent-apt-upgrade", reviewing ? "Review required package changes" : "Update selected packages");
+    setText("agent-apt-upgrade", reviewing ? "Review required package changes" : "Review selected updates");
     $("agent-apt-upgrade").disabled = busy || !agentReady || (!reviewing && count === 0);
   }
 
@@ -214,6 +224,8 @@ export function initializeMaintenance(request, showAssessment, showArea) {
       }
       row.append(element("td", update.package + ":" + update.architecture),
         element("td", update.installed), element("td", update.candidate));
+      const key = update.package + ":" + update.architecture + "@" + update.candidate;
+      row.append(element("td", aptSecurityFixes.has(key) ? "Security fix" : "Available update"));
       const action = element("td", "");
       const button = element("button", "Plan update");
       button.type = "button";
@@ -430,13 +442,16 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     const active = sameRoute(dockerInventory?.target, host);
     const list = $("docker-images-list");
     list.replaceChildren();
+    const standalone = $("standalone-images-list");
+    standalone.replaceChildren();
+    show("standalone-images-view", false);
     $("list-docker-images").disabled = busy || !host;
     $("check-all-docker-images").disabled = busy || !host;
     setText("list-docker-images", active ? "Refresh inventory only" : "Load inventory only");
     show("docker-images-status", Boolean(active));
     show("docker-scan-status", Boolean(active && dockerChecks));
     const compose = kind() === "compose";
-    setText("check-all-docker-images", compose ? "Check all stacks for updates" : "Check for updates");
+    setText("check-all-docker-images", "Check all containers for updates");
     show("compose-stack-result", compose && sameRoute(composeStackResult?.target, host));
     show("compose-stack-history", sameRoute(composeStackResult?.target, host));
     if (!active) {
@@ -445,7 +460,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
       show("docker-filters", false);
       return;
     }
-    const inventoryRows = dockerInventory.images.filter(({container}) => Boolean(container.compose_project) === compose);
+    const inventoryRows = compose ? dockerInventory.images : dockerInventory.images.filter(({container}) => !container.compose_project);
     const selecting = compose && dockerInventory.agent;
     show("compose-stack-select-column", selecting);
     const query = $("docker-search").value.trim().toLowerCase();
@@ -456,9 +471,10 @@ export function initializeMaintenance(request, showAssessment, showArea) {
       (filter === "updates" && dockerChecks?.[container.id]?.status === "available")));
     show("docker-filters", inventoryRows.length > 0);
     $("docker-container-filter").querySelector('[value="updates"]').disabled = !dockerChecks;
-    show("docker-images-view", rows.length > 0);
+    show("docker-images-view", rows.some(({container}) => !compose || container.compose_project));
+    show("standalone-images-view", compose && rows.some(({container}) => !container.compose_project));
     show("docker-advanced", rows.includes(dockerSelection));
-    const workload = compose ? "Compose containers" : "standalone Docker containers";
+    const workload = compose ? "containers" : "standalone Docker containers";
     setText("docker-workload-column", compose ? "Service / container" : "Container");
     setText("docker-images-status", inventoryRows.length
       ? rows.length + " of " + inventoryRows.length + " " + workload + " shown" + (rows.length ? "" : " · No matches")
@@ -480,6 +496,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
       const groups = new Map();
       for (const entry of inventoryRows) {
         const project = entry.container.compose_project;
+        if (!project) continue;
         if (!groups.has(project)) groups.set(project, []);
         groups.get(project).push(entry);
       }
@@ -488,6 +505,9 @@ export function initializeMaintenance(request, showAssessment, showArea) {
         const members = groups.get(project);
         const shown = members.filter((entry) => visible.has(entry));
         if (shown.length) drawComposeGroup(list, project, members, shown, selecting);
+      }
+      for (const entry of rows) {
+        if (!entry.container.compose_project) standalone.append(dockerTableRow(entry, false));
       }
     } else {
       for (const entry of rows) list.append(dockerTableRow(entry, false));
@@ -539,7 +559,8 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     status.append(element("small", [container.state, health].filter(Boolean).join(" · ")));
     const readiness = finding?.check?.readiness;
     if (readiness?.state === "ready") {
-      status.append(element("small", "Ready for review"));
+      status.append(element("small", noDockerHealthcheck(container.health)
+        ? "Runtime and digest verification" : "Docker health check and digest verification"));
     } else if (readiness?.state === "blocked") {
       status.append(element("small", "Blocked · " + readiness.detail));
     } else if (available && !dockerReadyForUpdate(container)) {
@@ -687,7 +708,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
       const labels = {pending: "Pending", checking: "Checking", ready: "Ready", applying: "Updating and verifying",
         blocked: "Blocked", verified: "Verified", rolled_back: "Rolled back", unknown: "Unresolved"};
       const serviceStatus = activity.services.map((service) => (service.service || service.container) + ": " +
-        (labels[service.state] || service.state));
+        (describeImageStage(service.stage) || labels[service.state] || service.state));
       status.textContent = serviceStatus.join(" · ");
       heading.append(status);
     }
@@ -710,7 +731,8 @@ export function initializeMaintenance(request, showAssessment, showArea) {
       false, [host.id]);
     $("confirmation-compose-services").replaceChildren(...reviewed.map(({container, service, image}) => {
       const member = dockerInventory.images.find((entry) => entry.container.id === container);
-      const verification = noDockerHealthcheck(member?.container.health) ? " · No Docker health check" : "";
+      const verification = noDockerHealthcheck(member?.container.health)
+        ? " · Runtime and digest verification" : " · Docker health check and digest verification";
       return element("li", service + " → " + image + verification);
     }));
     show("confirmation-compose-services", true);
@@ -968,7 +990,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     run("docker-inventory", {target: targetOf(host)}, [host.id]);
   });
 
-  function checkContainerUpdates() {
+  function checkContainerUpdates(composeOnly = false) {
     if (!host || busy) return;
     dockerChecks = undefined;
     dockerSelection = undefined;
@@ -977,10 +999,10 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     clearDockerReview();
     const compose = kind() === "compose";
     if (compose) composeScanAttempted = true;
-    run("docker-check-all", {target: targetOf(host), ...(compose ? {compose_only: true} : {})}, [host.id]);
+    run("docker-check-all", {target: targetOf(host), ...(composeOnly ? {compose_only: true} : {})}, [host.id]);
   }
 
-  $("check-all-docker-images").addEventListener("click", checkContainerUpdates);
+  $("check-all-docker-images").addEventListener("click", () => checkContainerUpdates());
 
   submit("docker-compare-form", (fields) => {
     if (!host || !dockerSelection || !sameRoute(dockerInventory.target, host)) return;
@@ -1153,7 +1175,9 @@ export function initializeMaintenance(request, showAssessment, showArea) {
         ") even if APT is still phasing them in. Phasing limits exposure to regressions.", false, [host.id]);
       return;
     }
-    run("agent-apt-upgrade-selected", {target: targetOf(host), selected}, [host.id]);
+    ask("agent-apt-upgrade-selected", {target: targetOf(host), selected}, undefined, "Review selected updates",
+      "Install the selected package versions on " + host.id + " and verify the result. Review any additional changes APT requires before proceeding.",
+      false, [host.id], selected.map(describeAPTSelection));
   });
   $("agent-apt-refresh").addEventListener("click", () => {
     if (!host) return;
@@ -1243,7 +1267,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
   function detectIfNeeded() {
     if ($("maintenance-page").hidden || !host || busy) return;
     if (kind() === "compose" && !composeScanAttempted && !$("docker-workflow").hidden) {
-      checkContainerUpdates();
+      checkContainerUpdates(true);
     }
     if (kind() === "vendor" && !detectionAttempted) {
       detectRelease();
@@ -1482,7 +1506,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     show("apt-rollout-workflow", apt && !agentReady && view === "rollouts");
     show("apt-helper-workflow", apt && !agentReady && view === "helper");
     show("docker-workflow", kind() === "docker" || (compose && (agentReady || view === "packages")));
-    setText("container-update-heading", compose ? "Compose service updates" : "Docker container updates");
+    setText("container-update-heading", compose ? "Compose stacks and Docker containers" : "Standalone containers");
     show("compose-workflow", compose && !agentReady && view === "plans");
     show("plan-workflow", (apt || compose) && !agentReady && view === "plans");
     show("rollout-workflow", (apt || compose) && !agentReady && view === "rollouts");
@@ -1723,7 +1747,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
     while (job.running) {
       if (sameRoute(job.image_progress?.target, host)) {
         const progress = job.image_progress;
-        const description = {
+        const description = describeImageStage(progress.stage) || {
           connecting: "Connecting to the host…",
           checking: "Checking the running container and the approved image…",
           planning: "Verifying the rollout plan…",
@@ -2073,6 +2097,16 @@ export function initializeMaintenance(request, showAssessment, showArea) {
   return {
     resume,
     checkHostAgent,
+    recoverActivity(kind, reference) {
+      if (!host || busy) return;
+      return run("agent-latest", {target: targetOf(host), activity_kind: kind,
+        activity_reference: kind === "apt" ? undefined : reference}, [host.id]);
+    },
+    setPackageFindings(report) {
+      const fixes = report?.freshness === "fresh" ? report.findings.filter((item) => item.result === "affected" && item.candidate_reaches_fix) : [];
+      aptSecurityFixes = new Set(fixes.map((item) => item.package + "@" + item.apt_candidate));
+      drawAPTUpdates();
+    },
     openArea(area) {
       const next = area === "containers" ? containerWorkflow : "apt";
       if (next !== kind()) selectWorkflow(next);
@@ -2118,6 +2152,7 @@ export function initializeMaintenance(request, showAssessment, showArea) {
         dockerAccessNeeded = false;
         helperSetup = undefined;
         aptAgentReport = undefined;
+        aptSecurityFixes = new Set();
         selectedAPT.clear();
         $("apt-override-phasing").checked = false;
         aptAgentAction = "";

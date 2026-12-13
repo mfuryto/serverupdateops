@@ -90,6 +90,7 @@ func Serve(ctx context.Context, a app.App, transport readOnlyTransport, output i
 		return err
 	}
 
+	go d.runFleetScheduler(ctx)
 	stop := context.AfterFunc(ctx, func() { _ = server.Close() })
 	defer stop()
 	err = server.Serve(listener)
@@ -143,6 +144,21 @@ func (d *dashboard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				ClientBuild    string                `json:"client_build"`
 				ClientUpdate   bool                  `json:"client_update"`
 			}{inventory, d.sessionStore != "", d.savedPasswordStatus(inventory.Hosts), clientBuildLabel(), d.clientUpdate != nil})
+		}
+	case "/api/fleet":
+		if acceptMethod(w, r, http.MethodGet) && d.authorize(w, r) {
+			d.fleet(w)
+		}
+	case "/api/fleet/schedule":
+		if !acceptMethod(w, r, http.MethodPost) {
+			return
+		}
+		if len(origin) != 1 {
+			http.Error(w, "A same-origin request is required.", http.StatusForbidden)
+			return
+		}
+		if d.authorize(w, r) {
+			d.setFleetSchedule(w, r)
 		}
 	case "/api/client-update":
 		d.clientUpdateRequest(w, r, len(origin) == 1)

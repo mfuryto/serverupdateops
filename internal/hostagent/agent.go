@@ -176,13 +176,14 @@ func runWorker(ctx context.Context, store local.Store, id string) error {
 		}
 		ctx, cancel := context.WithTimeout(ctx, 26*time.Minute)
 		defer cancel()
-		report := func(stage agentwire.APTStage) {
+		saveStage := func(stage any) {
 			data, _ := json.Marshal(stage)
 			record.Response.Data = data
-			// A status write must not interrupt an authorized package operation.
+			// A status write must not interrupt authorized maintenance.
 			_ = store.WithLock(false, func(tx local.Tx) error { return writeJob(tx, record) })
 		}
-		record.Response = execute(ctx, record.Request, report)
+		ctx = discovery.WithAgentImageProgress(ctx, func(stage agentwire.ImageStage) { saveStage(stage) })
+		record.Response = execute(ctx, record.Request, func(stage agentwire.APTStage) { saveStage(stage) })
 		return store.WithLock(false, func(tx local.Tx) error { return writeJob(tx, record) })
 	})
 }
@@ -195,15 +196,18 @@ func status(store local.Store, id string) agentwire.Response {
 		return err
 	})
 	if err != nil {
-		return failure("Agent job was not found")
+		if errors.Is(err, os.ErrNotExist) {
+			return failure("Agent job was not found")
+		}
+		return failure("The recorded agent job could not be read")
 	}
 	if record.Response.State == "running" && time.Since(record.Started) > 45*time.Second {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		command := exec.CommandContext(ctx, "/usr/bin/systemctl", "show", "--property=ActiveState", "--value", "serverupdateops-"+id+".service")
+		command := exec.CommandContext(ctx, "/usr/bin/systemctl", "show", "--property=LoadState,ActiveState", "serverupdateops-"+id+".service")
 		command.Env = systemEnv
 		value, err := command.Output()
-		if err == nil && (strings.TrimSpace(string(value)) == "inactive" || strings.TrimSpace(string(value)) == "failed") {
+		if workerStopped(string(value), err) {
 			// Read again after the unit exits to avoid racing its final receipt.
 			_ = store.WithLock(false, func(tx local.Tx) error {
 				var err error
@@ -211,11 +215,26 @@ func status(store local.Store, id string) agentwire.Response {
 				return err
 			})
 			if record.Response.State == "running" {
-				return failure("Agent stopped before recording a result. Inspect the server before attempting another update")
+				return failure(agentwire.JobInterrupted)
 			}
 		}
 	}
 	return record.Response
+}
+
+func workerStopped(properties string, err error) bool {
+	var load, active string
+	for line := range strings.SplitSeq(properties, "\n") {
+		switch name, value, _ := strings.Cut(line, "="); name {
+		case "LoadState":
+			load = value
+		case "ActiveState":
+			active = value
+		}
+	}
+	// Collected transient units can return explicit absence and a nonzero exit.
+	return (load == "not-found" && (active == "inactive" || active == "")) ||
+		(err == nil && (active == "inactive" || active == "failed"))
 }
 
 func readJob(tx local.Tx, id string) (job, error) {

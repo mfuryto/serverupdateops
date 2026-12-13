@@ -39,7 +39,7 @@ func TestCloudVMProbe(t *testing.T) {
 		t.Skip("run tests/probe-vm.sh to provision an isolated cloud image")
 	}
 	// Hosted runners may emulate the guest without hardware acceleration.
-	ctx, cancel := context.WithTimeout(context.Background(), 22*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 32*time.Minute)
 	defer cancel()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_STATE_HOME", t.TempDir())

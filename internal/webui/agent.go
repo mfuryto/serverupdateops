@@ -41,6 +41,8 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 		Finding                *app.APTFixRequest       `json:"finding,omitempty"`
 		Reviewed               *app.APTFixCheck         `json:"reviewed,omitempty"`
 		ApproveFix             bool                     `json:"approve_fix,omitempty"`
+		ActivityKind           string                   `json:"activity_kind,omitempty"`
+		ActivityReference      string                   `json:"activity_reference,omitempty"`
 	}{operationPasswords: passwords}
 	limit := int64(4096)
 	if action == "agent-apt-upgrade-selected" {
@@ -48,6 +50,14 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 	}
 	if !readOperationJSON(w, r, limit, &input) {
 		return nil, false
+	}
+	if input.ActivityKind != "" || input.ActivityReference != "" {
+		if action != "agent-latest" || (input.ActivityKind != "apt" && input.ActivityKind != "docker" && input.ActivityKind != "compose") ||
+			(input.ActivityKind != "apt" && !agentwire.Token(input.ActivityReference)) ||
+			(input.ActivityKind == "apt" && input.ActivityReference != "") {
+			http.Error(w, "Select a recorded update to reconcile.", http.StatusBadRequest)
+			return nil, false
+		}
 	}
 	if input.DependencyReviewAt != nil && ((action != "agent-apt-upgrade-selected" && action != "agent-apt-fix") ||
 		len(input.Selected) != 0 || input.Finding != nil || input.Reviewed != nil || input.ApprovePhasingOverride) {
@@ -180,7 +190,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			}
 			return result, nil
 		case "agent-latest":
-			return d.lastAgentUpdate(ctx, input.Target, client)
+			return d.lastAgentUpdate(ctx, input.Target, client, input.ActivityKind, input.ActivityReference)
 		case "agent-image-readiness":
 			snapshot, err := client.InspectDocker(ctx, host.Destination, host.Bastion)
 			if err != nil {
@@ -245,14 +255,7 @@ func (d *dashboard) prepareAgent(w http.ResponseWriter, r *http.Request, action 
 			return d.recordAgentAPTWithVerification(ctx, input.Target, client, "apt-upgrade", command, data, requested, fix,
 				func() aptAdvisoryVerification {
 					reportAPTProgress(ctx, input.Target, "reassessing")
-					verified, err := d.app.CheckAPTFix(ctx, fix.Finding, true, observer)
-					result := aptAdvisoryVerification{Advisory: fix.Finding.Advisory, Status: "still_affected"}
-					if err != nil {
-						result.Status = "unverified"
-					} else if verified.Status == "fixed_version_installed" {
-						result.Status, result.Version = verified.Status, verified.Installed
-					}
-					return result
+					return d.verifyAPTAdvisory(ctx, fix.Finding, observer)
 				})
 		case "agent-apt-upgrade-selected":
 			var protocol string
@@ -351,8 +354,21 @@ func agentAPTSelectionLimit(protocol string) int {
 var errAgentOverrideProtocol = errors.New("Choose Update agent before overriding phased updates on this server.")
 var errAgentFixProtocol = errors.New("Choose Update agent before applying an advisory fix from this screen.")
 
-func (d *dashboard) lastAgentUpdate(ctx context.Context, target app.PlanTarget, client discovery.AgentClient) (agentUpdateResult, error) {
+func (d *dashboard) lastAgentUpdate(ctx context.Context, target app.PlanTarget, client discovery.AgentClient, kind, reference string) (agentUpdateResult, error) {
 	result := agentUpdateResult{Target: target, State: "complete"}
+	if kind == "" || kind == "apt" {
+		saved, err := d.readAPTAgentReport(target)
+		if err != nil {
+			return result, err
+		}
+		if saved != nil && saved.Pending {
+			return d.recoverAgentAPT(ctx, saved, client)
+		}
+		if kind == "apt" {
+			result.Detail = "This server has no unresolved APT request in local history."
+			return result, nil
+		}
+	}
 	var receipt struct {
 		Result agentwire.Response `json:"result"`
 		ID     string             `json:"id"`
@@ -360,7 +376,7 @@ func (d *dashboard) lastAgentUpdate(ctx context.Context, target app.PlanTarget, 
 	if err := client.Call(ctx, "latest", nil, &receipt); err != nil {
 		return result, err
 	}
-	if receipt.ID == "" {
+	if kind == "" && receipt.ID == "" {
 		result.Detail = "No agent updates have been recorded on this server."
 		return result, nil
 	}
@@ -375,7 +391,8 @@ func (d *dashboard) lastAgentUpdate(ctx context.Context, target app.PlanTarget, 
 		return result, err
 	}
 	for _, previous := range docker {
-		if previous.Plan.Target == target && (previous.State == "dispatching" || previous.State == "unknown") {
+		if (kind == "" || (kind == "docker" && reference == previous.Digest)) &&
+			previous.Plan.Target == target && (previous.State == "dispatching" || previous.State == "unknown") {
 			current, err := d.app.ManageDockerUpdate(ctx, previous.Digest, "reconcile", client)
 			result.State, result.Receipt = current.State, current
 			return result, err
@@ -386,7 +403,8 @@ func (d *dashboard) lastAgentUpdate(ctx context.Context, target app.PlanTarget, 
 		return result, err
 	}
 	for _, previous := range compose {
-		if previous.Target == target && (previous.State == "dispatching" || previous.State == "unknown") {
+		if (kind == "" || (kind == "compose" && reference == previous.PlanDigest)) &&
+			previous.Target == target && (previous.State == "dispatching" || previous.State == "unknown") {
 			current, err := d.app.ReconcileComposeRollout(ctx, previous.PlanDigest, client)
 			result.State, result.Receipt = current.State, current
 			return result, err
@@ -445,6 +463,7 @@ func (d *dashboard) runAgentImageUpdate(ctx context.Context, host app.Host, targ
 	}
 	reportImageProgress(ctx, target, "checking", result.Workload)
 	client.ImageRunning = func() { reportImageProgress(ctx, target, "running", result.Workload) }
+	client.ImageProgress = func(stage agentwire.ImageStage) { reportImageProgress(ctx, target, string(stage), result.Workload) }
 	check, err := app.CheckDockerUpdate(ctx, host, container, client, resolver)
 	if err != nil {
 		return result, err

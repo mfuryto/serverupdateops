@@ -145,7 +145,22 @@ func (d *dashboard) prepareDockerUpdates(w http.ResponseWriter, r *http.Request,
 			}
 			inventory.Agent = agent
 			if input.Project == "" && !input.ComposeOnly {
-				return checkAllDockerUpdates(ctx, inventory, snapshot, resolver, preflight), nil
+				result := checkAllDockerUpdates(ctx, inventory, snapshot, resolver, preflight)
+				count, partial := 0, false
+				for _, check := range result.Checks {
+					switch check.Status {
+					case "available":
+						count++
+					case "current":
+					default:
+						partial = true
+					}
+				}
+				now := time.Now().UTC()
+				_ = d.updateFleet(host, func(saved *fleetEvidence) {
+					saved.Images, saved.ImagesAt, saved.ImagesPartial = &count, &now, partial
+				})
+				return result, nil
 			}
 			scoped := inventory
 			scoped.Images = nil

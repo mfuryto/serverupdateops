@@ -30,9 +30,15 @@ type AgentClient struct {
 	Destination, Bastion, HostKey, Key string
 	APTProgress                        func(agentwire.APTStage)
 	ImageRunning                       func()
+	ImageProgress                      func(agentwire.ImageStage)
 }
 
 func (c AgentClient) Call(ctx context.Context, action string, input, output any) error {
+	return c.CallTracked(ctx, action, input, output, nil)
+}
+
+// CallTracked can durably record the request ID before any remote dispatch.
+func (c AgentClient) CallTracked(ctx context.Context, action string, input, output any, record func(string) error) error {
 	var payload json.RawMessage
 	if input != nil {
 		data, err := json.Marshal(input)
@@ -42,6 +48,11 @@ func (c AgentClient) Call(ctx context.Context, action string, input, output any)
 		payload = data
 	}
 	id := newAgentToken()
+	if record != nil {
+		if err := record(id); err != nil {
+			return err
+		}
+	}
 	reply, err := c.call(ctx, id, action, payload)
 	if err != nil {
 		return err
@@ -50,6 +61,7 @@ func (c AgentClient) Call(ctx context.Context, action string, input, output any)
 		c.ImageRunning()
 	}
 	var lastStage agentwire.APTStage
+	var lastImage agentwire.ImageStage
 	reported := false
 	for reply.State == "running" {
 		if c.APTProgress != nil {
@@ -60,6 +72,13 @@ func (c AgentClient) Call(ctx context.Context, action string, input, output any)
 			if !reported || stage != lastStage {
 				c.APTProgress(stage)
 				lastStage, reported = stage, true
+			}
+		}
+		if c.ImageProgress != nil && (action == "compose-transaction" || action == "docker-transaction") {
+			var stage agentwire.ImageStage
+			if agentwire.Decode(reply.Data, &stage) == nil && stage.Valid() && stage != lastImage {
+				c.ImageProgress(stage)
+				lastImage = stage
 			}
 		}
 		select {
@@ -85,6 +104,14 @@ func (c AgentClient) Call(ctx context.Context, action string, input, output any)
 		return ErrAgentUnavailable
 	}
 	return agentwire.Decode(reply.Data, output)
+}
+
+func (c AgentClient) JobStatus(ctx context.Context, id string) (agentwire.Response, error) {
+	if !agentwire.Token(id) {
+		return agentwire.Response{}, agentwire.ErrRequest
+	}
+	data, _ := json.Marshal(id)
+	return c.call(ctx, newAgentToken(), "status", data)
 }
 
 func newAgentToken() string {
@@ -206,6 +233,39 @@ func (c AgentClient) RunComposeTransaction(ctx context.Context, _, _ string, req
 // host agent. It never accepts a script from the request.
 func LocalAgentDocker() SSH { return SSH{agentLocal: true} }
 
+type imageProgressKey struct{}
+
+// WithAgentImageProgress reports fixed image phases from the local worker.
+func WithAgentImageProgress(ctx context.Context, report func(agentwire.ImageStage)) context.Context {
+	return context.WithValue(ctx, imageProgressKey{}, report)
+}
+
+type imageProgressWriter struct {
+	report func(agentwire.ImageStage)
+	line   [96]byte
+	used   int
+}
+
+func (w *imageProgressWriter) Write(data []byte) (int, error) {
+	for _, value := range data {
+		if value == '\n' {
+			if w.used <= len(w.line) {
+				stage, ok := strings.CutPrefix(string(w.line[:w.used]), "serverupdateops-image-stage-v1 ")
+				if ok && agentwire.ImageStage(stage).Valid() {
+					w.report(agentwire.ImageStage(stage))
+				}
+			}
+			w.used = 0
+		} else if w.used < len(w.line) {
+			w.line[w.used] = value
+			w.used++
+		} else {
+			w.used = len(w.line) + 1
+		}
+	}
+	return len(data), nil
+}
+
 func (s SSH) runOnAgent(ctx context.Context, script string, input string, limit int) (string, error) {
 	if os.Geteuid() != 0 {
 		return "", ErrAgentUnavailable
@@ -229,6 +289,9 @@ func (s SSH) runOnAgent(ctx context.Context, script string, input string, limit 
 	cmd.Env = []string{"HOME=/root", "PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/bin", "LC_ALL=C"}
 	cmd.Stdin = strings.NewReader(input)
 	cmd.Stderr = io.Discard
+	if report, ok := ctx.Value(imageProgressKey{}).(func(agentwire.ImageStage)); ok {
+		cmd.Stderr = &imageProgressWriter{report: report}
+	}
 	cmd.WaitDelay = time.Second
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }

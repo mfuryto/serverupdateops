@@ -1,7 +1,7 @@
 # Host agent
 
 The standalone dashboard can optionally enroll a Debian or Ubuntu server with
-systemd. Select the host, open **Host agent** at the top of **Packages**, then
+systemd. Select the host, open **Host agent** at the server header, then
 choose **Install agent** and confirm with the target administrator's
 credentials.
 The dashboard detects the target's Linux CPU and userspace bit width over
@@ -31,7 +31,7 @@ requires a recent request authenticated by the enrolled controller. SSH is
 the transport. The agent has no listening network port. For routine use,
 configure OpenSSH key or certificate authentication on the client.
 
-**Packages → Host agent** displays the status of the installed build.
+**Host agent** in the server header displays the status of the installed build.
 **Check agent status** compares the executable on the verified SSH route
 with the local binary for the target architecture. **Update agent** installs
 the build supplied with this controller when you approve it. Installation
@@ -46,7 +46,7 @@ After signing in to the dashboard, choose the update action to start it.
 
 - In **APT packages**, check available updates and select individual packages
   or use **Select all candidates** to select the complete available list.
-  **Update selected packages** refreshes
+  **Review selected updates** opens the version review. After approval the agent refreshes
   configured sources, simulates the selected exact versions, applies the
   eligible upgrades and verifies installed versions and dpkg audit.
   If APT requires extra upgrades or new dependencies, the dashboard selects
@@ -64,8 +64,8 @@ After signing in to the dashboard, choose the update action to start it.
   To include upgrades waiting for phased rollout, select **Include updates
   waiting for phased rollout** and approve the displayed package versions.
   The exception applies to that operation. The receipt records it.
-- **Containers → Docker** and **Containers → Compose** list workloads through the
-  agent. Choose **Check for updates** to see the tracked image and candidate
+- **Containers** lists Compose stacks and standalone Docker containers through the
+  agent. Choose **Check all containers for updates** to see the tracked image and candidate
   platform digest. For each candidate, the dashboard checks the update
   requirements through the enrolled agent and shows whether it is ready
   for review or blocked. Docker checks include container settings, networks
@@ -78,9 +78,9 @@ After signing in to the dashboard, choose the update action to start it.
   receipt reports that no Docker health check is configured. Numeric tags stay within the current major
   version. A failed health check can restore the previous image. An image
   rollback cannot reverse a data migration or restore volumes.
-  **Containers → Compose** groups services by stack and checks their images
-  when first opened for the selected server. Use **Check all stacks for updates**
-  to check again. Select services within a stack individually or with
+  **Containers** groups services by stack and checks Compose images when first
+  opened for the selected server. The manual check also covers standalone
+  containers. Select services within a stack individually or with
   **Select all updatable**. If an enrolled project moved,
   **Review project location** verifies its current files and updates the registration. **Review stack update** lists
   the exact images in execution order. The controller verifies the selected
@@ -117,7 +117,7 @@ no maintenance operation is running or unresolved before replacing the
 executable.
 
 After reusing a Host ID for the same server, select **Re-enroll existing
-agent** in **Packages → Host agent**. Confirm the displayed Host ID and
+agent** in **Host agent** in the server header. Confirm the displayed Host ID and
 authorize sudo on the target. The dashboard uses the verified SSH route and
 replaces the old controller key for the same SSH account. An active or
 unresolved agent job blocks re-enrollment. The dashboard verifies the new

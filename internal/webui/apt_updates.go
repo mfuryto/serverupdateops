@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/mfuryto/serverupdateops/internal/agentwire"
@@ -45,8 +47,15 @@ type aptAgentReport struct {
 	AdvisoryFix  bool                     `json:"advisory_fix,omitempty"`
 	FixReview    *aptFixIntent            `json:"fix_review,omitempty"`
 	Requested    []agentwire.APTSelection `json:"requested,omitempty"`
+	RequestID    string                   `json:"request_id,omitempty"`
+	Pending      bool                     `json:"pending,omitempty"`
+	History      []aptActivitySnapshot    `json:"history,omitempty"`
 }
 
+type aptActivitySnapshot struct {
+	State string    `json:"state"`
+	At    time.Time `json:"at"`
+}
 type aptFixIntent struct {
 	Finding app.APTFixRequest `json:"finding"`
 	Check   app.APTFixCheck   `json:"check"`
@@ -80,7 +89,30 @@ func (d *dashboard) recordAgentAPT(ctx context.Context, target app.PlanTarget, c
 
 func (d *dashboard) recordAgentAPTWithVerification(ctx context.Context, target app.PlanTarget, client aptAgentClient, action, command string, input any, requested []agentwire.APTSelection, fix *aptFixIntent, verify func() aptAdvisoryVerification) (aptAgentReport, error) {
 	report := aptAgentReport{Target: target, Action: action, AdvisoryFix: fix != nil, FixReview: fix, Requested: requested}
-	err := client.Call(ctx, command, input, &report.Receipt)
+	var err error
+	if tracked, ok := client.(discovery.AgentClient); ok && action == "apt-upgrade" {
+		err = tracked.CallTracked(ctx, command, input, &report.Receipt, func(id string) error {
+			report.RequestID, report.Pending, report.Finished = id, true, time.Now().UTC()
+			if err := d.saveAPTAgentReport(&report, false); err != nil {
+				if errors.Is(err, errAPTAgentPending) {
+					return err
+				}
+				return errAPTAgentReport
+			}
+			return nil
+		})
+	} else {
+		err = client.Call(ctx, command, input, &report.Receipt)
+	}
+	if errors.Is(err, errAPTAgentReport) || errors.Is(err, errAPTAgentPending) {
+		return aptAgentReport{Target: target}, err
+	}
+	var agentErr discovery.AgentError
+	// Remote failures with a definite result can be displayed immediately.
+	// Lost transport and uncertain launch keep the exact request for status.
+	if err == nil || (errors.As(err, &agentErr) && !uncertainAgentReply(agentErr.Detail)) {
+		report.Pending = false
+	}
 	report.Finished = time.Now().UTC()
 	if err != nil {
 		report.Error = updateError(err)
@@ -98,19 +130,36 @@ func (d *dashboard) recordAgentAPTWithVerification(ctx context.Context, target a
 	if action != "apt-upgrade" {
 		return report, err
 	}
-	saveErr := d.app.StateDir.WithLock(true, func(tx local.Tx) error {
-		file := "agent-apt-" + target.StorageKey() + ".json"
+	if saveErr := d.saveAPTAgentReport(&report, err == nil); err == nil && saveErr != nil {
+		err = errAPTAgentReport
+	}
+	return report, err
+}
+
+func uncertainAgentReply(detail string) bool {
+	return strings.HasPrefix(detail, "Agent launch could not be confirmed") ||
+		strings.HasPrefix(detail, "Agent stopped before recording a result") ||
+		detail == "Agent job was not found" || detail == "The recorded agent job could not be read"
+}
+
+func (d *dashboard) saveAPTAgentReport(report *aptAgentReport, received bool) error {
+	return d.app.StateDir.WithLock(true, func(tx local.Tx) error {
+		file := "agent-apt-" + report.Target.StorageKey() + ".json"
 		previous, readErr := tx.ReadLimit(file, maxAPTAgentReportSize)
 		if readErr == nil {
 			var stored aptAgentReport
 			if err := json.Unmarshal(previous, &stored); err != nil {
 				return err
 			}
-			if stored.Target == target {
+			if stored.Target == report.Target {
+				if stored.Pending && stored.RequestID != report.RequestID {
+					return errAPTAgentPending
+				}
 				if stored.Finished.After(report.Finished) {
 					return nil
 				}
 				report.LastVerified = stored.LastVerified
+				report.History = stored.History
 			}
 		} else if !errors.Is(readErr, os.ErrNotExist) {
 			return readErr
@@ -119,9 +168,14 @@ func (d *dashboard) recordAgentAPTWithVerification(ctx context.Context, target a
 			State    string            `json:"state"`
 			Packages []json.RawMessage `json:"packages"`
 		}
-		if err == nil && json.Unmarshal(report.Receipt, &outcome) == nil && len(outcome.Packages) > 0 &&
+		if received && json.Unmarshal(report.Receipt, &outcome) == nil && len(outcome.Packages) > 0 &&
 			(outcome.State == "verified" || outcome.State == "packages_verified_with_new_failed_services") {
 			report.LastVerified = &aptAgentVerification{report.Finished, report.Receipt}
+		}
+		if !report.Pending {
+			state := aptActivityState(*report)
+			offset := max(0, len(report.History)-31)
+			report.History = append(slices.Clone(report.History[offset:]), aptActivitySnapshot{State: state, At: report.Finished})
 		}
 		data, err := json.Marshal(report)
 		if err != nil {
@@ -129,13 +183,72 @@ func (d *dashboard) recordAgentAPTWithVerification(ctx context.Context, target a
 		}
 		return tx.ReplaceLimit(file, data, maxAPTAgentReportSize)
 	})
-	if err == nil && saveErr != nil {
-		err = errAPTAgentReport
-	}
-	return report, err
 }
 
 var errAPTAgentReport = errors.New("The APT result could not be saved in local history.")
+var errAPTAgentPending = errors.New("An earlier APT update needs reconciliation. Open Activity and check its outcome before starting another update.")
+
+type aptJobInspector interface {
+	JobStatus(context.Context, string) (agentwire.Response, error)
+}
+
+func (d *dashboard) verifyAPTAdvisory(ctx context.Context, finding app.APTFixRequest, observer app.APTFixTransport) aptAdvisoryVerification {
+	result := aptAdvisoryVerification{Advisory: finding.Advisory, Status: "unverified"}
+	verified, err := d.app.CheckAPTFix(ctx, finding, true, observer)
+	if err != nil {
+		return result
+	}
+	result.Status = "still_affected"
+	if verified.Status == "fixed_version_installed" {
+		result.Status, result.Version = verified.Status, verified.Installed
+	}
+	return result
+}
+
+func (d *dashboard) recoverAgentAPT(ctx context.Context, report *aptAgentReport, client aptJobInspector) (agentUpdateResult, error) {
+	result := agentUpdateResult{Target: report.Target, State: "unknown"}
+	reply, err := client.JobStatus(ctx, report.RequestID)
+	if err != nil {
+		return result, err
+	}
+	result.Receipt = reply
+	if reply.State == "running" {
+		result.State, result.Detail = "running", "The agent is still working on the recorded APT request."
+		return result, nil
+	}
+	if reply.State == "failed" && uncertainAgentReply(reply.Detail) {
+		result.Detail = "The agent could not supply a final receipt for the recorded APT request. Its outcome is unresolved."
+		return result, nil
+	}
+	if reply.State != "ok" && reply.State != "failed" {
+		return result, discovery.ErrAgentUnavailable
+	}
+	report.Pending, report.Receipt, report.Error = false, reply.Data, reply.Detail
+	report.Finished = time.Now().UTC()
+	if reader, ok := client.(aptUpdateReader); ok {
+		updates, err := readAPTUpdates(ctx, report.Target, reader)
+		if err == nil {
+			report.Updates, report.CheckError = &updates, ""
+		} else {
+			report.CheckError = updateError(err)
+		}
+	}
+	if concrete, ok := client.(discovery.AgentClient); ok && reply.State == "ok" && report.FixReview != nil {
+		finding := report.FixReview.Finding
+		verification := aptAdvisoryVerification{Advisory: finding.Advisory, Status: "unverified"}
+		if pinned, err := concrete.SSH.PinHostKey(concrete.HostKey); err == nil {
+			if observer, ok := pinned.(app.APTFixTransport); ok {
+				verification = d.verifyAPTAdvisory(ctx, finding, observer)
+			}
+		}
+		report.Advisory = &verification
+	}
+	result.State, result.Detail = aptActivityState(*report), reply.Detail
+	if err := d.saveAPTAgentReport(report, reply.State == "ok"); err != nil {
+		return result, errAPTAgentReport
+	}
+	return result, nil
+}
 
 func (d *dashboard) aptAgentReport(w http.ResponseWriter, r *http.Request) {
 	var target app.PlanTarget

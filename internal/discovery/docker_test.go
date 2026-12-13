@@ -5,11 +5,30 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/mfuryto/serverupdateops/internal/agentwire"
 )
+
+func TestImageProgressOnlyReportsBoundedKnownStages(t *testing.T) {
+	var got []agentwire.ImageStage
+	writer := imageProgressWriter{report: func(stage agentwire.ImageStage) { got = append(got, stage) }}
+	for _, input := range []string{
+		"daemon message\nserverupdateops-image-stage-v1 pull",
+		"ing_image\nserverupdateops-image-stage-v1 fabricated\n",
+		strings.Repeat("x", 4096) + "serverupdateops-image-stage-v1 restoring_image\n",
+		"serverupdateops-image-stage-v1 verifying_image\n",
+	} {
+		if n, err := writer.Write([]byte(input)); err != nil || n != len(input) {
+			t.Fatalf("write progress: %d (%v)", n, err)
+		}
+	}
+	if want := []agentwire.ImageStage{"pulling_image", "verifying_image"}; !slices.Equal(got, want) {
+		t.Fatalf("progress = %v, want %v", got, want)
+	}
+}
 
 func TestDockerUpdateScriptReturnsFixedDiagnostic(t *testing.T) {
 	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", dockerUpdateCommand)

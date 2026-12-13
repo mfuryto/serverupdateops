@@ -2,6 +2,7 @@ package hostagent
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,16 @@ import (
 	"github.com/mfuryto/serverupdateops/internal/agentwire"
 	"github.com/mfuryto/serverupdateops/internal/local"
 )
+
+func TestWorkerStatusRecognizesCollectedUnits(t *testing.T) {
+	exit := errors.New("systemctl exited unsuccessfully")
+	if !workerStopped("LoadState=not-found\nActiveState=inactive\n", exit) ||
+		!workerStopped("LoadState=loaded\nActiveState=failed\n", nil) ||
+		workerStopped("LoadState=loaded\nActiveState=active\n", nil) ||
+		workerStopped("", exit) {
+		t.Fatal("worker status confused an active or unknown unit with a stopped one")
+	}
+}
 
 func TestAgentPersistsAndReloadsTheCompleteAPTSelection(t *testing.T) {
 	store := local.Store(filepath.Join(t.TempDir(), "agent"))

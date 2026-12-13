@@ -9,12 +9,8 @@
 </head>
 <body>
   <header class="top">
-    <span class="brand">ServerUpdateOps</span>
-    <nav id="workspace-nav" class="workspace-nav" aria-label="Workspace" hidden>
-      <button id="show-assessment" type="button" aria-pressed="true">Overview</button>
-      <button id="show-maintenance" type="button" aria-pressed="false">Packages</button>
-      <button id="show-containers" type="button" aria-pressed="false">Containers</button>
-    </nav>
+    <span class="brand"><span class="brand-mark" aria-hidden="true">↯</span>ServerUpdateOps</span>
+    <span id="workspace-label" class="workspace-label" hidden>Local workspace</span>
     <button id="sign-out" class="secondary" type="button" hidden>Sign out</button>
   </header>
 
@@ -33,14 +29,19 @@
 
   <div id="workspace" class="workspace" hidden>
     <aside id="workspace-inventory" class="inventory" aria-labelledby="inventory-title">
+      <nav class="side-nav" aria-label="Workspace">
+        <button id="show-fleet" type="button" aria-pressed="false">Fleet overview</button>
+        <button id="show-activity" type="button" aria-pressed="false">Activity</button>
+      </nav>
       <div class="section-heading">
-        <h2 id="inventory-title">Inventory</h2>
+        <h2 id="inventory-title">Servers</h2>
         <div class="inventory-actions">
           <button id="reload" class="secondary" type="button">Refresh</button>
-          <button id="add-host" class="primary" type="button">Add server</button>
+          <button id="add-host" class="primary" type="button" title="Add server" aria-label="Add server">+</button>
         </div>
       </div>
       <p id="inventory-count" class="muted"></p>
+      <input id="host-filter" type="search" aria-label="Find a server" placeholder="Find a server">
       <ul id="hosts" class="hosts"></ul>
       <template id="host-edit-control">
         <button class="host-edit" type="button" aria-haspopup="dialog">
@@ -58,14 +59,79 @@
     </aside>
 
     <main id="workspace-detail" class="detail">
-      <div id="assessment-page">
-      <div class="detail-header">
-        <div>
-          <h1 id="host-title" tabindex="-1">Host assessment</h1>
-          <p id="host-route" class="muted">Select a registered host from the inventory.</p>
+      <div id="host-header">
+        <div class="detail-header">
+          <div>
+            <h1 id="host-title" tabindex="-1">Server overview</h1>
+            <p id="host-route" class="muted">Select a registered server.</p>
+          </div>
+          <div class="dialog-actions host-actions">
+            <button id="open-host-agent" class="secondary" type="button" aria-haspopup="dialog" aria-controls="host-agent-dialog" aria-describedby="host-agent-button-description" hidden>
+              Host agent
+              <svg id="host-agent-indicator" data-status="not-installed" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <g class="agent-current"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></g>
+                <g class="agent-update"><circle cx="12" cy="12" r="9"/><path d="M12 16V8m-3 3 3-3 3 3"/></g>
+                <g class="agent-unverified"><path d="M12 3 2.8 19h18.4L12 3Z"/><path d="M12 9v3m0 3.5v.2"/></g>
+                <g class="agent-checking"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></g>
+                <g class="agent-unchecked"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1-1 1.7m0 3v.2"/></g>
+                <g class="agent-not-installed"><circle cx="12" cy="12" r="9" stroke-dasharray="2.5 2.5"/><path d="M9 12h6"/></g>
+              </svg>
+            </button>
+            <span id="host-agent-button-description" hidden>Agent not enrolled in this inventory</span>
+            <button id="assess" class="primary" type="button" disabled>Check server</button>
+          </div>
         </div>
-        <div class="action-row host-actions">
-          <button id="assess" class="primary" type="button" disabled>Run assessment</button>
+        <nav id="workspace-nav" class="workspace-nav" aria-label="Workspace" hidden>
+      <button id="show-assessment" type="button" aria-pressed="true">Overview</button>
+      <button id="show-maintenance" type="button" aria-pressed="false">Packages</button>
+      <button id="show-containers" type="button" aria-pressed="false">Containers</button>
+    </nav>
+      </div>
+      <section id="fleet-page" hidden aria-labelledby="fleet-title">
+        <div class="detail-header">
+          <div><h1 id="fleet-title" tabindex="-1">Fleet overview</h1><p class="muted">Latest evidence from registered servers</p></div>
+          <button id="fleet-check" class="primary" type="button">Check all servers</button>
+        </div>
+        <p id="fleet-status" class="notice" role="status" hidden></p>
+        <div id="fleet-counts" class="summary-cards"></div>
+        <section class="panel" aria-label="Server status">
+          <div class="table-scroll" tabindex="0"><table><thead><tr><th scope="col">Server</th><th scope="col">Security fixes</th><th scope="col">Packages</th><th scope="col">Containers</th><th scope="col">Reboot</th><th scope="col">Last check</th></tr></thead><tbody id="fleet-rows"></tbody></table></div>
+        </section>
+        <details class="panel" id="fleet-schedule">
+          <summary>Scheduled checks</summary>
+          <p class="muted">The local dashboard checks APT and configuration while the service is running. Scheduled checks use your OpenSSH configuration.</p>
+          <form id="fleet-schedule-form" class="action-row">
+            <label for="fleet-interval">Check frequency</label>
+            <select id="fleet-interval"><option value="0">Off</option><option value="60">Every hour</option><option value="360">Every 6 hours</option><option value="1440">Every day</option></select>
+            <button type="submit" class="secondary">Save schedule</button>
+            <span id="fleet-schedule-status" role="status"></span>
+          </form>
+        </details>
+      </section>
+      <section id="activity-page" hidden aria-labelledby="activity-title">
+        <div class="detail-header"><div><h1 id="activity-title" tabindex="-1">Activity</h1><p class="muted">Update progress and verification across your servers</p></div><button type="button" id="activity-refresh" class="secondary">Refresh</button></div>
+        <p id="activity-status" class="notice" role="status" hidden></p>
+        <section class="panel" aria-labelledby="running-title"><h2 id="running-title">Active and unresolved</h2><div id="activity-running"></div></section>
+        <section class="panel" aria-labelledby="history-title"><h2 id="history-title">History</h2><div id="activity-history"></div></section>
+      </section>
+      <div id="assessment-page">
+      <div id="host-summary" class="summary-cards"></div>
+      <div class="host-evidence">
+        <div>
+          <section class="panel" aria-labelledby="host-next-title"><h2 id="host-next-title">Needs attention</h2><div id="host-next"></div></section>
+          <section id="host-latest-panel" class="panel" hidden aria-labelledby="host-latest-title">
+            <div class="section-heading"><h2 id="host-latest-title">Latest result</h2><button id="host-open-activity" class="row-link" type="button">Open activity</button></div>
+            <p id="host-latest" class="muted"></p>
+          </section>
+        </div>
+        <div>
+          <section id="host-operation-panel" class="panel" aria-labelledby="host-operation-title" hidden>
+            <h2 id="host-operation-title">Active operation</h2>
+            <button id="host-operation" class="row-link" type="button"></button>
+          </section>
+          <section class="panel" aria-labelledby="host-evidence-title">
+            <h2 id="host-evidence-title">Evidence</h2><div id="host-evidence"></div>
+          </section>
         </div>
       </div>
       <p id="assessment-status" class="notice" role="status" hidden></p>
@@ -92,7 +158,9 @@
           </dl>
           <div id="findings-view" hidden>
             <div class="findings-toolbar">
-              <label for="finding-filter">Filter findings</label>
+              <label for="finding-state">Action</label>
+              <select id="finding-state"><option value="">All findings</option><option value="fix">Fix available</option><option value="action">Needs action</option><option value="coverage">Evidence incomplete</option></select>
+              <label for="finding-filter" class="visually-hidden">Filter findings</label>
               <input id="finding-filter" type="search" placeholder="Package, CVE or priority">
               <span id="visible-findings" class="muted" aria-live="polite"></span>
             </div>
@@ -137,30 +205,18 @@
       <section id="maintenance-page" hidden aria-labelledby="maintenance-title">
         <div class="detail-header">
           <div>
-            <h1 id="maintenance-title" tabindex="-1">Packages</h1>
+            <h2 id="maintenance-title" tabindex="-1">Packages</h2>
             <p id="maintenance-host" class="muted"></p>
           </div>
           <div class="dialog-actions">
-            <button id="open-host-agent" class="secondary" type="button" aria-haspopup="dialog" aria-controls="host-agent-dialog" aria-describedby="host-agent-button-description" hidden>
-              Host agent
-              <svg id="host-agent-indicator" data-status="not-installed" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <g class="agent-current"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></g>
-                <g class="agent-update"><circle cx="12" cy="12" r="9"/><path d="M12 16V8m-3 3 3-3 3 3"/></g>
-                <g class="agent-unverified"><path d="M12 3 2.8 19h18.4L12 3Z"/><path d="M12 9v3m0 3.5v.2"/></g>
-                <g class="agent-checking"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></g>
-                <g class="agent-unchecked"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1-1 1.7m0 3v.2"/></g>
-                <g class="agent-not-installed"><circle cx="12" cy="12" r="9" stroke-dasharray="2.5 2.5"/><path d="M9 12h6"/></g>
-              </svg>
-            </button>
-            <span id="host-agent-button-description" hidden>Agent not enrolled in this inventory</span>
             <button id="open-update-history" class="secondary" type="button" aria-haspopup="dialog" aria-controls="update-history-dialog" disabled>History</button>
           </div>
         </div>
         <nav id="update-workflows" class="update-workflows" aria-label="Package views">
           <button id="open-apt-updates" type="button" data-workflow="apt" data-area="packages" aria-pressed="true">Package updates</button>
           <button id="open-vulnerability-data" type="button" data-workflow="vendor" data-area="packages" aria-pressed="false">Vulnerability data</button>
-          <button id="open-docker-updates" type="button" data-workflow="docker" data-area="containers" aria-pressed="false" hidden>Docker</button>
-          <button id="open-compose-updates" type="button" data-workflow="compose" data-area="containers" aria-pressed="false" hidden>Compose</button>
+          <button id="open-compose-updates" type="button" data-workflow="compose" data-area="containers" aria-pressed="false" hidden>All containers</button>
+          <button id="open-docker-updates" type="button" data-workflow="docker" data-area="containers" aria-pressed="false" hidden>Standalone only</button>
         </nav>
         <nav id="update-views" class="update-views" aria-label="Update steps">
           <button type="button" data-update-view="packages" aria-pressed="true">Available updates</button>
@@ -197,7 +253,7 @@
           <section id="apt-workflow" class="panel">
             <h2>Available package updates</h2>
             <div class="action-row">
-              <button id="agent-apt-upgrade" class="primary" type="button" hidden>Update selected packages</button>
+              <button id="agent-apt-upgrade" class="primary" type="button" hidden>Review selected updates</button>
               <button id="agent-apt-refresh" class="secondary" type="button" hidden>Refresh package lists</button>
               <button id="list-apt-updates" class="secondary" type="button">Check cached package updates</button>
             </div>
@@ -230,7 +286,7 @@
               <input id="apt-updates-filter" type="search" autocomplete="off">
               <div class="table-scroll" tabindex="0" aria-label="Available APT updates">
                 <table>
-                  <thead><tr><th scope="col" id="apt-package-selection" hidden>Select</th><th scope="col">Package</th><th scope="col">Installed</th><th scope="col">Candidate</th><th id="apt-package-action" scope="col">Next step</th></tr></thead>
+                  <thead><tr><th scope="col" id="apt-package-selection" hidden>Select</th><th scope="col">Package</th><th scope="col">Installed</th><th scope="col">Candidate</th><th scope="col">Reason</th><th id="apt-package-action" scope="col">Next step</th></tr></thead>
                   <tbody id="apt-updates-list"></tbody>
                 </table>
               </div>
@@ -286,6 +342,13 @@
                 <tbody id="docker-images-list"></tbody>
               </table>
             </div>
+            <section id="standalone-images-view" class="standalone-images" hidden aria-labelledby="standalone-images-title">
+              <h3 id="standalone-images-title">Standalone containers</h3>
+              <div class="table-scroll" tabindex="0" aria-label="Standalone Docker container images">
+                <table><thead><tr><th scope="col">Container</th><th scope="col">Current image</th><th scope="col">Candidate</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
+                <tbody id="standalone-images-list"></tbody></table>
+              </div>
+            </section>
             <details id="docker-advanced" hidden>
               <summary>Check a different tag or set registry authentication</summary>
               <form id="docker-compare-form" class="operation-form">

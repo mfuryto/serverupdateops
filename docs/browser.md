@@ -72,7 +72,7 @@ Compose project registrations and approval history. Resolve any active or
 uncertain rollout before changing a server's identity or route or deleting it.
 
 Open the server editor with the pencil button and choose **Test SSH** to
-verify the saved connection. Use **Run assessment** in **Overview** to read
+verify the saved connection. Use **Check server** in **Overview** to read
 installed Debian or Ubuntu package versions and the active Linux kernel settings in the
 [configuration profile](configuration-assessment.md). Prepare authentication
 and enroll each SSH host key through a trusted channel as described in the
@@ -112,22 +112,36 @@ Refresh package lists after the administrator enables the relevant source.
 Installation still requires a trusted, fresh APT candidate and approval of
 the exact package version and archive.
 
-Select a server in Inventory. Use **Overview** for SSH checks, findings and
-configuration evidence. Use **Packages** for APT updates and vulnerability
-data, or **Containers** for Docker and Compose. **Check for fix** in a finding
-opens the corresponding package review.
+Select a server from the sidebar. The pencil in its row opens the editor
+with its SSH test, saved credentials and delete action. **Overview** shows
+security findings, evidence freshness and links to package and image
+updates. Filter findings by next action. **Review APT fix** opens the exact
+package and advisory. **Packages** shows current and candidate versions and
+leads to a review of the selected changes. **Containers** groups Compose
+services by stack and lists standalone containers separately.
 
-The **Host agent** button in **Packages** and **Containers** shows whether
-the server's agent matches the binary supplied with this client. Open it and choose **Check
-agent status** to check again. A matching wire protocol alone does not
-identify the installed build. The check uses the authenticated agent
-connection and compares the installed binary checksum with the appropriate
-local binary for the server's CPU. If the builds differ, **Update agent**
-installs the one supplied with this client after you confirm the action.
+**Host agent** in the server header shows its installed build. **Check agent
+status** authenticates the agent and compares the installed executable with
+the client build for the server architecture. **Update agent** installs that
+build after approval.
 
-Last-update summaries and progress stay visible in **Packages** and
-**Containers**. Open **History** to review installed package versions, container and stack receipts,
-or stored rollout records for the selected server.
+**Activity** shows running and unresolved operations, followed by saved
+results. After a browser reload, a controller operation in progress is
+visible again. **Check outcome** looks up the recorded APT request or
+reconciles the selected image rollout. The check never dispatches a new
+update. A host that cannot supply adequate evidence remains unresolved.
+Use **History** in a server's maintenance view for the full saved evidence.
+
+**Fleet overview** shows the latest local assessment of each current
+inventory entry. A dash indicates an unavailable count. The reboot column
+reports the host's reboot marker. Container counts come from an explicit
+**Check all containers for updates** scan and have their own timestamp.
+**Check all servers** reads cached APT data and configuration over the
+registered routes. **Scheduled checks** persist the chosen interval on the
+client. They run while the dashboard service is up, use noninteractive
+system OpenSSH authentication, and yield when maintenance takes priority.
+They read evidence without refreshing APT repositories, installing updates,
+or contacting image registries.
 
 ### Save server passwords in the Linux keyring
 
@@ -199,7 +213,7 @@ mixed-architecture setup and re-enrollment.
 Under **Packages → Package updates**, choose **Refresh package lists** for a
 fresh view or **Check cached package updates** to inspect existing indexes.
 Select packages individually or choose **Select all candidates** to select
-the complete list. Choose **Update selected packages** to start the reviewed
+the complete list. Choose **Review selected updates** to start the reviewed
 selection. When APT requires additional upgrades or new dependencies, the dashboard
 selects the required package group and displays the original package names
 and exact versions. Choose **Review and install package group** to approve
@@ -225,7 +239,7 @@ reporting success. A helper installation does not authorize a package update.
 
 ## Check Docker images
 
-In **Containers → Docker** or **Compose**, choose **Check for
+In **Containers**, choose **Check for
 updates**. Use **Container tools and history → Load inventory only** to list
 containers with no registry comparison. For direct SSH without the host agent,
 choose **Set up Docker access** if the SSH account lacks system socket access.
@@ -268,7 +282,7 @@ Docker Hub uses its official token issuer automatically. With an enrolled
 agent, the candidate's tag, platform and exact digest appear before you
 approve the update. The receipt shows the resulting image and health.
 
-In **Containers → Compose**, choose a stack and select the services to update
+In **Containers**, choose a stack and select the services to update
 individually or use **Select all updatable**. **Review stack update** shows
 the order and exact digests. Later services wait for verification of the
 preceding one. A failure stops the remaining selection. The result shows an

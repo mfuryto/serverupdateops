@@ -60,6 +60,17 @@ func (stage APTStage) Valid() bool {
 	}
 }
 
+type ImageStage string
+
+func (stage ImageStage) Valid() bool {
+	switch stage {
+	case "pulling_image", "replacing_container", "verifying_image", "restoring_image":
+		return true
+	default:
+		return false
+	}
+}
+
 type APTSelection struct {
 	Package       string `json:"package"`
 	Architecture  string `json:"architecture"`
@@ -78,6 +89,8 @@ type APTGroup struct {
 }
 
 var ErrRequest = errors.New("invalid or unauthorized agent request")
+
+const JobInterrupted = "Agent stopped before recording a result. Check the last agent update to reconcile the outcome"
 
 type Request struct {
 	Version int             `json:"version"`

@@ -28,12 +28,13 @@ type composeStackSelection struct {
 }
 
 type composeStackService struct {
-	Container string              `json:"container"`
-	Service   string              `json:"service,omitempty"`
-	Image     string              `json:"image"`
-	State     string              `json:"state"`
-	Detail    string              `json:"detail,omitempty"`
-	Receipt   *app.ComposeRollout `json:"receipt,omitempty"`
+	Container string               `json:"container"`
+	Service   string               `json:"service,omitempty"`
+	Image     string               `json:"image"`
+	State     string               `json:"state"`
+	Stage     agentwire.ImageStage `json:"stage,omitempty"`
+	Detail    string               `json:"detail,omitempty"`
+	Receipt   *app.ComposeRollout  `json:"receipt,omitempty"`
 }
 
 type composeStackResult struct {
@@ -188,7 +189,16 @@ func (d *dashboard) runComposeStack(ctx context.Context, host app.Host, project 
 		service := &result.Services[i]
 		service.State = "applying"
 		report()
-		receipt, err := d.rolloutAgentComposePlan(ctx, digest, client, resolvers[i])
+		transport := client
+		if agent, ok := client.(discovery.AgentClient); ok {
+			agent.ImageProgress = func(stage agentwire.ImageStage) {
+				service.Stage = stage
+				report()
+			}
+			transport = agent
+		}
+		receipt, err := d.rolloutAgentComposePlan(ctx, digest, transport, resolvers[i])
+		service.Stage = ""
 		if receipt.PlanDigest != "" {
 			service.Receipt, service.State = &receipt, receipt.State
 		} else {

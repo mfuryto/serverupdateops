@@ -156,7 +156,10 @@ jq -ceS . "$work/reloaded" >"$work/reloaded-canonical"
 cmp -s "$work/expected" "$work/reloaded-canonical" || exit 1
 # Resolve the exact pinned reference on the same daemon that will run it.
 # Pull uses the SSH account's remote Docker credentials, when needed.
+image_progress() { printf 'serverupdateops-image-stage-v1 %s\n' "$1" >&2 || :; }
+if [ "$operation" = rollback ]; then image_progress restoring_image; fi
 if ! image_metadata=$(docker_local image inspect --format '{{json .}}' -- "$to_ref" 2>/dev/null); then
+    image_progress pulling_image
     docker --host unix:///var/run/docker.sock image pull --quiet "$to_ref" >/dev/null 2>&1
     image_metadata=$(docker_local image inspect --format '{{json .}}' -- "$to_ref")
 fi
@@ -166,7 +169,9 @@ printf '%s\n' "$image_metadata" | jq -e --arg config "$to_config" --arg manifest
 check_time
 check_source
 outcome=applied
+if [ "$operation" = apply ]; then image_progress replacing_container; else image_progress restoring_image; fi
 compose_local --env-file /dev/null -f - up --no-deps --no-build --pull never --wait --wait-timeout 60 -- "$service" <"$work/expected" >/dev/null 2>&1 || outcome=failed
+image_progress verifying_image
 row=$(observe)
 if [ "$outcome" = applied ] && [ "$allow_no_health" = true ] && has_no_health; then
     if check_running_without_health; then

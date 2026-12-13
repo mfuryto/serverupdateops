@@ -49,25 +49,50 @@ type assessmentReport struct {
 	ConfigurationError string                       `json:"configuration_error,omitempty"`
 	Python             *discovery.PythonInventory   `json:"python,omitempty"`
 	PythonError        string                       `json:"python_error,omitempty"`
+	Summary            *fleetEvidence               `json:"summary,omitempty"`
+	SummaryError       string                       `json:"summary_error,omitempty"`
 }
 
 func (d *dashboard) assessment(ctx context.Context, id string) assessmentReport {
 	report := assessmentReport{HostID: id}
+	host, hostErr := d.app.Host(id)
+	evidence := fleetEvidence{HostID: id}
 	packages, err := d.app.AssessIntelligence(ctx, id, "", d.transport)
 	if err != nil {
 		report.PackageError = assessmentError(err)
 	} else {
 		report.Packages = summarizePackages(packages)
+		evidence.Distribution, evidence.Version = packages.Release.Distribution, packages.Release.Version
+		evidence.Advisories = report.Packages.FeedFetchedAt
+		evidence.Coverage = packages.Coverage
+		if packages.Coverage == "package_matches_only" && packages.Freshness == "fresh" {
+			evidence.Findings = &report.Packages.Affected
+			if report.Packages.NeedsReview != 0 || report.Packages.SkippedDefinitions != 0 {
+				evidence.Coverage = "partial"
+			}
+		} else if packages.Coverage == "package_matches_only" {
+			evidence.Coverage = packages.Freshness
+		}
 	}
-	host, hostErr := d.app.Host(id)
-	if lookup, ok := d.transport.(interface {
-		ListAPTUpdates(context.Context, string, string) (discovery.APTUpdatesSnapshot, error)
-	}); ok && hostErr == nil && report.Packages != nil && report.Packages.Affected > 0 {
+	if lookup, ok := d.transport.(aptUpdateReader); ok && hostErr == nil {
 		aptCtx, stop := context.WithTimeout(ctx, 8*time.Second)
 		updates, err := lookup.ListAPTUpdates(aptCtx, host.Destination, host.Bastion)
 		stop()
 		if err == nil && updates.IndexCount != nil && *updates.IndexCount > 0 {
-			attachCachedCandidates(report.Packages, updates.Updates)
+			count := len(updates.Updates)
+			evidence.PackageCount, evidence.Metadata = &count, updates.NewestIndex
+			if report.Packages != nil {
+				attachCachedCandidates(report.Packages, updates.Updates)
+				if evidence.Findings != nil {
+					fixes := 0
+					for _, item := range report.Packages.Findings {
+						if item.Result == "affected" && item.CandidateReachesFix {
+							fixes++
+						}
+					}
+					evidence.Fixes = &fixes
+				}
+			}
 		}
 	}
 	configuration, err := d.app.AssessConfiguration(ctx, id, app.LinuxBaselineProfile, d.transport)
@@ -88,6 +113,28 @@ func (d *dashboard) assessment(ctx context.Context, id string) assessmentReport 
 			} else {
 				report.PythonError = "Python metadata could not be read. Check that Python 3 is available to the SSH account."
 			}
+		}
+	}
+	if inspector, ok := d.transport.(app.Discoverer); ok && hostErr == nil {
+		factsCtx, stop := context.WithTimeout(ctx, 5*time.Second)
+		facts, err := inspector.Discover(factsCtx, host.Destination, host.Bastion)
+		stop()
+		if err == nil {
+			evidence.Architecture, evidence.Reboot = facts.Architecture, &facts.RebootRequiredMarker
+			if evidence.Distribution == "" {
+				evidence.Distribution, evidence.Version = facts.OSID, facts.OSVersion
+			}
+		}
+	}
+	if hostErr == nil {
+		now := time.Now().UTC()
+		evidence.Checked = &now
+		report.Summary = &evidence
+		if err := d.updateFleet(host, func(saved *fleetEvidence) {
+			evidence.Images, evidence.ImagesAt, evidence.ImagesPartial = saved.Images, saved.ImagesAt, saved.ImagesPartial
+			*saved = evidence
+		}); err != nil {
+			report.SummaryError = "The latest evidence could not be saved to Fleet overview."
 		}
 	}
 	return report

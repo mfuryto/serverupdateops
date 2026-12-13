@@ -252,7 +252,9 @@ if [ "$operation" = plan ]; then
 fi
 [ "$(date +%s)" -lt "$expires" ]
 stage=image
+image_progress() { printf 'serverupdateops-image-stage-v1 %s\n' "$1" >&2 || :; }
 if ! candidate_metadata=$(docker_local image inspect --format '{{json .}}' -- "$image" 2>/dev/null); then
+  image_progress pulling_image
   docker --host unix:///var/run/docker.sock image pull --quiet "$image" >/dev/null 2>&1
   candidate_metadata=$(docker_local image inspect --format '{{json .}}' -- "$image")
 fi
@@ -261,6 +263,7 @@ printf '%s\n' "$candidate_metadata" | jq -e --arg config "$config" --arg manifes
 ' >/dev/null
 check_original
 stage=replacement
+image_progress replacing_container
 ! inspect "$previous" >/dev/null 2>&1
 ! inspect "$candidate" >/dev/null 2>&1
 # Create while the original is still active. Docker fills defaults from the
@@ -298,12 +301,13 @@ if docker_local container stop -- "$old_id" >/dev/null &&
    docker_local container rename "$old_id" "$previous" >/dev/null &&
    docker_local container rename "$new_id" "$name" >/dev/null &&
    docker_local container start -- "$new_id" >/dev/null &&
-   wait_ready "$new_id" "$allow_no_health" && check_active_settings "$new_id"; then
+   image_progress verifying_image && wait_ready "$new_id" "$allow_no_health" && check_active_settings "$new_id"; then
   emit applied
   exit
 fi
 # Restore the retained original if the target names can be recovered safely.
 stage=restore
+image_progress restoring_image
 active=$(inspect "$name" 2>/dev/null | jq -r '.Id // ""')
 if [ "$active" = "$new_id" ]; then
   docker_local container stop -- "$new_id" >/dev/null

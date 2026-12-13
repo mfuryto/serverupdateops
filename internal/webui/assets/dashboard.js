@@ -1,6 +1,6 @@
 "use strict";
 
-import { initializeMaintenance } from "/maintenance.js";
+import { initializeMaintenance, describeImageStage } from "/maintenance.js";
 
 (() => {
   const byID = (id) => document.getElementById(id);
@@ -26,6 +26,12 @@ import { initializeMaintenance } from "/maintenance.js";
   let currentFreshness;
   let currentAPTCandidates = false;
   let busy = false;
+  let view = "overview";
+  let fleet = {hosts: []};
+  let activity = {entries: []};
+  let activityTimer;
+  let activityLoading = false;
+  const reports = new Map();
   const maintenance = initializeMaintenance(request, (report) => {
     if (report.host_id === selected?.id) {
       byID("show-assessment").click();
@@ -144,7 +150,9 @@ import { initializeMaintenance } from "/maintenance.js";
     const scrollTop = inventory.scrollTop;
     const editControl = byID("host-edit-control").content.firstElementChild;
     list.replaceChildren();
+    const filter = byID("host-filter").value.trim().toLowerCase();
     for (const host of hosts) {
+      if (filter && ![host.id, route(host)].some((value) => value.toLowerCase().includes(filter))) continue;
       const item = document.createElement("li");
       const active = selected?.id === host.id;
       item.classList.toggle("selected", active);
@@ -158,12 +166,14 @@ import { initializeMaintenance } from "/maintenance.js";
       name.className = "host-name";
       destination.className = "host-destination";
       name.textContent = host.id;
-      destination.textContent = route(host);
+      const evidence = fleet.hosts.find((item) => item.host_id === host.id);
+      destination.textContent = platform(evidence) || route(host);
       button.append(name, destination);
       button.addEventListener("click", () => {
-        if (active) return;
+        if (active && isHostView(view)) return;
         selectHost(host);
-        list.querySelector('.host-select[aria-pressed="true"]').focus({preventScroll: true});
+        if (!isHostView(view)) setWorkspaceArea("overview");
+        list.querySelector('.host-select[aria-pressed="true"]')?.focus({preventScroll: true});
       });
       const edit = editControl.cloneNode(true);
       edit.disabled = busy;
@@ -192,12 +202,16 @@ import { initializeMaintenance } from "/maintenance.js";
     notice("assessment-status", "");
     show("empty-report", Boolean(host));
     show("report", false);
+    const report = host && reports.get(routeKey(host));
+    if (report) drawReport(report);
+    drawHostOverview();
     drawInventory();
   }
 
   function setBusy(value) {
     busy = value;
     byID("reload").disabled = busy;
+    byID("fleet-check").disabled = busy || !hosts.length;
     byID("add-host").disabled = busy;
     byID("assess").disabled = busy || !selected;
     byID("delete-host").disabled = busy;
@@ -209,6 +223,9 @@ import { initializeMaintenance } from "/maintenance.js";
 
   async function reloadInventory() {
     const inventory = await request("/api/inventory");
+    for (const host of hosts) {
+      if (!inventory.hosts.some((entry) => routeKey(entry) === routeKey(host))) invalidateEvidence(host);
+    }
     hosts = inventory.hosts;
     savedPasswords = inventory.saved_passwords || {};
     text("client-build", inventory.client_build || "");
@@ -216,6 +233,11 @@ import { initializeMaintenance } from "/maintenance.js";
     show("open-client-update", Boolean(inventory.client_update));
     show("remember-sign-in-choice", inventory.remember_sign_in);
     selectHost(hosts.find((host) => host.id === selected?.id) || hosts[0] || null);
+  }
+
+  function invalidateEvidence(host) {
+    reports.delete(routeKey(host));
+    fleet.hosts = fleet.hosts.filter((entry) => entry.host_id !== host.id);
   }
 
   let approvedClientVersion = "";
@@ -276,7 +298,16 @@ import { initializeMaintenance } from "/maintenance.js";
     show("workspace", true);
     show("workspace-nav", true);
     show("sign-out", true);
-    focusViewTitle("host-title");
+    show("workspace-label", true);
+    const initial = location.hash.slice(1);
+    if (initial === "activity" || initial === "fleet") openGlobal(initial);
+    else if (initial === "packages" || initial === "containers") openMaintenance(true, initial);
+    else {
+      setWorkspaceArea("overview");
+      focusViewTitle("host-title");
+    }
+    loadFleet();
+    loadActivity();
   }
 
   function browserStorage(action, value) {
@@ -538,6 +569,7 @@ import { initializeMaintenance } from "/maintenance.js";
         ? await request("/api/inventory/hosts/edit", {before: previousHost, after: entry})
         : await request("/api/inventory/hosts", entry);
       if (previousHost && routeKey(previousHost) !== routeKey(added)) {
+        invalidateEvidence(previousHost);
         delete savedPasswords[previousHost.id];
         remembered.delete(routeKey(previousHost));
       }
@@ -545,6 +577,7 @@ import { initializeMaintenance } from "/maintenance.js";
         .sort((left, right) => left.id.localeCompare(right.id));
       dialog.close();
       if (!previousHost || selected?.id === previousHost.id) selectHost(added);
+      await loadFleet();
       notice("inventory-action-status", previousHost ? "Changes saved." : "Server added.");
       byID("host-title").focus();
     } catch (error) {
@@ -593,12 +626,14 @@ import { initializeMaintenance } from "/maintenance.js";
     try {
       await request("/api/inventory/hosts/delete", {before: hostToDelete, confirm});
       hosts = hosts.filter((host) => host.id !== hostToDelete.id);
+      invalidateEvidence(hostToDelete);
       remembered.delete(routeKey(hostToDelete));
       delete savedPasswords[hostToDelete.id];
         deleteDialog.close();
       dialog.close();
       if (selected?.id === hostToDelete.id) selectHost(hosts[0] || null);
       notice("inventory-action-status", hostToDelete.id + " was removed from the local inventory.");
+      await loadFleet();
       removed = true;
     } catch (error) {
       notice("delete-host-status", error.message);
@@ -619,12 +654,13 @@ import { initializeMaintenance } from "/maintenance.js";
     show("empty-report", false);
     try {
       const report = await request("/api/assessment", { host_id: selected.id });
-      notice("assessment-status", "");
+      notice("assessment-status", report.summary_error || "");
       drawReport(report);
+      await loadFleet();
     } catch (error) {
       notice("assessment-status", error.message);
     } finally {
-      byID("assess").textContent = "Run assessment";
+      byID("assess").textContent = "Check server";
       setBusy(false);
     }
   });
@@ -634,14 +670,34 @@ import { initializeMaintenance } from "/maintenance.js";
     byID(id).focus({preventScroll: true});
   }
 
-  function setWorkspaceArea(area) {
-    const overview = area === "overview";
-    show("assessment-page", overview);
-    show("maintenance-page", !overview);
-    byID("show-assessment").setAttribute("aria-pressed", String(overview));
-    byID("show-maintenance").setAttribute("aria-pressed", String(area === "packages"));
-    byID("show-containers").setAttribute("aria-pressed", String(area === "containers"));
+  function isHostView(area) {
+    return area === "overview" || area === "packages" || area === "containers";
   }
+
+  function setWorkspaceArea(area) {
+    view = area;
+    show("host-header", isHostView(area));
+    show("assessment-page", area === "overview");
+    show("maintenance-page", area === "packages" || area === "containers");
+    show("fleet-page", area === "fleet");
+    show("activity-page", area === "activity");
+    for (const [id, target] of [["show-assessment", "overview"], ["show-maintenance", "packages"],
+      ["show-containers", "containers"], ["show-fleet", "fleet"], ["show-activity", "activity"]]) {
+      byID(id).setAttribute("aria-pressed", String(area === target));
+    }
+    if (location.hash.slice(1) !== area) history.replaceState(null, "", "#" + area);
+  }
+
+  function openGlobal(area) {
+    setWorkspaceArea(area);
+    focusViewTitle(area + "-title");
+    if (area === "fleet") loadFleet();
+    else loadActivity();
+  }
+
+  byID("show-fleet").addEventListener("click", () => openGlobal("fleet"));
+  byID("show-activity").addEventListener("click", () => openGlobal("activity"));
+  byID("host-filter").addEventListener("input", drawInventory);
 
   function openMaintenance(resume, area = "packages") {
     setWorkspaceArea(area);
@@ -655,6 +711,7 @@ import { initializeMaintenance } from "/maintenance.js";
   byID("show-assessment").addEventListener("click", () => {
     setWorkspaceArea("overview");
     focusViewTitle("host-title");
+    loadActivity();
   });
 
   function cell(row, value) {
@@ -672,10 +729,16 @@ import { initializeMaintenance } from "/maintenance.js";
     cell(row, "").append(badge);
   }
 
+  function findingAction(item) {
+    if (item.result === "unknown" || currentFreshness !== "fresh") return "coverage";
+    return item.candidate_reaches_fix ? "fix" : "action";
+  }
+
   function drawFindings() {
+    const status = byID("finding-state").value;
     const filter = byID("finding-filter").value.trim().toLowerCase();
-    const visible = current.filter((item) => [item.package, item.advisory, item.priority]
-      .some((value) => value.toLowerCase().includes(filter)));
+    const visible = current.filter((item) => (!status || findingAction(item) === status) &&
+      [item.package, item.advisory, item.priority].some((value) => value.toLowerCase().includes(filter)));
     const rows = document.createDocumentFragment();
     for (const item of visible) {
       const row = document.createElement("tr");
@@ -690,13 +753,24 @@ import { initializeMaintenance } from "/maintenance.js";
         source.textContent = "Ubuntu Pro (ESM)";
         fix.append(source);
       }
-      const evidence = cell(row, item.result === "unknown" ? "Unknown" : "Affected");
+      const action = findingAction(item);
+      const evidence = cell(row, "");
+      const state = document.createElement("span");
+      state.className = "pill";
+      state.dataset.priority = action === "fix" ? "high" : "review";
+      state.textContent = {fix: "Fix available", action: "Needs action", coverage: "Evidence incomplete"}[action];
+      evidence.append(state);
       if (currentAPTCandidates && item.result === "affected") {
         const candidate = document.createElement("small");
         candidate.textContent = item.apt_candidate
           ? "Cached APT candidate " + item.apt_candidate + (item.candidate_reaches_fix ? " reaches the vendor fix" : "")
           : "No newer package in the cached APT indexes";
         evidence.append(candidate);
+      }
+      if (item.ubuntu_esm && !item.candidate_reaches_fix) {
+        const source = document.createElement("small");
+        source.textContent = "Verify the required Ubuntu Pro service and refresh APT metadata.";
+        evidence.append(source);
       }
       if (item.result === "affected" && item.fixed && currentFreshness === "fresh") {
         const button = document.createElement("button");
@@ -721,6 +795,7 @@ import { initializeMaintenance } from "/maintenance.js";
   }
 
   byID("finding-filter").addEventListener("input", drawFindings);
+  byID("finding-state").addEventListener("change", drawFindings);
   byID("fetch-assessment-vendor").addEventListener("click", () => {
     if (busy || !selected) return;
     openMaintenance(false);
@@ -728,7 +803,9 @@ import { initializeMaintenance } from "/maintenance.js";
   });
 
   function drawReport(report) {
+    if (selected?.id === report.host_id) reports.set(routeKey(selected), report);
     const packages = report.packages;
+    maintenance.setPackageFindings(packages);
     const covered = packages?.coverage === "package_matches_only";
     const evidence = packages ? [packages.release.distribution, packages.release.version, packages.release.codename,
       packages.release.status ? label(packages.release.status) : "", "Observed " + timestamp(packages.observed_at)]
@@ -762,6 +839,7 @@ import { initializeMaintenance } from "/maintenance.js";
     currentFreshness = packages?.freshness;
     currentAPTCandidates = Boolean(packages?.apt_candidates_observed);
     byID("finding-filter").value = "";
+    byID("finding-state").value = "";
     drawFindings();
     show("findings-view", current.length > 0);
     const total = (packages?.affected || 0) + (packages?.needs_review || 0);
@@ -802,8 +880,267 @@ import { initializeMaintenance } from "/maintenance.js";
       checks.append(row);
     }
     byID("configuration").replaceChildren(checks);
+    show("empty-report", false);
     show("report", true);
+    drawHostOverview();
   }
+
+  function node(tag, value, className) {
+    const result = document.createElement(tag);
+    result.textContent = value;
+    if (className) result.className = className;
+    return result;
+  }
+
+  function platform(evidence) {
+    if (!evidence?.distribution || evidence.distribution === "unknown") return "";
+    return [label(evidence.distribution), evidence.version, evidence.architecture].filter(Boolean).join(" ");
+  }
+
+  function summaryCards(id, values) {
+    const cards = values.map(([title, value, detail]) => {
+      const card = node("div", "", "summary-card");
+      card.append(node("span", title), node("strong", value ?? "—", title.includes("security") && value > 0 ? "attention" : ""));
+      if (detail) card.append(node("span", detail));
+      return card;
+    });
+    byID(id).replaceChildren(...cards);
+  }
+
+  function link(name, act) {
+    const button = node("button", name, "row-link");
+    button.type = "button";
+    button.addEventListener("click", act);
+    return button;
+  }
+
+  function drawHostOverview() {
+    show("host-summary", Boolean(selected));
+    show("host-evidence-title", Boolean(selected));
+    if (!selected) {
+      byID("host-summary").replaceChildren();
+      byID("host-next").replaceChildren(node("p", "Select a server to view its evidence."));
+      byID("host-evidence").replaceChildren();
+      drawHostOperation();
+      return;
+    }
+    const cached = fleet.hosts.find((entry) => entry.host_id === selected.id);
+    const local = reports.get(routeKey(selected))?.summary;
+    const evidence = local?.checked_at > (cached?.checked_at || "") ? local : cached || local || {};
+    text("host-route", [platform(evidence), route(selected), selected.environment].filter(Boolean).join(" · "));
+    summaryCards("host-summary", [
+      ["Actionable security findings", evidence.fixes, evidence.coverage === "partial" ? "Partial evidence" : ""],
+      ["APT updates", evidence.package_count],
+      ["Container updates", evidence.image_updates, evidence.images_partial ? "Partial check" : ""],
+      ["Reboot marker", evidence.reboot_marker == null ? null : evidence.reboot_marker ? "Present" : "Absent"],
+    ]);
+    const attention = [];
+    if (evidence.fixes > 0) attention.push(link(evidence.fixes + " security findings with an APT candidate", () => {
+      if (current.length) {
+        byID("finding-state").value = "fix";
+        drawFindings();
+        byID("findings-title").scrollIntoView({block: "nearest"});
+      } else {
+        byID("assess").click();
+      }
+    }));
+    const otherFindings = (evidence.findings || 0) - (evidence.fixes || 0);
+    if (otherFindings > 0) attention.push(link(otherFindings + " affected matches to review", () => {
+      if (current.length) {
+        byID("finding-state").value = "action";
+        drawFindings();
+        byID("findings-title").scrollIntoView({block: "nearest"});
+      } else {
+        byID("assess").click();
+      }
+    }));
+    if (evidence.package_count > 0) attention.push(link(evidence.package_count + " available package updates", () => openMaintenance(true)));
+    if (evidence.image_updates > 0) attention.push(link(evidence.image_updates + " available container updates", () => openMaintenance(true, "containers")));
+    byID("host-next").replaceChildren(...(attention.length ? attention.map((button) => {
+      const row = node("p", "");
+      row.append(button);
+      return row;
+    }) : [node("p", evidence.checked_at ? "Review the latest evidence and its coverage below." : "Check this server to identify available fixes.", "muted")]));
+    const evidenceRows = [
+      ["Server check", evidence.checked_at],
+      ["APT metadata", evidence.metadata_at],
+      ["Advisory data", evidence.advisories_at],
+      ["Container check", evidence.images_at],
+    ].map(([title, at]) => node("p", title + " · " + (at ? timestamp(at) : "Not checked"), "muted"));
+    byID("host-evidence").replaceChildren(...evidenceRows);
+    drawHostOperation();
+  }
+
+  function drawHostOperation() {
+    const operation = activity.operation;
+    const running = selected && operation?.running && operationTarget(operation) === selected.id;
+    show("host-operation-panel", Boolean(running));
+    if (running) text("host-operation", runningDescription(operation));
+    const latest = selected && activity.entries.find((item) => item.host_id === selected.id && !item.historical &&
+      item.state !== "dispatching" && item.state !== "unknown");
+    show("host-latest-panel", Boolean(latest));
+    if (latest) text("host-latest", latest.workload + " · " + label(latest.state) + " · " + timestamp(latest.at));
+  }
+
+  byID("host-operation").addEventListener("click", () => openGlobal("activity"));
+  byID("host-open-activity").addEventListener("click", () => openGlobal("activity"));
+
+  function drawFleet() {
+    const items = new Map(fleet.hosts.map((entry) => [entry.host_id, entry]));
+    const rows = hosts.map((host) => {
+      const data = items.get(host.id) || {};
+      const row = node("tr", "");
+      const name = cell(row, "");
+      name.append(link(host.id, () => {
+        selectHost(host);
+        setWorkspaceArea("overview");
+        focusViewTitle("host-title");
+      }));
+      if (platform(data)) name.append(node("small", platform(data)));
+      cell(row, data.fixes ?? "—");
+      cell(row, data.package_count ?? "—");
+      cell(row, data.image_updates == null ? "—" : data.image_updates + (data.images_partial ? " · partial" : ""));
+      cell(row, data.reboot_marker == null ? "Unknown" : data.reboot_marker ? "Marker present" : "Marker absent");
+      const check = cell(row, data.checked_at ? timestamp(data.checked_at) : "Not checked");
+      if (data.checked_at && data.coverage !== "package_matches_only") check.append(node("small", "Advisory coverage incomplete"));
+      return row;
+    });
+    byID("fleet-rows").replaceChildren(...rows);
+    summaryCards("fleet-counts", [
+      ["Registered servers", hosts.length],
+      ["Servers with security fixes", fleet.hosts.filter((item) => item.fixes > 0).length],
+      ["Servers with a reboot marker", fleet.hosts.filter((item) => item.reboot_marker).length],
+      ["Incomplete advisory coverage", hosts.filter((host) => items.get(host.id)?.coverage !== "package_matches_only").length],
+    ]);
+    if (fleet.schedule) byID("fleet-interval").value = String(fleet.schedule.minutes);
+    byID("fleet-check").disabled = busy || !hosts.length;
+  }
+
+  async function loadFleet() {
+    try {
+      fleet = await request("/api/fleet");
+      drawFleet();
+      drawInventory();
+      drawHostOverview();
+    } catch (error) {
+      notice("fleet-status", error.message);
+    }
+  }
+
+  byID("fleet-check").addEventListener("click", async () => {
+    if (busy) return;
+    setBusy(true);
+    let failures = 0;
+    try {
+      for (const host of hosts.slice()) {
+        notice("fleet-status", "Checking " + host.id + "…");
+        try {
+          const report = await request("/api/assessment", {host_id: host.id}, [host.id]);
+          if (report.summary_error || (!report.packages && !report.configuration)) failures++;
+          reports.set(routeKey(host), report);
+        } catch {
+          failures++;
+        }
+      }
+      if (selected && reports.has(routeKey(selected))) drawReport(reports.get(routeKey(selected)));
+      await loadFleet();
+      notice("fleet-status", failures ? failures + " server checks returned incomplete evidence." : "Fleet check complete.");
+    } finally {
+      setBusy(false);
+    }
+  });
+
+  byID("fleet-schedule-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    try {
+      fleet.schedule = await request("/api/fleet/schedule", {minutes: Number(byID("fleet-interval").value)});
+      text("fleet-schedule-status", fleet.schedule.minutes ? "Scheduled checks enabled." : "Scheduled checks disabled.");
+    } catch (error) {
+      text("fleet-schedule-status", error.message);
+    }
+  });
+
+  const operationTarget = (job) => (job.image_progress || job.apt_progress || job.compose_progress)?.target?.host_id;
+  function runningDescription(job) {
+    const stage = job.image_progress?.stage || job.apt_progress?.stage;
+    return describeImageStage(stage) || ({
+      connecting: "Connecting to the server", checking: "Checking the approved update",
+      planning: "Verifying the rollout plan", starting: "Starting the approved rollout",
+      refreshing: "Refreshing APT metadata", simulating: "Simulating package changes",
+      installing: "Installing packages", verifying: "Verifying the result",
+      running: "Waiting for host verification", agent_running: "Waiting for the host agent",
+      reloading: "Reloading inventory", reassessing: "Rechecking the advisory",
+    })[stage] || (job.compose_progress ? "Updating and verifying selected services" : "Operation in progress");
+  }
+
+  function activityRow(name, detail, button) {
+    const row = node("div", "", "activity-row");
+    const copy = node("div", "");
+    copy.append(node("strong", name), node("small", detail));
+    row.append(copy);
+    if (button) row.append(button);
+    return row;
+  }
+
+  function drawActivity() {
+    const active = [];
+    const historyRows = [];
+    const job = activity.operation;
+    if (job?.running) {
+      const elapsed = job.started_at ? Math.max(0, Math.floor((Date.now() - Date.parse(job.started_at)) / 1000)) : 0;
+      const workload = job.image_progress?.workload || job.compose_progress?.project;
+      const services = job.compose_progress?.services?.map((item) => item.service &&
+        item.service + " · " + (describeImageStage(item.stage) || item.state.replaceAll("_", " "))).filter(Boolean).join(" · ");
+      active.push(activityRow([operationTarget(job), workload].filter(Boolean).join(" · ") || "Local operation",
+        runningDescription(job) + (services ? " · " + services : "") + (elapsed ? " · " + elapsed + "s elapsed" : "")));
+    }
+    for (const item of activity.entries) {
+      const unresolved = item.state === "dispatching" || item.state === "unknown";
+      if (job?.running && unresolved && item.host_id === operationTarget(job)) continue;
+      const target = hosts.find((host) => host.id === item.host_id);
+      const supported = item.kind === "apt" || item.reference;
+      const check = unresolved && !item.historical && target && supported ? link("Check outcome", async () => {
+        selectHost(target);
+        try {
+          const result = await maintenance.recoverActivity(item.kind, item.reference);
+          notice("activity-status", result?.error || result?.result?.detail ||
+            (result?.result?.state ? "Outcome checked · " + label(result.result.state) : "Check could not finish."));
+        } catch (error) {
+          notice("activity-status", error.message);
+        }
+        loadActivity();
+      }) : undefined;
+      if (check) check.dataset.activityKey = [item.kind, item.host_id, item.reference || ""].join("/");
+      const state = unresolved ? "Outcome unverified" : label(item.state);
+      const row = activityRow(item.host_id + " · " + item.workload,
+        state + " · " + timestamp(item.at) + (item.historical ? " · Saved rollout" : ""), check);
+      (unresolved ? active : historyRows).push(row);
+    }
+    const focus = document.activeElement?.dataset.activityKey;
+    byID("activity-running").replaceChildren(...(active.length ? active : [node("p", "No active or unresolved updates.", "muted")]));
+    byID("activity-history").replaceChildren(...(historyRows.length ? historyRows : [node("p", "No recorded updates.", "muted")]));
+    if (focus) [...byID("activity-running").querySelectorAll("button")].find((button) => button.dataset.activityKey === focus)?.focus({preventScroll: true});
+    drawHostOperation();
+  }
+
+  async function loadActivity() {
+    if (activityLoading) return;
+    activityLoading = true;
+    clearTimeout(activityTimer);
+    try {
+      activity = await request("/api/maintenance/activity");
+      drawActivity();
+    } catch (error) {
+      if (view === "activity") notice("activity-status", error.message);
+    } finally {
+      activityLoading = false;
+    }
+    if (view === "activity" || view === "overview") {
+      activityTimer = setTimeout(loadActivity, activity.operation?.running ? 1600 : 6000);
+    }
+  }
+
+  byID("activity-refresh").addEventListener("click", loadActivity);
 
   code = browserStorage("get") || "";
   if (code) {

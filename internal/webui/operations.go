@@ -29,6 +29,7 @@ type operation struct {
 	ID        uint64                `json:"id"`
 	Action    string                `json:"action"`
 	Running   bool                  `json:"running"`
+	Started   time.Time             `json:"started_at"`
 	Result    any                   `json:"result,omitempty"`
 	Error     string                `json:"error,omitempty"`
 	ErrorCode string                `json:"error_code,omitempty"`
@@ -116,7 +117,7 @@ func (d *dashboard) submit(w http.ResponseWriter, action string, run updateActio
 		return
 	}
 	d.operations.mu.Lock()
-	job := operation{ID: d.operations.last.ID + 1, Action: action, Running: true}
+	job := operation{ID: d.operations.last.ID + 1, Action: action, Running: true, Started: time.Now().UTC()}
 	done := make(chan struct{})
 	d.operations.last, d.operations.done = job, done
 	d.operations.mu.Unlock()
@@ -127,7 +128,7 @@ func (d *dashboard) submit(w http.ResponseWriter, action string, run updateActio
 		// the transport; the application owns durable reconciliation.
 		ctx, cancel := context.WithTimeout(d.ctx, 40*time.Minute)
 		defer cancel()
-		started := time.Now().UTC()
+		started := job.Started
 		ctx = context.WithValue(ctx, aptProgressKey{}, func(target app.PlanTarget, stage string) {
 			d.operations.mu.Lock()
 			defer d.operations.mu.Unlock()
@@ -172,7 +173,7 @@ func (d *dashboard) submit(w http.ResponseWriter, action string, run updateActio
 
 func (d *dashboard) maintenance(w http.ResponseWriter, r *http.Request, action string, sameOrigin bool) {
 	switch action {
-	case "operation", "history", "projects", "docker-history", "agents":
+	case "operation", "history", "projects", "docker-history", "agents", "activity":
 		if acceptMethod(w, r, http.MethodGet) && d.authorize(w, r) {
 			d.maintenanceStatus(w, action)
 		}
@@ -255,6 +256,8 @@ func (d *dashboard) maintenanceStatus(w http.ResponseWriter, action string) {
 		writeJSON(w, ready)
 	case "operation":
 		writeJSON(w, d.operations.current())
+	case "activity":
+		d.activity(w)
 	case "docker-history":
 		records, err := d.app.DockerUpdates()
 		if err != nil {
@@ -646,6 +649,7 @@ var updateErrors = []error{
 	discovery.ErrAgentCompanion,
 	app.ErrAgentNotEnrolled,
 	errAPTAgentReport,
+	errAPTAgentPending,
 	errAgentDependencyProtocol,
 	errAPTDependencyReview,
 	errAgentSelectionProtocol,

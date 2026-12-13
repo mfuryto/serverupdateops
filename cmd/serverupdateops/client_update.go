@@ -54,6 +54,9 @@ func newClientUpdater(state local.Store) *webui.ClientUpdate {
 		Status: func() webui.ClientUpdateStatus {
 			return currentClientUpdate(state)
 		},
+		StartAgentBatch: func(status webui.ClientUpdateStatus) error {
+			return saveClientUpdate(state, status)
+		},
 		SaveAgentBatch: func(previous string, batch *webui.ClientAgentBatch) error {
 			return saveClientAgentBatch(state, previous, batch)
 		},

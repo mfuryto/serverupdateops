@@ -36,19 +36,20 @@ type readOnlyTransport interface {
 }
 
 type dashboard struct {
-	app          app.App
-	transport    readOnlyTransport
-	host         string
-	sessionStore local.Store
-	agentCheck   sync.Mutex
-	keyring      credentialKeyring
-	code         string
-	running      chan struct{}
-	operations   operations
-	ctx          context.Context
-	vendorFetch  func(context.Context, string, string) (app.VendorIntelligenceStatus, error)
-	registryFor  func(string) registry.Resolver
-	clientUpdate *ClientUpdate
+	app             app.App
+	transport       readOnlyTransport
+	host            string
+	sessionStore    local.Store
+	agentCheck      sync.Mutex
+	keyring         credentialKeyring
+	code            string
+	running         chan struct{}
+	operations      operations
+	ctx             context.Context
+	vendorFetch     func(context.Context, string, string) (app.VendorIntelligenceStatus, error)
+	registryFor     func(string) registry.Resolver
+	clientUpdate    *ClientUpdate
+	clientAgentWake chan struct{}
 }
 
 // Serve listens on loopback. A managed-service publisher stores credentials
@@ -64,9 +65,10 @@ func Serve(ctx context.Context, a app.App, transport readOnlyTransport, output i
 		app: a, transport: transport, host: listener.Addr().String(), keyring: desktopKeyring{},
 		code:    randomToken(),
 		running: make(chan struct{}, 1), ctx: ctx,
-		clientUpdate: updater,
-		vendorFetch:  a.FetchVendorIntelligence,
-		registryFor:  func(origin string) registry.Resolver { return registry.Client{TokenOrigin: origin} },
+		clientUpdate:    updater,
+		clientAgentWake: make(chan struct{}, 1),
+		vendorFetch:     a.FetchVendorIntelligence,
+		registryFor:     func(origin string) registry.Resolver { return registry.Client{TokenOrigin: origin} },
 	}
 	server := &http.Server{
 		Handler:           d,
@@ -94,7 +96,14 @@ func Serve(ctx context.Context, a app.App, transport readOnlyTransport, output i
 	agentUpdatesDone := make(chan struct{})
 	go func() {
 		defer close(agentUpdatesDone)
-		d.resumeClientAgentBatch(ctx)
+		for {
+			d.resumeClientAgentBatch(ctx)
+			select {
+			case <-ctx.Done():
+				return
+			case <-d.clientAgentWake:
+			}
+		}
 	}()
 	stop := context.AfterFunc(ctx, func() { _ = server.Close() })
 	defer stop()

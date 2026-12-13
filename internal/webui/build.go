@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-const sourceVersion = "v1.3.0"
+const sourceVersion = "v1.4.0"
 
 // Release and branch builds set these through the Go linker.
 var releaseVersion string

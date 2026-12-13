@@ -23,12 +23,13 @@ type ClientUpdateStatus struct {
 }
 
 type ClientUpdate struct {
-	Check          func(context.Context) (ClientRelease, error)
-	Start          func(context.Context, string, *ClientAgentBatch) error
-	Status         func() ClientUpdateStatus
-	CheckBranch    func(context.Context, string) (ClientRelease, error)
-	StartBranch    func(context.Context, string, string, *ClientAgentBatch) error
-	SaveAgentBatch func(previous string, batch *ClientAgentBatch) error
+	Check           func(context.Context) (ClientRelease, error)
+	Start           func(context.Context, string, *ClientAgentBatch) error
+	Status          func() ClientUpdateStatus
+	CheckBranch     func(context.Context, string) (ClientRelease, error)
+	StartBranch     func(context.Context, string, string, *ClientAgentBatch) error
+	StartAgentBatch func(ClientUpdateStatus) error
+	SaveAgentBatch  func(previous string, batch *ClientAgentBatch) error
 }
 
 func (d *dashboard) clientUpdateRequest(w http.ResponseWriter, r *http.Request, sameOrigin bool) {
@@ -53,8 +54,13 @@ func (d *dashboard) clientUpdateRequest(w http.ResponseWriter, r *http.Request, 
 		Version       string `json:"approve_version,omitempty"`
 		Channel       string `json:"channel,omitempty"`
 		ApproveAgents string `json:"approve_agents,omitempty"`
+		AgentsOnly    bool   `json:"agents_only,omitempty"`
 	}
 	if !readJSON(w, r, 256, &input) {
+		return
+	}
+	if input.AgentsOnly {
+		d.clientAgentsOnly(w, input.Channel, input.Version, input.ApproveAgents)
 		return
 	}
 	branch := input.Channel != "" && input.Channel != "stable"
@@ -91,9 +97,7 @@ func (d *dashboard) clientUpdateRequest(w http.ResponseWriter, r *http.Request, 
 		http.Error(w, "Wait for the current operation to finish before updating this client.", http.StatusConflict)
 		return
 	}
-	if status := d.clientUpdate.Status(); status.State == "installing" ||
-		(status.State == "installed" && status.AgentBatch != nil &&
-			(status.AgentBatch.State == "pending" || status.AgentBatch.State == "running")) {
+	if d.clientUpdate.Status().busy() {
 		http.Error(w, "Wait for the current client and host agent update to finish.", http.StatusConflict)
 		return
 	}
@@ -117,4 +121,57 @@ func (d *dashboard) clientUpdateRequest(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	writeJSON(w, d.clientUpdate.Status())
+}
+
+func (status ClientUpdateStatus) busy() bool {
+	return status.State == "installing" || (status.State == "installed" && status.AgentBatch != nil &&
+		(status.AgentBatch.State == "pending" || status.AgentBatch.State == "running"))
+}
+
+func (d *dashboard) clientAgentsOnly(w http.ResponseWriter, channel, version, approval string) {
+	if d.clientUpdate.StartAgentBatch == nil || d.clientUpdate.SaveAgentBatch == nil {
+		http.Error(w, "Grouped host agent updates are unavailable.", http.StatusNotFound)
+		return
+	}
+	installedChannel, installedVersion := currentAgentBatchBuild()
+	if installedVersion == "" {
+		http.Error(w, "Install a signed release or a branch build before starting host agent updates.", http.StatusConflict)
+		return
+	}
+	if version == "" && channel == "" && approval == "" {
+		offer, err := d.clientAgentOffer(installedChannel, installedVersion)
+		if err != nil {
+			http.Error(w, "The local inventory could not be read.", http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, ClientRelease{Channel: installedChannel, Latest: installedVersion, Agents: offer})
+		return
+	}
+	select {
+	case d.running <- struct{}{}:
+		defer func() { <-d.running }()
+	default:
+		http.Error(w, "Wait for the current operation to finish before updating host agents.", http.StatusConflict)
+		return
+	}
+	if d.clientUpdate.Status().busy() {
+		http.Error(w, "Wait for the current client and host agent update to finish.", http.StatusConflict)
+		return
+	}
+	offer, err := d.clientAgentOffer(installedChannel, installedVersion)
+	if channel != installedChannel || version != installedVersion || err != nil || offer == nil || approval != offer.Digest {
+		http.Error(w, "The client build or enrolled servers changed. Review the server list again.", http.StatusConflict)
+		return
+	}
+	batch := &ClientAgentBatch{ID: randomToken(), State: "pending", Targets: offer.targets}
+	status := ClientUpdateStatus{State: "installed", Channel: installedChannel, Version: installedVersion, AgentBatch: batch}
+	if err := d.clientUpdate.StartAgentBatch(status); err != nil {
+		http.Error(w, "Could not save the approved host agent update.", http.StatusInternalServerError)
+		return
+	}
+	select {
+	case d.clientAgentWake <- struct{}{}:
+	default:
+	}
+	writeJSON(w, status)
 }

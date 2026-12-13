@@ -63,6 +63,9 @@ passwords saved to the workstation's desktop keyring and may install
 results. An offline server or failed update does not stop the remaining
 checks. A service restart during the agent operation leaves the recorded
 progress available and requires checking the unfinished servers before retrying.
+To update agents using the installed client, choose **Review host agent updates**
+and approve the displayed server list. This action runs independently of the
+client update channel selected in the dialog.
 
 ## Register and assess a server
 

@@ -259,7 +259,21 @@ import { initializeMaintenance, describeImageStage } from "/maintenance.js";
   function setClientUpdateBusy(busy) {
     clientChannel.disabled = busy;
     byID("check-client-update").disabled = busy;
+    byID("review-client-agents").disabled = busy;
     byID("install-client-update").disabled = busy;
+  }
+
+  function showOfferedAgents(agents, agentsOnly) {
+    const list = byID("client-agent-hosts");
+    list.replaceChildren(...agents.hosts.map((host) => {
+      const item = document.createElement("li");
+      item.textContent = host;
+      return item;
+    }));
+    updateAgents.closest("label").hidden = agentsOnly;
+    byID("client-agent-host-review").open = agentsOnly;
+    text("client-agent-host-count", agents.hosts.length + " enrolled servers");
+    show("client-agent-choice", true);
   }
 
   function showClientAgentProgress(status) {
@@ -269,7 +283,8 @@ import { initializeMaintenance, describeImageStage } from "/maintenance.js";
     const total = batch.targets.length;
     const results = batch.results || [];
     const parts = {
-      pending: status.state === "failed" ? "Skipped because the client update failed." : "Waiting for the updated dashboard.",
+      pending: status.state === "failed" ? "Skipped because the client update failed."
+        : status.state === "installed" ? "Starting host agent checks…" : "Waiting for the updated dashboard.",
       running: results.length + " of " + total + " checked" + (batch.current ? " · " + batch.current : ""),
       completed: results.filter((result) => result.state !== "failed").length + " of " + total + " verified",
       interrupted: batch.current ? "Interrupted while checking " + batch.current + ". Check its agent status and the remaining servers."
@@ -335,16 +350,7 @@ import { initializeMaintenance, describeImageStage } from "/maintenance.js";
         text("install-client-update", channel === "stable" ? "Install release" : "Update client");
         show("client-update-offer", true);
         show("install-client-update", true);
-        if (release.agents) {
-          const list = byID("client-agent-hosts");
-          list.replaceChildren(...release.agents.hosts.map((host) => {
-            const item = document.createElement("li");
-            item.textContent = host;
-            return item;
-          }));
-          text("client-agent-host-count", release.agents.hosts.length + " enrolled servers");
-          show("client-agent-choice", true);
-        }
+        if (release.agents) showOfferedAgents(release.agents, false);
       }
     } catch (error) {
       text("client-update-status", error.message);
@@ -353,11 +359,35 @@ import { initializeMaintenance, describeImageStage } from "/maintenance.js";
     }
   });
 
+  byID("review-client-agents").addEventListener("click", async () => {
+    clearClientOffer();
+    setClientUpdateBusy(true);
+    text("client-update-status", "Loading enrolled servers…");
+    try {
+      const release = await request("/api/client-update", {agents_only: true});
+      if (!clientDialog.open) return;
+      if (!release.agents) {
+        text("client-update-status", "No enrolled host agents.");
+        return;
+      }
+      clientOffer = {channel: release.channel || "", approve_version: release.latest, agents: release.agents, agentsOnly: true};
+      text("client-update-status", "Review the servers before updating their host agents.");
+      text("install-client-update", "Update host agents");
+      showOfferedAgents(release.agents, true);
+      show("install-client-update", true);
+    } catch (error) {
+      text("client-update-status", error.message);
+    } finally {
+      setClientUpdateBusy(false);
+    }
+  });
+
   byID("install-client-update").addEventListener("click", async () => {
-    if (!clientOffer || clientOffer.channel !== clientChannel.value) return;
-    const {channel, approve_version, agents} = clientOffer;
+    if (!clientOffer || (!clientOffer.agentsOnly && clientOffer.channel !== clientChannel.value)) return;
+    const {channel, approve_version, agents, agentsOnly} = clientOffer;
     const offer = {channel, approve_version};
-    if (updateAgents.checked && agents) offer.approve_agents = agents.digest;
+    if (agentsOnly) offer.agents_only = true;
+    if ((agentsOnly || updateAgents.checked) && agents) offer.approve_agents = agents.digest;
     clearClientOffer();
     setClientUpdateBusy(true);
     try {

@@ -506,8 +506,8 @@
     <p id="client-update-offer" class="muted" hidden></p>
     <div id="client-agent-choice" hidden>
       <label class="password-choice"><input id="update-enrolled-agents" type="checkbox"> Update enrolled host agents after the client restarts</label>
-      <p class="muted">Runs once on the servers listed below. Uses SSH and sudo or passwords saved for those servers in the desktop keyring. The installer may install jq if missing.</p>
-      <details>
+      <p class="muted">Uses the registered SSH routes and existing administrator access. Saved passwords are read from the desktop keyring when needed. The installer may install jq if missing.</p>
+      <details id="client-agent-host-review">
         <summary id="client-agent-host-count"></summary>
         <ul id="client-agent-hosts" class="client-agent-list"></ul>
       </details>
@@ -519,6 +519,7 @@
     </section>
     <div class="action-row">
       <button id="check-client-update" class="secondary" type="button">Check for updates</button>
+      <button id="review-client-agents" class="secondary" type="button">Review host agent updates</button>
       <button id="install-client-update" class="primary" type="button" hidden></button>
     </div>
     <form method="dialog" class="host-agent-close">
@@ -593,7 +594,7 @@
     <section id="help-client" tabindex="-1">
       <h3>Updating ServerUpdateOps</h3>
       <p>Open <strong>Client updates</strong>, choose <strong>Signed release</strong>, <strong>main</strong> or <strong>staging</strong>, and check for updates. Signed releases are verified and installed from release artifacts. Branch channels build the exact commit offered from GitHub. The managed user service restarts after installation.</p>
-      <p>To update the already enrolled host agents too, review the server list and tick the checkbox before installing the client update. Once the new dashboard is running, it checks the agents one at a time and updates those whose builds differ. Open <strong>Client updates</strong> again to see per-server results. An offline server, changed registration or missing credentials can fail independently. Check that server’s agent status and retry there when it is reachable.</p>
+      <p>To update the already enrolled host agents too, review the server list and tick the checkbox before installing the client update. You can also choose <strong>Review host agent updates</strong> and approve the server list using your installed client. The dashboard checks the agents one at a time and updates those whose builds differ. Open <strong>Client updates</strong> again to see per-server results. An offline server, changed registration or missing credentials can fail independently. Check that server’s agent status and retry there when it is reachable.</p>
     </section>
     <section id="help-security" tabindex="-1">
       <h3>Security and troubleshooting</h3>

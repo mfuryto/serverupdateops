@@ -78,12 +78,8 @@ func (d *dashboard) resumeClientAgentBatch(ctx context.Context) {
 			return
 		}
 		if status.State == "installed" {
-			channel, revision := InstalledBranch()
-			installed := status.Version == InstalledRelease()
-			if status.Channel != "" {
-				installed = status.Channel == channel && status.Version == revision
-			}
-			if !installed {
+			channel, revision := currentAgentBatchBuild()
+			if revision == "" || status.Channel != channel || status.Version != revision {
 				if status.AgentBatch.State == "pending" || status.AgentBatch.State == "running" {
 					previous := status.AgentBatch.State
 					status.AgentBatch.State = "interrupted"
@@ -105,6 +101,16 @@ func (d *dashboard) resumeClientAgentBatch(ctx context.Context) {
 		case <-ticker.C:
 		}
 	}
+}
+
+func currentAgentBatchBuild() (channel, version string) {
+	if release := InstalledRelease(); release != "" {
+		return "", release
+	}
+	if branch, revision := InstalledBranch(); branch == "main" || branch == "staging" {
+		return branch, revision
+	}
+	return "", ""
 }
 
 func (d *dashboard) processClientAgentBatch(ctx context.Context, batch *ClientAgentBatch, update func(context.Context, app.PlanTarget) (string, error)) {

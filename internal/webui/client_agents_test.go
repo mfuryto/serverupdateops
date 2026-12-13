@@ -119,3 +119,62 @@ func TestClientAgentBatchRecordsIndependentResultsAndDoesNotReplay(t *testing.T)
 		t.Fatalf("unexpected recovery %+v", batch)
 	}
 }
+
+func TestClientCanApproveAgentsForItsInstalledRelease(t *testing.T) {
+	d, _ := newFixture(t)
+	previous := releaseVersion
+	releaseVersion = "v1.4.0"
+	t.Cleanup(func() { releaseVersion = previous })
+	host, err := d.app.Host("fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	enrollment, err := d.app.HostAgent(host.PlanTarget(), dockerFixtureHostKey, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.app.MarkHostAgentInstalled(enrollment); err != nil {
+		t.Fatal(err)
+	}
+	var status ClientUpdateStatus
+	d.clientAgentWake = make(chan struct{}, 1)
+	d.clientUpdate = &ClientUpdate{
+		Status: func() ClientUpdateStatus { return status },
+		StartAgentBatch: func(approved ClientUpdateStatus) error {
+			status = approved
+			return nil
+		},
+		SaveAgentBatch: func(string, *ClientAgentBatch) error { return nil },
+	}
+	post := func(body string, origin bool, expected int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := authenticatedRequest(http.MethodPost, "/api/client-update", body)
+		if !origin {
+			r.Header.Del("Origin")
+		}
+		w := httptest.NewRecorder()
+		d.ServeHTTP(w, r)
+		if w.Code != expected {
+			t.Fatalf("expected %d, got %d: %s", expected, w.Code, w.Body.String())
+		}
+		return w
+	}
+	review := post(`{"agents_only":true}`, true, http.StatusOK)
+	var offer ClientRelease
+	if err := json.Unmarshal(review.Body.Bytes(), &offer); err != nil || offer.Latest != "v1.4.0" || offer.Agents == nil {
+		t.Fatalf("invalid review %+v: %v", offer, err)
+	}
+	valid := `{"agents_only":true,"approve_version":"v1.4.0","approve_agents":"` + offer.Agents.Digest + `"}`
+	post(valid, false, http.StatusForbidden)
+	post(strings.Replace(valid, "v1.4.0", "v1.4.1", 1), true, http.StatusConflict)
+	post(strings.Replace(valid, offer.Agents.Digest, "stale-review", 1), true, http.StatusConflict)
+	if status.AgentBatch != nil || len(d.clientAgentWake) != 0 {
+		t.Fatal("review or stale approval scheduled a host update")
+	}
+	post(valid, true, http.StatusOK)
+	if status.State != "installed" || status.Version != "v1.4.0" || status.AgentBatch == nil ||
+		!reflect.DeepEqual(status.AgentBatch.Targets, []app.PlanTarget{host.PlanTarget()}) || len(d.clientAgentWake) != 1 {
+		t.Fatalf("invalid queued operation %+v", status)
+	}
+	post(valid, true, http.StatusConflict)
+}
